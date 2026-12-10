@@ -1,0 +1,779 @@
+// tos-tool 是提供給 AI Agent（與人類）呼叫的神魔之塔攻略查詢工具。
+// 同一份查詢邏輯同時支援 CLI 子命令與 MCP stdio server（tos-tool mcp）。
+package main
+
+import (
+	"encoding/json"
+	"flag"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	"github.com/Miku0139oao/tos-auto/internal/db"
+	"github.com/Miku0139oao/tos-auto/internal/mcp"
+	"github.com/Miku0139oao/tos-auto/internal/toolapi"
+)
+
+const version = "0.1.0"
+
+func main() {
+	if len(os.Args) < 2 {
+		usage()
+		os.Exit(2)
+	}
+	cmd, args := os.Args[1], os.Args[2:]
+	var err error
+	switch cmd {
+	case "search":
+		err = cmdSearch(args)
+	case "card":
+		err = cmdCard(args)
+	case "skill":
+		err = cmdSkill(args)
+	case "enemy":
+		err = cmdEnemy(args)
+	case "families":
+		err = cmdFamilies(args)
+	case "stage":
+		err = cmdStage(args)
+	case "stages":
+		err = cmdStages(args)
+	case "tag":
+		err = cmdTag(args)
+	case "tags":
+		err = cmdTags(args)
+	case "counters":
+		err = cmdCounters(args)
+	case "stats":
+		err = cmdStats(args)
+	case "mcp":
+		err = cmdMCP(args)
+	case "version", "--version", "-v":
+		fmt.Println("tos-tool", version)
+		return
+	case "help", "--help", "-h":
+		usage()
+		return
+	default:
+		fmt.Fprintf(os.Stderr, "未知子命令：%s\n\n", cmd)
+		usage()
+		os.Exit(2)
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "錯誤："+err.Error())
+		os.Exit(1)
+	}
+}
+
+func usage() {
+	fmt.Fprint(os.Stderr, `tos-tool — 神魔之塔攻略查詢工具（CLI / MCP）
+
+用法：
+  tos-tool <子命令> [參數...] [--db 路徑] [--json]
+
+子命令：
+  search <關鍵字...>     全文檢索卡片/技能/關卡（--kind card|skill|stage、--attr 水、--race 人類、--min-star N、--max-cost N、--limit N）
+  card <編號|名稱|別名>  卡片詳情（含主動技/隊長技/標籤）
+  skill <技能名>         技能詳情（--kind active|leader|enemy|team）
+  enemy [關鍵字]         敵人技能檢索（--family 家族、--limit N）
+  families               敵技家族清單（依成員數排序）
+  stage <名稱|頁面>      關卡詳情（含逐波敵人與敵技解析）
+  stages                 關卡列表（--category 地獄、--since 2026-12-01、--limit N）
+  tag <名稱|slug>        標籤詳情（定義、解盾對策、持有卡片/技能）
+  tags                   標籤清單（--kind card|enemy|leader|team）
+  counters <敵技關鍵字>  解盾對照查詢（敵技家族 → 可用卡片標籤與策略）
+  stats                  資料庫統計與資料新鮮度
+  mcp                    以 MCP stdio server 模式執行
+
+全域環境變數：
+  TOS_DB   資料庫路徑（預設 data/tos.db，可用 --db 覆寫）
+
+資料來源：神魔之塔繁體中文維基（tos.fandom.com/zh）。`)
+}
+
+// ───────────────────────── 共用工具 ─────────────────────────
+
+// newFlagSet 建立子命令旗標集（含 --db 與 --json）。
+func newFlagSet(name string) (*flag.FlagSet, *string, *bool) {
+	fs := flag.NewFlagSet(name, flag.ExitOnError)
+	dbPath := fs.String("db", "", "SQLite 資料庫路徑（預設 data/tos.db 或環境變數 TOS_DB）")
+	jsonOut := fs.Bool("json", false, "以 JSON 輸出")
+	return fs, dbPath, jsonOut
+}
+
+// parseFlags 允許旗標與位置參數交錯（例如 card 莫莉 --json）。
+func parseFlags(fs *flag.FlagSet, args []string) error {
+	var flags, positional []string
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if strings.HasPrefix(a, "-") && a != "-" {
+			flags = append(flags, a)
+			name := strings.TrimLeft(a, "-")
+			if eq := strings.IndexByte(name, '='); eq >= 0 {
+				name = name[:eq]
+				continue
+			}
+			if f := fs.Lookup(name); f != nil {
+				if bf, ok := f.Value.(interface{ IsBoolFlag() bool }); !ok || !bf.IsBoolFlag() {
+					if i+1 < len(args) {
+						i++
+						flags = append(flags, args[i])
+					}
+				}
+			}
+		} else {
+			positional = append(positional, a)
+		}
+	}
+	return fs.Parse(append(flags, positional...))
+}
+
+// openAPI 依 --db / TOS_DB / 預設路徑開啟資料庫。
+func openAPI(path string) (*toolapi.API, error) {
+	if path == "" {
+		path = os.Getenv("TOS_DB")
+	}
+	if path == "" {
+		path = filepath.Join("data", "tos.db")
+	}
+	if _, err := os.Stat(path); err != nil {
+		return nil, fmt.Errorf("找不到資料庫 %s（請先執行 tos-scraper 建立，或以上 --db / TOS_DB 指定）", path)
+	}
+	d, err := db.OpenQuery(path)
+	if err != nil {
+		return nil, err
+	}
+	return toolapi.New(d), nil
+}
+
+func printJSON(v any) error {
+	enc := json.NewEncoder(os.Stdout)
+	enc.SetIndent("", "  ")
+	enc.SetEscapeHTML(false)
+	return enc.Encode(v)
+}
+
+func dash(s string) string {
+	if strings.TrimSpace(s) == "" {
+		return "—"
+	}
+	return s
+}
+
+func kindLabel(kind string) string {
+	switch kind {
+	case "active":
+		return "主動技"
+	case "leader":
+		return "隊長技"
+	case "combo":
+		return "組合技"
+	case "enemy":
+		return "敵人技能"
+	case "team":
+		return "隊伍技能"
+	case "dragoncore":
+		return "龍刻技能"
+	default:
+		return kind
+	}
+}
+
+// cdLabel 依 CD/EP 顯示技能消耗。
+func cdLabel(maxCD, minCD, maxEP, minEP int) string {
+	if maxEP > 0 {
+		return fmt.Sprintf("EP %d→%d", maxEP, minEP)
+	}
+	if maxCD > 0 {
+		return fmt.Sprintf("CD %d→%d", maxCD, minCD)
+	}
+	return ""
+}
+
+func oneLine(s string) string {
+	s = strings.ReplaceAll(s, "\r", "")
+	s = strings.ReplaceAll(s, "\n", "；")
+	return strings.TrimSpace(s)
+}
+
+func joinArgs(args []string) string { return strings.TrimSpace(strings.Join(args, " ")) }
+
+// ───────────────────────── search ─────────────────────────
+
+func cmdSearch(args []string) error {
+	fs, dbPath, jsonOut := newFlagSet("search")
+	kind := fs.String("kind", "", "限制類型：card|skill|stage")
+	attr := fs.String("attr", "", "屬性（水/火/木/光/暗/無）")
+	race := fs.String("race", "", "種族（人類/獸類/妖精類/龍類/神族/魔族/機械族…）")
+	minStar := fs.Int("min-star", 0, "最低星數（僅卡片）")
+	maxStar := fs.Int("max-star", 0, "最高星數（僅卡片）")
+	maxCost := fs.Int("max-cost", 0, "最大隊伍空間（僅卡片）")
+	limit := fs.Int("limit", 15, "結果數量上限（≤100）")
+	if err := parseFlags(fs, args); err != nil {
+		return err
+	}
+	q := joinArgs(fs.Args())
+	if q == "" && *attr == "" && *race == "" && *minStar == 0 && *maxStar == 0 && *maxCost == 0 {
+		return fmt.Errorf("請提供查詢字串或過濾條件（例：tos-tool search 減傷 --attr 水）")
+	}
+	api, err := openAPI(*dbPath)
+	if err != nil {
+		return err
+	}
+	hits, err := api.Search(db.SearchOptions{
+		Query: q, Kind: *kind, Attr: *attr, Race: *race,
+		MinStar: *minStar, MaxStar: *maxStar, MaxCost: *maxCost, Limit: *limit,
+	})
+	if err != nil {
+		return err
+	}
+	if *jsonOut {
+		return printJSON(hits)
+	}
+	if len(hits) == 0 {
+		fmt.Println("（無結果）可嘗試更短的關鍵字，或以 counters / enemy 查詢敵技。")
+		return nil
+	}
+	for _, h := range hits {
+		fmt.Println(formatHit(h))
+	}
+	return nil
+}
+
+func formatHit(h db.Hit) string {
+	switch h.Kind {
+	case "card":
+		return fmt.Sprintf("【卡片】#%d %s（%s/%s %d★ 空間%d）%s",
+			h.ID, h.Name, dash(h.Attr), dash(h.Race), h.Star, h.Cost, prefixIf(h.Extra, "｜"))
+	case "skill":
+		return fmt.Sprintf("【%s】%s%s — %s", kindLabel(h.Category), h.Name, familySuffix(h.Family), h.Extra)
+	case "stage":
+		return fmt.Sprintf("【關卡】%s（%s）%s", h.Name, dash(h.Category), prefixIf(h.Extra, "｜"))
+	}
+	return h.Name
+}
+
+func prefixIf(s, prefix string) string {
+	if strings.TrimSpace(s) == "" {
+		return ""
+	}
+	return prefix + s
+}
+
+// familySuffix 以「 [家族]」形式附加技能家族（空值不輸出）。
+func familySuffix(s string) string {
+	if strings.TrimSpace(s) == "" {
+		return ""
+	}
+	return " [" + s + "]"
+}
+
+// ───────────────────────── card ─────────────────────────
+
+func cmdCard(args []string) error {
+	fs, dbPath, jsonOut := newFlagSet("card")
+	if err := parseFlags(fs, args); err != nil {
+		return err
+	}
+	ident := joinArgs(fs.Args())
+	if ident == "" {
+		return fmt.Errorf("請提供卡片編號、名稱或別名（例：tos-tool card 莫莉）")
+	}
+	api, err := openAPI(*dbPath)
+	if err != nil {
+		return err
+	}
+	v, err := api.Card(ident)
+	if err != nil {
+		return err
+	}
+	if *jsonOut {
+		return printJSON(v)
+	}
+	c := v.Card
+	var b strings.Builder
+	fmt.Fprintf(&b, "#%d %s\n", c.ID, c.Name)
+	fmt.Fprintf(&b, "屬性/種族：%s / %s　稀有度：%d★　空間：%d　滿等：%d\n",
+		dash(c.Attr), dash(c.Race), c.Star, c.Cost, c.MaxLevel)
+	if c.HPMax > 0 || c.ATKMax > 0 || c.RECMax > 0 {
+		fmt.Fprintf(&b, "滿等三圍：HP %d / ATK %d / REC %d\n", c.HPMax, c.ATKMax, c.RECMax)
+	}
+	if c.Series != "" {
+		fmt.Fprintf(&b, "系列：%s\n", c.Series)
+	}
+	if v.ActiveSkill != nil {
+		fmt.Fprintf(&b, "主動技：%s", v.ActiveSkill.Name)
+		if cd := cdLabel(v.ActiveSkill.MaxCD, v.ActiveSkill.MinCD, v.ActiveSkill.MaxEP, v.ActiveSkill.MinEP); cd != "" {
+			fmt.Fprintf(&b, "（%s）", cd)
+		}
+		b.WriteString("\n  ")
+		b.WriteString(oneLine(v.ActiveSkill.Effect))
+		b.WriteString("\n")
+	}
+	if v.ActiveSkill2 != nil {
+		fmt.Fprintf(&b, "主動技2：%s", v.ActiveSkill2.Name)
+		if cd := cdLabel(v.ActiveSkill2.MaxCD, v.ActiveSkill2.MinCD, v.ActiveSkill2.MaxEP, v.ActiveSkill2.MinEP); cd != "" {
+			fmt.Fprintf(&b, "（%s）", cd)
+		}
+		b.WriteString("\n  ")
+		b.WriteString(oneLine(v.ActiveSkill2.Effect))
+		b.WriteString("\n")
+	}
+	if v.LeaderSkill != nil {
+		fmt.Fprintf(&b, "隊長技：%s\n  %s\n", v.LeaderSkill.Name, oneLine(v.LeaderSkill.Effect))
+	}
+	if len(v.TagNames) > 0 {
+		fmt.Fprintf(&b, "功能標籤：%s\n", strings.Join(v.TagNames, "、"))
+	}
+	if c.EvoTo > 0 {
+		fmt.Fprintf(&b, "進化：→ #%d\n", c.EvoTo)
+	}
+	if c.EvoFrom > 0 {
+		fmt.Fprintf(&b, "由 #%d 進化而來\n", c.EvoFrom)
+	}
+	if c.TransformTo > 0 {
+		fmt.Fprintf(&b, "變身：→ #%d\n", c.TransformTo)
+	}
+	if c.MergeTo > 0 {
+		fmt.Fprintf(&b, "合體：→ #%d\n", c.MergeTo)
+	}
+	if c.Source != "" {
+		fmt.Fprintf(&b, "取得：%s\n", oneLine(c.Source))
+	}
+	if c.EnemySkill != "" {
+		fmt.Fprintf(&b, "（作為敵人：技能「%s」CD %d 防 %d）\n", c.EnemySkill, c.EnemyCD, c.EnemyDef)
+	}
+	if v.MatchedBy == "fuzzy" {
+		fmt.Fprintf(&b, "（以模糊比對命中：%q）\n", ident)
+	}
+	fmt.Print(b.String())
+	return nil
+}
+
+// ───────────────────────── skill ─────────────────────────
+
+func cmdSkill(args []string) error {
+	fs, dbPath, jsonOut := newFlagSet("skill")
+	kind := fs.String("kind", "", "技能類型：active|leader|enemy|team|dragoncore")
+	if err := parseFlags(fs, args); err != nil {
+		return err
+	}
+	name := joinArgs(fs.Args())
+	if name == "" {
+		return fmt.Errorf("請提供技能名稱（例：tos-tool skill 首消水符石盾）")
+	}
+	api, err := openAPI(*dbPath)
+	if err != nil {
+		return err
+	}
+	v, err := api.Skill(name, *kind)
+	if err != nil {
+		return err
+	}
+	if *jsonOut {
+		return printJSON(v)
+	}
+	s := v.Skill
+	var b strings.Builder
+	fmt.Fprintf(&b, "【%s】%s\n", kindLabel(s.Kind), s.Name)
+	if s.Family != "" {
+		fmt.Fprintf(&b, "家族：%s\n", s.Family)
+	}
+	if cd := cdLabel(s.MaxCD, s.MinCD, s.MaxEP, s.MinEP); cd != "" {
+		fmt.Fprintf(&b, "%s\n", cd)
+	}
+	if s.Effect != "" {
+		fmt.Fprintf(&b, "效果：%s\n", oneLine(s.Effect))
+	}
+	if s.Detail != "" {
+		fmt.Fprintf(&b, "詳細：%s\n", oneLine(s.Detail))
+	}
+	if len(v.TagNames) > 0 {
+		fmt.Fprintf(&b, "標籤：%s\n", strings.Join(v.TagNames, "、"))
+	}
+	if len(v.Owners) > 0 {
+		var names []string
+		for _, o := range v.Owners {
+			names = append(names, fmt.Sprintf("#%d %s", o.ID, o.Name))
+		}
+		fmt.Fprintf(&b, "持有卡片：%s\n", strings.Join(names, "、"))
+	}
+	fmt.Print(b.String())
+	return nil
+}
+
+// ───────────────────────── enemy / families ─────────────────────────
+
+func cmdEnemy(args []string) error {
+	fs, dbPath, jsonOut := newFlagSet("enemy")
+	family := fs.String("family", "", "敵技家族（如 屬性符石盾）")
+	limit := fs.Int("limit", 20, "結果數量上限")
+	if err := parseFlags(fs, args); err != nil {
+		return err
+	}
+	q := joinArgs(fs.Args())
+	api, err := openAPI(*dbPath)
+	if err != nil {
+		return err
+	}
+	skills, err := api.EnemySkills(q, *family, *limit)
+	if err != nil {
+		return err
+	}
+	if *jsonOut {
+		return printJSON(skills)
+	}
+	if len(skills) == 0 {
+		fmt.Println("（無結果）可先以 tos-tool families 查看家族清單。")
+		return nil
+	}
+	for _, s := range skills {
+		fmt.Printf("- %s%s：%s\n", s.Name, familySuffix(s.Family), oneLine(s.Effect))
+	}
+	return nil
+}
+
+func cmdFamilies(args []string) error {
+	fs, dbPath, jsonOut := newFlagSet("families")
+	if err := parseFlags(fs, args); err != nil {
+		return err
+	}
+	api, err := openAPI(*dbPath)
+	if err != nil {
+		return err
+	}
+	fams, err := api.Families()
+	if err != nil {
+		return err
+	}
+	if *jsonOut {
+		return printJSON(fams)
+	}
+	for _, f := range fams {
+		fmt.Printf("%s（%d）\n", f.Family, f.Count)
+	}
+	return nil
+}
+
+// ───────────────────────── stage / stages ─────────────────────────
+
+func cmdStage(args []string) error {
+	fs, dbPath, jsonOut := newFlagSet("stage")
+	limit := fs.Int("limit", 10, "同名/模糊命中上限")
+	if err := parseFlags(fs, args); err != nil {
+		return err
+	}
+	ident := joinArgs(fs.Args())
+	if ident == "" {
+		return fmt.Errorf("請提供關卡名稱或頁面名（例：tos-tool stage 誓言的重量）")
+	}
+	api, err := openAPI(*dbPath)
+	if err != nil {
+		return err
+	}
+	stages, err := api.Stage(ident, *limit)
+	if err != nil {
+		return err
+	}
+	if *jsonOut {
+		return printJSON(stages)
+	}
+	for i, sv := range stages {
+		if i > 0 {
+			fmt.Println(strings.Repeat("─", 40))
+		}
+		printStage(sv)
+	}
+	return nil
+}
+
+func printStage(sv toolapi.StageView) {
+	st := sv.Stage
+	fmt.Printf("關卡：%s（%s）\n", st.Name, dash(st.Category))
+	fmt.Printf("頁面：%s　體力：%d　層數：%d", st.Page, st.Stamina, st.Battles)
+	if st.Exp > 0 {
+		fmt.Printf("　經驗：%d", st.Exp)
+	}
+	fmt.Println()
+	if st.Series != "" {
+		fmt.Printf("系列：%s\n", st.Series)
+	}
+	if st.LimitText != "" {
+		fmt.Printf("限制：%s\n", oneLine(st.LimitText))
+	}
+	for _, w := range sv.Waves {
+		var b strings.Builder
+		fmt.Fprintf(&b, "W%d %s", w.Idx, dash(w.EnemyName))
+		if w.CardID > 0 {
+			fmt.Fprintf(&b, "（#%d %s）", w.CardID, dash(w.CardAttr))
+		}
+		if w.HP != "" {
+			fmt.Fprintf(&b, " HP=%s", w.HP)
+		}
+		if w.Damage != "" {
+			fmt.Fprintf(&b, " ATK=%s", w.Damage)
+		}
+		if w.Def != "" {
+			fmt.Fprintf(&b, " DEF=%s", w.Def)
+		}
+		if w.CD != "" {
+			fmt.Fprintf(&b, " CD=%s", w.CD)
+		}
+		if len(w.Flags) > 0 {
+			fmt.Fprintf(&b, " [%s]", strings.Join(w.Flags, ","))
+		}
+		fmt.Println(b.String())
+		for _, s := range w.Skills {
+			if s.Effect != "" {
+				fmt.Printf("    敵技：%s — %s\n", s.Name, oneLine(s.Effect))
+			} else {
+				fmt.Printf("    敵技：%s\n", s.Name)
+			}
+		}
+	}
+}
+
+func cmdStages(args []string) error {
+	fs, dbPath, jsonOut := newFlagSet("stages")
+	category := fs.String("category", "", "關卡分類（地獄級/夢魘級/雙周/公會任務…可為子字串）")
+	since := fs.String("since", "", "只列出此時點後更新者（RFC3339，如 2026-12-01T00:00:00Z）")
+	limit := fs.Int("limit", 30, "結果數量上限")
+	if err := parseFlags(fs, args); err != nil {
+		return err
+	}
+	api, err := openAPI(*dbPath)
+	if err != nil {
+		return err
+	}
+	stages, err := api.Stages(*category, *since, *limit)
+	if err != nil {
+		return err
+	}
+	if *jsonOut {
+		return printJSON(stages)
+	}
+	if len(stages) == 0 {
+		fmt.Println("（無結果）")
+		return nil
+	}
+	for _, st := range stages {
+		fmt.Printf("%s｜%s｜%d波｜%s", dash(st.Category), st.Name, st.Battles, st.Page)
+		if st.Series != "" {
+			fmt.Printf("｜%s", st.Series)
+		}
+		fmt.Println()
+	}
+	return nil
+}
+
+// ───────────────────────── tag / tags / counters ─────────────────────────
+
+func cmdTag(args []string) error {
+	fs, dbPath, jsonOut := newFlagSet("tag")
+	if err := parseFlags(fs, args); err != nil {
+		return err
+	}
+	q := joinArgs(fs.Args())
+	if q == "" {
+		return fmt.Errorf("請提供標籤名稱（例：tos-tool tag 固定版面）")
+	}
+	api, err := openAPI(*dbPath)
+	if err != nil {
+		return err
+	}
+	td, err := api.Tag(q)
+	if err != nil {
+		return err
+	}
+	if *jsonOut {
+		return printJSON(td)
+	}
+	t := td.Tag
+	fmt.Printf("標籤：%s（%s）\n", t.Name, t.Slug)
+	fmt.Printf("類型：%s", kindLabel(t.Kind))
+	if t.Family != "" {
+		fmt.Printf("　家族：%s", t.Family)
+	}
+	fmt.Println()
+	if t.Description != "" {
+		fmt.Printf("說明：%s\n", t.Description)
+	}
+	for _, c := range t.Counters {
+		if c.Type == "strategy" {
+			fmt.Printf("策略：%s\n", c.Value)
+		} else if c.Note != "" {
+			fmt.Printf("對策（%s）：%s\n", c.Value, c.Note)
+		} else {
+			fmt.Printf("對策（%s）\n", c.Value)
+		}
+	}
+	if len(td.Cards) > 0 {
+		var names []string
+		for _, c := range td.Cards {
+			names = append(names, fmt.Sprintf("#%d %s", c.ID, c.Name))
+		}
+		fmt.Printf("持有此標籤的卡片：%s\n", strings.Join(names, "、"))
+	}
+	if len(td.Skills) > 0 {
+		var names []string
+		for _, s := range td.Skills {
+			names = append(names, s.Name)
+		}
+		fmt.Printf("持有此標籤的技能：%s\n", strings.Join(names, "、"))
+	}
+	return nil
+}
+
+func cmdTags(args []string) error {
+	fs, dbPath, jsonOut := newFlagSet("tags")
+	kind := fs.String("kind", "", "類型：card|enemy|leader|team")
+	if err := parseFlags(fs, args); err != nil {
+		return err
+	}
+	api, err := openAPI(*dbPath)
+	if err != nil {
+		return err
+	}
+	tags, err := api.Tags(*kind)
+	if err != nil {
+		return err
+	}
+	if *jsonOut {
+		return printJSON(tags)
+	}
+	for _, t := range tags {
+		fmt.Printf("[%s] %s（%s）", kindLabel(t.Kind), t.Name, t.Slug)
+		if t.Description != "" {
+			fmt.Printf(" — %s", t.Description)
+		}
+		fmt.Println()
+	}
+	return nil
+}
+
+func cmdCounters(args []string) error {
+	fs, dbPath, jsonOut := newFlagSet("counters")
+	limit := fs.Int("limit", 10, "命中上限")
+	if err := parseFlags(fs, args); err != nil {
+		return err
+	}
+	q := joinArgs(fs.Args())
+	if q == "" {
+		return fmt.Errorf("請提供敵技名稱或家族（例：tos-tool counters 首消水符石盾）")
+	}
+	api, err := openAPI(*dbPath)
+	if err != nil {
+		return err
+	}
+	cv, err := api.Counters(q, *limit)
+	if err != nil {
+		return err
+	}
+	if *jsonOut {
+		return printJSON(cv)
+	}
+	if len(cv.Matches) == 0 {
+		fmt.Println("（找不到對應的敵技家族；可先用 tos-tool enemy 或 families 查詢）")
+		return nil
+	}
+	for _, m := range cv.Matches {
+		fmt.Printf("◆ %s", m.Tag.Name)
+		if m.Tag.Family != "" && m.Tag.Family != m.Tag.Name {
+			fmt.Printf("（家族：%s）", m.Tag.Family)
+		}
+		fmt.Println()
+		if m.Tag.Description != "" {
+			fmt.Printf("  機制：%s\n", m.Tag.Description)
+		}
+		for _, c := range m.Tag.Counters {
+			switch c.Type {
+			case "card_tag":
+				fmt.Printf("  硬解（卡片標籤 %s）：%s\n", c.Value, dash(c.Note))
+				for _, card := range m.CounterCards[c.Value] {
+					fmt.Printf("    - #%d %s（%s/%s %d★）\n", card.ID, card.Name, dash(card.Attr), dash(card.Race), card.Star)
+				}
+			case "strategy":
+				fmt.Printf("  軟解：%s\n", c.Value)
+			}
+		}
+		if len(m.EnemySkills) > 0 {
+			var names []string
+			for _, s := range m.EnemySkills {
+				names = append(names, s.Name)
+			}
+			fmt.Printf("  家族成員：%s\n", strings.Join(names, "、"))
+		}
+	}
+	return nil
+}
+
+// ───────────────────────── stats / mcp ─────────────────────────
+
+func cmdStats(args []string) error {
+	fs, dbPath, jsonOut := newFlagSet("stats")
+	if err := parseFlags(fs, args); err != nil {
+		return err
+	}
+	api, err := openAPI(*dbPath)
+	if err != nil {
+		return err
+	}
+	stats, err := api.Stats()
+	if err != nil {
+		return err
+	}
+	if *jsonOut {
+		return printJSON(stats)
+	}
+	fmt.Printf("資料庫：%v（%d bytes）\n", stats["db_path"], stats["db_size_bytes"])
+	fmt.Printf("卡片：%v　技能：%v　關卡：%v　波次：%v　標籤：%v\n",
+		stats["cards"], stats["skills"], stats["stages"], stats["waves"], stats["tags"])
+	if byKind, ok := stats["skills_by_kind"].(map[string]int64); ok && len(byKind) > 0 {
+		keys := make([]string, 0, len(byKind))
+		for k := range byKind {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		var parts []string
+		for _, k := range keys {
+			parts = append(parts, fmt.Sprintf("%s=%d", kindLabel(k), byKind[k]))
+		}
+		fmt.Printf("技能分佈：%s\n", strings.Join(parts, "，"))
+	}
+	if cov, ok := stats["enemy_family_coverage"].(map[string]any); ok {
+		if pct, ok := cov["pct"].(float64); ok {
+			fmt.Printf("敵技家族覆蓋：%v/%v（%.1f%%）\n", cov["tagged"], cov["total"], pct)
+		}
+	}
+	if meta, ok := stats["meta"].(map[string]string); ok && len(meta) > 0 {
+		for _, k := range []string{"scrape_full_at", "scrape_inc_at", "schema_version"} {
+			if v, ok := meta[k]; ok {
+				fmt.Printf("%s：%s\n", k, v)
+			}
+		}
+	}
+	return nil
+}
+
+func cmdMCP(args []string) error {
+	fs, dbPath, _ := newFlagSet("mcp")
+	if err := parseFlags(fs, args); err != nil {
+		return err
+	}
+	api, err := openAPI(*dbPath)
+	if err != nil {
+		return err
+	}
+	server := &mcp.Server{
+		Name:         "tos-copilot",
+		Version:      version,
+		Instructions: mcpInstructions,
+		Tools:        mcpTools(api),
+		Logf: func(format string, a ...any) {
+			fmt.Fprintf(os.Stderr, format+"\n", a...)
+		},
+	}
+	return server.Serve(os.Stdin, os.Stdout)
+}

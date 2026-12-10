@@ -1,0 +1,18 @@
+# 資料庫產物（由爬蟲產生，不進版控）
+/data/
+*.db
+*.db-wal
+*.db-shm
+
+# 研究用 clone（僅供開發參考）
+/.research/
+
+# 建置產物
+/bin/
+*.exe
+*.exe.tmp
+
+# 雜項
+*.log
+Thumbs.db
+.DS_Store
