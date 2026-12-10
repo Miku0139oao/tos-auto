@@ -96,12 +96,14 @@ func (a *API) tagNames(slugs []string) []string {
 
 // CardView 是卡片詳情視圖。
 type CardView struct {
-	Card         model.Card  `json:"card"`
-	TagNames     []string    `json:"tag_names,omitempty"`
-	ActiveSkill  *SkillBrief `json:"active_skill,omitempty"`
-	ActiveSkill2 *SkillBrief `json:"active_skill2,omitempty"`
-	LeaderSkill  *SkillBrief `json:"leader_skill,omitempty"`
-	MatchedBy    string      `json:"matched_by,omitempty"` // id / name / alias / fuzzy
+	Card         model.Card      `json:"card"`
+	TagNames     []string        `json:"tag_names,omitempty"`
+	ActiveSkill  *SkillBrief     `json:"active_skill,omitempty"`
+	ActiveSkill2 *SkillBrief     `json:"active_skill2,omitempty"`
+	LeaderSkill  *SkillBrief     `json:"leader_skill,omitempty"`
+	TeamSkills   []TeamSkillView `json:"team_skills,omitempty"`
+	Notes        []db.AgentNote  `json:"notes,omitempty"`      // Agent 筆記（tos_remember 寫入）
+	MatchedBy    string          `json:"matched_by,omitempty"` // id / name / alias / fuzzy
 }
 
 // Card 解析並組合卡片詳情。
@@ -134,6 +136,12 @@ func (a *API) Card(ident string) (*CardView, error) {
 			v.LeaderSkill = BriefFromSkill(s)
 		}
 	}
+	if rows, err := a.DB.TeamSkillsForCard(c.ID); err == nil && len(rows) > 0 {
+		if views, err := a.buildTeamSkillViews(rows); err == nil {
+			v.TeamSkills = views
+		}
+	}
+	v.Notes = a.NotesForCard(c.ID, c.Name)
 	return v, nil
 }
 
@@ -169,15 +177,26 @@ func (a *API) Skill(name, kind string) (*SkillView, error) {
 	return v, nil
 }
 
-// EnemySkills 檢索敵人技能摘要。
+// EnemySkills 檢索敵人技能摘要（查詢會展開社群統稱，如「紅綠燈」→官方「起結有序」）。
 func (a *API) EnemySkills(q, family string, limit int) ([]SkillBrief, error) {
-	skills, err := a.DB.EnemySkills(q, family, limit)
+	if strings.TrimSpace(q) == "" {
+		skills, err := a.DB.EnemySkills(q, family, limit)
+		if err != nil {
+			return nil, err
+		}
+		out := make([]SkillBrief, 0, len(skills))
+		for i := range skills {
+			out = append(out, *BriefFromSkill(&skills[i]))
+		}
+		return out, nil
+	}
+	merged, err := a.enemySkillsExpanded(q, family, limit)
 	if err != nil {
 		return nil, err
 	}
-	out := make([]SkillBrief, 0, len(skills))
-	for i := range skills {
-		out = append(out, *BriefFromSkill(&skills[i]))
+	out := make([]SkillBrief, 0, len(merged))
+	for i := range merged {
+		out = append(out, *BriefFromSkill(&merged[i]))
 	}
 	return out, nil
 }
@@ -318,7 +337,7 @@ func (a *API) Counters(query string, limit int) (*CounterView, error) {
 	if fetchLimit < 20 {
 		fetchLimit = 20
 	}
-	tags, err := a.DB.FindTags(query, fetchLimit)
+	tags, err := a.findTagsExpanded(query, fetchLimit)
 	if err != nil {
 		return nil, err
 	}
@@ -371,8 +390,9 @@ func (a *API) Counters(query string, limit int) (*CounterView, error) {
 	for _, t := range tags {
 		addMatch(t)
 	}
-	// 以敵技名稱搜尋，把命中敵技的家族也納入（含 DetectFamilies 產生的家族標籤）
-	skills, err := a.DB.EnemySkills(query, "", 12)
+	// 以敵技名稱搜尋，把命中敵技的家族也納入（含 DetectFamilies 產生的家族標籤）；
+	// 查詢會展開社群統稱（如「紅綠燈」→「起結有序」）。
+	skills, err := a.enemySkillsExpanded(query, "", 12)
 	if err != nil {
 		return nil, err
 	}

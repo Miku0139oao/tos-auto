@@ -312,3 +312,36 @@ CREATE TABLE IF NOT EXISTS checkup_cards (
   raw           TEXT    NOT NULL DEFAULT '',
   PRIMARY KEY (uid, card_id)
 ) WITHOUT ROWID;
+
+-- 隊伍技（來源：tos-tools monsterData.tsx，社群維護、每日更新；數字為官方卡號）
+CREATE TABLE IF NOT EXISTS team_skills (
+  card_id       INTEGER NOT NULL,
+  card_name     TEXT    NOT NULL DEFAULT '',
+  seq           INTEGER NOT NULL,
+  description   TEXT    NOT NULL,
+  activate      TEXT    NOT NULL DEFAULT '',
+  skill_tags    TEXT    NOT NULL DEFAULT '',
+  activate_tags TEXT    NOT NULL DEFAULT '',
+  relative      TEXT    NOT NULL DEFAULT '',
+  version       TEXT    NOT NULL DEFAULT '',  -- 卡片所屬資料版本（如 v2024.40）
+  version_rank  INTEGER NOT NULL DEFAULT 0,   -- 版本排序鍵（檢索時現行版本優先）
+  PRIMARY KEY (card_id, seq)
+);
+CREATE INDEX IF NOT EXISTS idx_team_skills_name ON team_skills(card_name);
+
+-- Agent 筆記（MCP 自學習）：Agent 經工具寫入的遊戲知識、更正與使用者確認。
+-- status：confirmed（使用者確認，附日期）／unverified（AI 整理，待驗證）。
+CREATE TABLE IF NOT EXISTS agent_notes (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  kind       TEXT NOT NULL,                    -- 術語／機制／隊伍／關卡／更正／其他
+  key        TEXT NOT NULL DEFAULT '',         -- 卡號、關卡名、術語、討論串編號…
+  text       TEXT NOT NULL,
+  source     TEXT NOT NULL DEFAULT '',         -- 出處（URL、討論串、使用者口述…）
+  status     TEXT NOT NULL DEFAULT 'unverified',
+  ref        TEXT NOT NULL DEFAULT '',         -- 相關卡號／關卡（逗號分隔）等結構化參照
+  hits       INTEGER NOT NULL DEFAULT 0,       -- 被檢索／引用的次數
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_agent_notes_key ON agent_notes(key);
+CREATE INDEX IF NOT EXISTS idx_agent_notes_kind ON agent_notes(kind);

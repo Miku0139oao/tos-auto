@@ -27,7 +27,9 @@ const mcpInstructions = `神魔之塔攻略資料庫（資料來自繁體中文�
 5. 需要圖卡時呼叫 tos_render_image（kind=card|enemy|stage），回傳 SVG 路徑、資料版本與內容雜湊；卡片會嵌入維基角色圖。需要可直接分享的點陣圖時帶 png:true（結果含 png_file；轉檔失敗時 png_error 說明原因，SVG 仍有效）。
 6. 需要「實際通關隊伍」時用 tos_extreme_rank（巴哈彙整串＋Google 試算表的極限通關投稿）。同名挑戰任務每月各一筆，直接用 stage_id 最準（refresh 回傳的 thread.stage_id 以字串傳；用名稱查會挑彙整資料最多的月份）。資料可能落後：使用者貼上新的「通關隊長彙整」討論串、或查無近期關卡時，先用 tos_extreme_refresh thread=討論串編號或網址 即時更新，再查 tos_extreme_rank。refresh 會等到抓取完成才回傳、keyword 模式可能數分鐘（期間其他工具仍可用；可取消）；updated=false 表示有錯誤（見 summary.errors；thread.error 標示試算表抓取失敗的串）；thread.status=no_sheet／no_stage 表示該串沒有試算表或關卡尚未對位，rank 查不到，需先更新關卡資料。
 7. 使用者已在本機登入健檢中心（checkup login／import）時，用 tos_checkup_profile 看背包、tos_checkup_rank 看「我的背包能組出哪些極限通關隊伍」；tos_checkup_popular 查常用隊長與建議組合（免登入；回傳的 count 是名次，不是次數）。驗證碼只在使用者手上，勿代為登入。
-8. 社群知識（巴哈神魔板，本機已收錄文章）：玩家黑話用語先查 tos_terms；轉珠／組隊技巧、當前版本玩法與隊伍類型、活動攻略心得用 tos_forum_search 檢索、tos_forum_get 讀第一樓全文。板上新文章或查無資料時，先用 tos_forum_refresh（同步、可取消，每次 0.6～0.8 秒／串，預設只抓最新幾頁）再查。社群內容是玩家觀點、新舊混雜：機制與數值以 tos_get_stage／tos_counters 為準，引用時標注新舊（文章時間、術語的現行／歷史分類）。`
+8. 社群知識（巴哈神魔板，本機已收錄文章）：玩家黑話用語先查 tos_terms；轉珠／組隊技巧、當前版本玩法與隊伍類型、活動攻略心得用 tos_forum_search 檢索、tos_forum_get 讀第一樓全文。板上新文章或查無資料時，先用 tos_forum_refresh（同步、可取消，每次 0.6～0.8 秒／串，預設只抓最新幾頁）再查。社群內容是玩家觀點、新舊混雜：機制與數值以 tos_get_stage／tos_counters 為準，引用時標注新舊（文章時間、術語的現行／歷史分類）。
+9. 隊伍技（維基 DB 未收錄，本機 team_skills 由 tos-tools 社群資料補上）：組隊或解盾前先 tos_team_skill card=<隊長或關鍵成員> 讀原文與發動條件，或 query=<關鍵字>（玩家統稱如「無視拼圖盾」與官方名稱如「指定形狀盾」「轉化」都搜得到；檢索結果會合併同內容技能，代表卡取現行版本、其他卡列 also_on）。隊伍技常在條件成立時內建解掉多個盾——先確認哪些盾已被隊伍技解決，避免重複配卡；發動條件（隊長／戰友／成員／系列）必須逐條核對，tos_get_card 也會附帶 team_skills 與相關筆記。
+10. 自我學習：學到新知識、發現資料有誤、或使用者親自確認了某件事時，用 tos_remember 寫入（kind/key/text；使用者確認設 status=confirmed，來源會自動標日期）；回答前可用 tos_recall 召回先前的筆記，避免重複犯錯。tos_get_card 會自動附上與該卡相關的筆記。筆記是本機累積的知識，非官方資料，衝突時仍以遊戲內文字為準。`
 
 // ───────────────────────── 工具結構定義 ─────────────────────────
 
@@ -406,7 +408,7 @@ func mcpTools(api *toolapi.API) []mcp.Tool {
 			},
 		},
 	}
-	return append(tools, forumMCPTools(api)...)
+	return append(append(append(tools, forumMCPTools(api)...), teamSkillMCPTools(api)...), agentNoteMCPTools(api)...)
 }
 
 // ───────────────────────── 極限通關即時刷新 ─────────────────────────

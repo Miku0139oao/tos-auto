@@ -165,6 +165,26 @@ Agent 查到資料後，可直接把卡片、敵技或關卡渲染成可分享�
 - **給 Agent**：MCP 工具 `tos_forum_search`（文章檢索，回傳摘要片段）、`tos_forum_get`（第一樓全文，可截斷）、`tos_forum_refresh`（即時抓取，同步、可取消）、`tos_terms`（術語表）。
 - **新舊內容**：語料同時涵蓋 2013 年創板初期與 2026 年現行版本；整理檔（`skills/tos-strategy/references/community.md`）以近年發文與現行版本為準，過時術語會標注「歷史」。社群文章是玩家觀點：機制與數值仍以維基資料庫為準，引用時附上原串。
 
+### 隊伍技（team_skills）
+
+維基卡片模板沒有隊伍技（`skills.kind` 只有 active／leader／combo／enemy），本專案改由社群資料補上：
+
+- **來源**：tos-tools（蒼曜，<https://github.com/tinghan33704/tos-tools>）的 `monsterData.tsx`，社群維護、每日更新；含每張卡的隊伍技原文（`description`）、發動條件（`activate`）、效果標籤與關聯卡號。最終仍以遊戲內文字為準。
+- **抓取與匯入**：`tos-tool team-skill fetch` 下載、轉出 `data/tos-tools/team_skills.json`（約 2,300 張卡、4,900 條）並匯入（全量替換 `team_skills` 表）。抓取與轉檔是純 Go（小型掃描器把 TSX 資料字面量轉 JSON，不執行任何程式碼），不需要 Node；`team-skill fetch --import=false` 只寫檔，`team-skill import --file` 可匯入既有檔案。
+- **查詢**：`team-skill <卡片>`（編號／名稱／別名）列出該卡全部隊伍技與發動條件；`team-skill --query <關鍵字>` 檢索描述、條件、卡名與效果標籤（如「無視拼圖盾」「轉化」；玩家統稱與官方名稱不同時兩邊都搜得到）。`tos_get_card` 的輸出也會自動附帶 `team_skills`。
+- **用途**：組隊時先確認哪些盾由隊伍技內建解決（如司波深雪的塗珠＋無視盾、曼陀羅的共享流光連動），再配解盾卡，避免重複配置。
+- **版本**：資料含社群標注的版本（如 `v2024.40`）；關鍵字檢索的相同技能內容會合併成一筆（進化鏈各型態共用原文），代表卡取現行版本、其他卡片列 `also_on`。
+
+### Agent 筆記（MCP 自學習）
+
+MCP 端的外部記憶：Agent 把學到的遊戲知識寫進本機 `agent_notes`，之後任何 session（或其他 MCP client）都能召回，不必塞進 harness 的記憶檔。
+
+- **`tos_remember`**：寫入筆記（`kind` 分類：術語／機制／隊伍／關卡／更正／其他；`key` 為卡號／卡名／關卡／術語；`source` 出處）。使用者親自確認的事實設 `status=confirmed`，來源會自動標「使用者確認 YYYY-MM-DD」；其餘為 `unverified`。同 `kind+key+text` 去重更新，帶 `id` 可改既有筆記。
+- **`tos_recall`**：關鍵字檢索，`confirmed` 優先、再依被召回次數排序；每次召回累計 `hits`。
+- **自動附掛**：`tos_get_card` 會附上與該卡相關的筆記（`key` 為卡號／卡名，或 `ref` 含卡號）。
+- **邊界**：MCP 不會改變模型權重——這是「外部記憶＋檢索」式的學習；筆記是累積知識、非官方資料，與遊戲內文字衝突時以遊戲為準。行為偏好（怎麼工作）留在 harness 記憶，遊戲事實走這裡。
+
+
 ### 健檢中心（個人背包 × 建議隊伍）
 
 `tos-tool checkup` 串接官方健檢中心（<https://checkup.tosgame.com>）的後端 API，全部以標準庫實作：
@@ -180,7 +200,7 @@ Agent 查到資料後，可直接把卡片、敵技或關卡渲染成可分享�
 
 ## MCP 設定（給 Agent 使用）
 
-`tos-tool mcp` 以 stdio 提供 19 個工具：`tos_search`、`tos_get_card`、`tos_get_skill`、`tos_get_stage`、`tos_list_stages`、`tos_enemy_skills`、`tos_counters`、`tos_find_cards_by_tag`、`tos_db_stats`、`tos_render_image`（卡片／敵技／關卡圖卡；`png:true` 同時輸出 PNG；輸出目錄讀 `TOS_IMG_DIR`）、`tos_extreme_rank`（極限通關排行）、`tos_extreme_refresh`（即時抓取彙整串與試算表，`thread` 可只刷新單一串；呼叫期間其他工具仍可用、可取消，同時間僅允許一個刷新；keyword 模式可能數分鐘）、`tos_forum_search`（社群文章檢索，`type` 可篩文章類型）、`tos_forum_get`（討論串第一樓全文）、`tos_forum_refresh`（即時抓取板上文章，同步、可取消）、`tos_terms`（社群術語表：黑話／簡稱／玩法與隊伍類型用語）、`tos_checkup_profile`（背包快照）、`tos_checkup_rank`（背包 × 極限通關隊伍）、`tos_checkup_popular`（常用隊長／建議組合）。
+`tos-tool mcp` 以 stdio 提供 22 個工具：`tos_search`、`tos_get_card`（含隊伍技與相關筆記）、`tos_get_skill`、`tos_get_stage`、`tos_list_stages`、`tos_enemy_skills`、`tos_counters`、`tos_find_cards_by_tag`、`tos_db_stats`、`tos_render_image`（卡片／敵技／關卡圖卡；`png:true` 同時輸出 PNG；輸出目錄讀 `TOS_IMG_DIR`）、`tos_extreme_rank`（極限通關排行）、`tos_extreme_refresh`（即時抓取彙整串與試算表，`thread` 可只刷新單一串；呼叫期間其他工具仍可用、可取消，同時間僅允許一個刷新；keyword 模式可能數分鐘）、`tos_forum_search`（社群文章檢索，`type` 可篩文章類型）、`tos_forum_get`（討論串第一樓全文）、`tos_forum_refresh`（即時抓取板上文章，同步、可取消）、`tos_terms`（社群術語表：黑話／簡稱／玩法與隊伍類型用語）、`tos_team_skill`（隊伍技原文與發動條件；檢索會合併同內容技能並列 `also_on`）、`tos_remember`（寫入 Agent 筆記）、`tos_recall`（檢索 Agent 筆記）、`tos_checkup_profile`（背包快照）、`tos_checkup_rank`（背包 × 極限通關隊伍）、`tos_checkup_popular`（常用隊長／建議組合）。
 
 Claude Code 專案範圍 `.mcp.json`（Windows 請用絕對路徑）：
 
@@ -236,6 +256,8 @@ schtasks /Create /SC WEEKLY /D MON /TN "tos-scraper" /TR "\"C:\path\to\tos-auto\
 - 極限通關隊伍來源：**巴哈姆特神魔之塔板「通關隊長彙整」系列**與其連結的 Google 試算表（各串作者整理）。本專案只在使用者本機抓取與檢索，不重新散布試算表內容；引用時請尊重原作者並附上原串。
 - 社群文章來源：**巴哈姆特神魔之塔哈啦板**（`bsn=23805`）公開文章第一樓，以手機版頁面抓取並遵守禮貌延遲。內容為各原作者觀點（非官方）；本專案只在使用者本機儲存與檢索，不重新散布全文，引用時請附上原作者與原串連結。`community_terms` 為自語料整理出的衍生資料，出處欄標注來源討論串。
 - 健檢中心資料：<https://checkup.tosgame.com>（官方）。API 為非公開介面，可能隨網站改版失效；登入 token 與背包只存在使用者本機（token 於設定目錄、背包於 `data/tos.db`），`checkup logout` 可刪除 token。活動驗證碼不保存。
+- 隊伍技資料來源：**tos-tools**（蒼曜，<https://github.com/tinghan33704/tos-tools>）的 `monsterData.tsx`，社群整理、每日更新；`tos-tool team-skill fetch` 只取隊伍技欄位轉存本機（純 Go、免 Node），最終以遊戲內文字為準。
+- 時光牌官方數值摘要：**tos-info.app**（<https://tos-info.app/gallery>）的 chronon 圖鑑資料（版本見 `references/time-cards.md` 附錄）。
 - 名詞與功能標籤體系參考社群工具 [`tinghan33704/tos_tools`](https://github.com/tinghan33704/tos_tools) 的公開詞彙。
 - 本專案程式碼授權：**MIT**（見 [`LICENSE`](LICENSE)）。維基資料的 CC BY-SA 條款不受此授權取代，重製資料時仍須遵守維基授權。
 - `data/tos.db` 為建置產物，不隨 repo 散布。

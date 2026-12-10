@@ -5,7 +5,7 @@ description: 神魔之塔（Tower of Saviors）繁中版攻略技能：當使用
 
 # 神魔之塔攻略助手（tos-strategy）
 
-本文件寫給「另一個 LLM 攻略助手」。照下列流程與工具參數執行；家族 slug、標籤中文名與工具輸出欄位即為介面契約。完整家族登錄與邊角機制見 `references/mechanics.md`；社群技巧／玩法／隊伍類型與黑話術語見 `references/community.md`（擷取自巴哈神魔板、標注新舊）；真實通關個案與隊伍判讀示範（含「隊長及戰友均為…」閘門、2 卡隊形）見 `references/cases.md`；時光牌（流光）的系統規則、效果與應用見 `references/time-cards.md`。本文件放最常用的 40 族對照表。
+本文件寫給「另一個 LLM 攻略助手」。照下列流程與工具參數執行；家族 slug、標籤中文名與工具輸出欄位即為介面契約。完整家族登錄與邊角機制見 `references/mechanics.md`；社群技巧／玩法／隊伍類型與黑話術語見 `references/community.md`（擷取自巴哈神魔板、標注新舊）；真實通關個案與隊伍判讀示範（含「隊長及戰友均為…」閘門、2 卡隊形）見 `references/cases.md`；時光牌（流光）的系統規則、效果與應用見 `references/time-cards.md`。隊伍技原文以 `tos_team_skill`（本機 team_skills，來源 tos-tools）查詢。本文件放最常用的 40 族對照表。
 
 ## 何時使用／不使用
 
@@ -48,6 +48,9 @@ description: 神魔之塔（Tower of Saviors）繁中版攻略技能：當使用
 | `tos_forum_get` | 討論串第一樓全文（攻略／整理文） | `thread`（編號／巴哈網址／標題關鍵字）、`max_chars`（預設 6000，上限 20000） |
 | `tos_forum_refresh` | 即時抓取巴哈板上文章並更新本機（同步、可取消；預設最新 5 頁、最多 40 串） | `keywords`（逗號分隔）、`latest_pages`、`max_pages`、`max_threads` |
 | `tos_terms` | 社群術語表：黑話、簡稱、玩法與隊伍類型用語（詞義／分類／別名／出處） | `query`、`category`（轉珠／組隊／養成／關卡／活動／資源／卡片／社群）、`limit` |
+| `tos_team_skill` | 隊伍技原文與發動條件（來源 tos-tools，約 4,900 條）：無視盾、增傷、轉化、擋死等 | `card`（編號／名稱／別名，查該卡全部隊伍技）、`query`（關鍵字檢索描述與條件；同內容技能會合併，代表卡取現行版本）、`limit` |
+| `tos_remember` | 寫入 Agent 筆記（本機知識庫）：學到的機制、更正、使用者確認 | `kind`、`key`（卡號／卡名／關卡／術語）、`text`、`source`、`status`（confirmed／unverified）、`ref`、`id`（更新既有筆記） |
+| `tos_recall` | 召回 Agent 筆記（confirmed 優先；每次召回累計 hits） | `query`、`kind`、`limit`（預設 20） |
 | `tos_checkup_profile` | 已匯入本機的健檢中心背包快照 | `uid`（預設登入帳號）、`limit`（預設 30） |
 | `tos_checkup_rank` | 背包 × 極限通關隊伍：投稿列出卡片皆持有的隊長／隊伍與缺卡 | `stage`、`uid`、`top`（每位隊長保留的隊伍數） |
 | `tos_checkup_popular` | 全體玩家常用隊長、常見隊員、建議關卡／隊伍 | `action=leaders\|members\|floors\|teams`、`leader_id`、`floor_id`、`limit` |
@@ -84,6 +87,10 @@ tos-tool forum stats --json                                                     
 tos-tool forum seed-terms --file <json>                                             # 匯入術語表（全量替換）
 tos-tool forum export [--out DIR] [--batch N] [--max-chars N]                       # 匯出語料批次（Markdown）
 tos-tool term [關鍵字] [--category 轉珠] [--limit N] --json                          # 查社群術語表
+tos-tool team-skill <卡片> [--json]                                                # 隊伍技原文與發動條件
+tos-tool team-skill --query <關鍵字> [--limit N] --json                              # 檢索隊伍技描述與條件
+tos-tool team-skill fetch [--import=false]                                         # 下載 tos-tools 隊伍技並匯入（純 Go）
+tos-tool team-skill import [--file path]                                           # 匯入既有 JSON（全量替換）
 tos-tool checkup login --uid <UID>                                                 # 驗證碼由 stdin 或 TOS_CHECKUP_AUTH 讀取
 tos-tool checkup import [--uid <UID>] --json                                       # 匯入背包（同卡多副本取最強）
 tos-tool checkup rank --stage <關卡|編號> [--top N] [--teams N] --json             # 背包能組出的極限通關隊伍
@@ -160,7 +167,8 @@ tos-tool checkup status|show|logout --json                                      
 **6. 組隊**
 - 對每張候選卡 `tos_get_card`：`attr`、`race`、`star`、`cost`、`max_level`、`active_skill`／`leader_skill` 的 `effect` 與 CD/EP。
 - 核對：屬性相剋（水剋火、火剋木、木剋水、光暗互剋）、種族／屬性／星數限制（`limit_text`）、空間合計 ≤ 玩家上限、不可重複同編號、變身／合體鏈完整（`transform_to`／`merge_from`）。
-- **先問隊伍技，再配解盾**：隊伍技（`skills.kind` 無 team）與場景技能不在 DB。組隊後先 `tos_forum_search`／`tos_terms` 找社群對該隊伍技的說明（例：搜「塗珠」「羈絆」），再問使用者或看遊戲內文字確認；檢查哪些盾其實由隊伍技內建解決（例：司波深雪的「塗珠」處理全版／多組／同種類盾），避免重複配卡或把不存在的硬解算進去；`references/cases.md` 有個案示範。
+- **先查隊伍技，再配解盾**：隊伍技不在維基資料庫（`skills.kind` 無 team），但本機 `team_skills` 表已收錄（來源 tos-tools，約 4,900 條）：先 `tos_team_skill card=<隊長或關鍵成員>` 讀原文與發動條件，或用 `tos_team_skill query=<關鍵字>`（如「無視拼圖盾」「轉化」）找哪些卡內建解盾。注意社群統稱與官方名稱不同（玩家「拼圖盾」＝官方「指定形狀盾」；「塗珠」＝官方「轉化」），標籤欄用的是玩家詞、內文用官方詞，兩邊都可搜；相同技能的進化型態會合併為一筆（代表卡取現行版本，其他卡列 `also_on`）。檢查哪些盾其實由隊伍技解決（例：司波深雪「以司波深雪作隊長＋【魔法科高中的劣等生】戰友」時，移動符石會轉化觸碰符石並無視攻前盾／固定連擊盾／反首消盾等），避免重複配卡或把不成立的硬解算進去——**發動條件（隊長／戰友／成員）必須逐條核對**。查無資料再 `tos_forum_search`／`tos_terms` 或問使用者；`references/cases.md` 有個案示範。
+- **查筆記再作答，學到就寫回**：回答前可 `tos_recall` 召回本機 Agent 筆記（先前的更正與使用者確認）；學到新機制、發現資料有誤、或使用者親自確認某件事時，用 `tos_remember` 寫回（使用者確認設 `status=confirmed`，來源自動標日期；其餘 `unverified`）。`tos_get_card` 會自動附上該卡相關筆記。筆記是累積知識、非官方資料，衝突時以遊戲內文字為準。
 - 需要實戰參考時：`tos_extreme_rank stage=<關卡>` 看社群極限通關的隊長／隊員與出場統計；使用者貼上新的彙整串或查無近期關卡時，先用 `tos_extreme_refresh thread=<編號|網址>` 即時刷新，再帶回傳的 `thread.stage_id`（以字串傳）查 rank——同名挑戰任務用名稱查會挑彙整資料最多的月份，不一定是你剛刷新的那個月；`updated=false` 看 `summary.errors`（`thread.error` 標示試算表抓取失敗的串，其 `record_count` 為舊值），`thread.status` 為 `no_sheet`／`no_stage` 代表該串沒有可查隊伍（後者要先更新關卡資料）。使用者已匯入背包時用 `tos_checkup_rank stage=<關卡>` 找「可完整組出」的隊伍與缺卡，再把候選卡逐張 `tos_get_card` 核對技能與限制。彙整隊伍只是起點，敵技對應仍要回到 `tos_counters` 驗證。
 
 **7. 風險清單**
@@ -301,7 +309,7 @@ tos-tool checkup status|show|logout --json                                      
 - **敵技家族 slug 當卡片標籤**：家族 slug（如 `enhanced-shield`）不是卡片能力；硬解是 `ignore-*` 類標籤（如「無視強化盾」）。
 - **「獸外防禦」方向搞反**：X 外防禦＝對 X 以外全部減傷 → 要用 X 族（或 X 屬）輸出，不是避開 X。
 - **模糊命中當確認**：`tos_get_card` 的 `matched_by=fuzzy` 必須再核對名稱與編號。
-- **隊伍技不在資料庫**：維基卡片模板沒有現代隊伍技（`skills.kind` 僅 active／leader／combo／enemy，**沒有 team**）。技能原文出現「隊長及戰友均為…」「隊中有…」「以此卡作隊長及戰友」等閘門時，必須逐條核對實際隊長／戰友組合；經典誤判：把雙達也才成立的「無視砲」算進單達也或深雪帶隊。隊伍技一律以遊戲內文字或使用者提供為準，不可臆造；需要時請使用者貼隊伍技原文（或查維基「隊伍技能/特殊組合加成(純文字)」舊頁，但那是 2018 年前的資料，多有過時）。
+- **隊伍技用 `tos_team_skill` 查，但仍要核對條件**：維基 `skills.kind` 只有 active／leader／combo／enemy；隊伍技在本機 `team_skills`（來源 tos-tools，非官方）。原文出現「隊長及戰友均為…」「隊中有…」等閘門時，逐條核對實際隊長／戰友組合——經典誤判：把雙達也才成立的「無視砲」算進單達也或深雪帶隊。社群資料與遊戲內文字衝突時以遊戲內為準，不可臆造。
 - **2 卡不是極限操作**：彙整的 `card_count=2` 是遊戲最低隊形（隊長＋戰友），不是「碰到下限」；`card_count` 少也可能只是投稿只列關鍵卡（見 `record_complete`）。
 - **場景技能漏看**：關卡層級技能（id 10xxx）不掛在波次 `es`，需看 `limit_text`／注記；目前支援有限，遇到時明說（待驗證）。
 - **換皮＋改名**：官方復刻或推「新模式」多為換皮＋改名（機制沿用、名稱與獎勵更換；使用者確認 2026-12-11，如輪迴、戰慄不定期以新名目回歸）。遇到表上沒有的關卡／模式名，先比對結構與已知模式，別因名字陌生就當成全新機制。

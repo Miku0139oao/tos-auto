@@ -55,6 +55,8 @@ func main() {
 		err = cmdForum(args)
 	case "term":
 		err = cmdTerm(args)
+	case "team-skill":
+		err = cmdTeamSkill(args)
 	case "checkup":
 		err = cmdCheckup(args)
 	case "mcp":
@@ -108,6 +110,9 @@ func usage() {
   forum seed-terms       匯入社群術語表 JSON（--file path）
   forum export           匯出語料 Markdown 批次（--out DIR、--batch N、--max-chars N）
   term [關鍵字]          查詢社群術語表（--category、--limit N）
+  team-skill <卡片>      查隊伍技原文與發動條件（--query 關鍵字檢索、--limit N）
+  team-skill fetch       下載 tos-tools 隊伍技資料並匯入（--import=false 只寫檔；純 Go、免 Node）
+  team-skill import      匯入既有 team_skills.json（--file 路徑）
   checkup login          以 UID＋遊戲內活動驗證碼登入健檢中心（--uid；驗證碼由 stdin 或 TOS_CHECKUP_AUTH 讀取）
   checkup import         匯入自己的背包到資料庫（--uid 可指定他人公開資料）
   checkup show           列出背包卡片（--uid、--limit、--all）
@@ -798,10 +803,14 @@ func cmdMCP(args []string) error {
 	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
-	api, err := openAPI(*dbPath)
+	// 以可寫模式開啟：tos_remember 需要寫入 agent_notes，且啟動時補上 schema 遷移。
+	d, err := openAPIWrite(*dbPath)
 	if err != nil {
 		return err
 	}
+	defer d.Close()
+	api := toolapi.New(d)
+	api.Portrait = toolapi.WikiPortrait()
 	server := &mcp.Server{
 		Name:         "tos-copilot",
 		Version:      version.Version,
