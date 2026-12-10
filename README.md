@@ -158,5 +158,5 @@ schtasks /Create /SC WEEKLY /D MON /TN "tos-scraper" /TR "\"C:\path\to\tos-auto\
 
 - 遊戲資料來源：**神魔之塔繁體中文維基**（<https://tos.fandom.com/zh>，社群維護，CC BY-SA）。本專案只做結構化擷取與查詢，不重新散布原始文本；使用與再散布時請遵守維基授權並註明出處。
 - 名詞與功能標籤體系參考社群工具 [`tinghan33704/tos_tools`](https://github.com/tinghan33704/tos_tools) 的公開詞彙。
-- 本專案程式碼授權：待定（上線前補 `LICENSE`）。
+- 本專案程式碼授權：**MIT**（見 [`LICENSE`](LICENSE)）。維基資料的 CC BY-SA 條款不受此授權取代，重製資料時仍須遵守維基授權。
 - `data/tos.db` 為建置產物，不隨 repo 散布。
