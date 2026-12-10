@@ -118,6 +118,21 @@ func TestUpdateManifestMerges(t *testing.T) {
 	}
 }
 
+func TestSVGOpaque(t *testing.T) {
+	spec := CardSpec{Kind: "card", ID: "#001", Name: "測試", Attr: "水"}
+	opaque, w, h := SVGOpaque(spec)
+	if !strings.Contains(opaque, `<rect width="900"`) || !strings.Contains(opaque, `fill="#0b0f17"`) {
+		t.Error("SVGOpaque 應先鋪滿畫布底色")
+	}
+	plain, w2, h2 := SVGSize(spec)
+	if w != w2 || h != h2 || w <= 0 || h <= 0 {
+		t.Errorf("尺寸不一致：opaque=%dx%d plain=%dx%d", w, h, w2, h2)
+	}
+	if strings.Contains(plain, `fill="#0b0f17"`) {
+		t.Error("一般 SVG 不應有滿版底色")
+	}
+}
+
 func TestManifestRoundTrip(t *testing.T) {
 	dir := t.TempDir()
 	m, err := LoadManifest(dir)

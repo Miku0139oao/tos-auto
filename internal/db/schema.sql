@@ -178,3 +178,99 @@ CREATE TABLE IF NOT EXISTS fts_rowids (
   fts_rowid INTEGER NOT NULL,
   PRIMARY KEY (kind, ref_id)
 ) WITHOUT ROWID;
+
+-- ───────────────────────── 極限通關彙整（巴哈「通關隊長彙整」＋Google Sheet） ─────────────────────────
+-- 資料源：巴哈神魔板 bsn=23805 的「通關隊長彙整」系列串；每串第一樓連結一份
+-- Google 試算表（常多關卡共用一本，每關卡一個分頁）。主分頁逐列記錄投稿：
+-- 巴哈樓層、隊長、成員、戰友、隊伍類型、註記與屬性/種族組成；另有「出場統計」
+-- 分頁（卡片出場次數）。
+
+CREATE TABLE IF NOT EXISTS extreme_threads (
+  thread_id         INTEGER PRIMARY KEY,       -- 巴哈 snA
+  title             TEXT    NOT NULL,
+  author            TEXT    NOT NULL DEFAULT '',
+  posted_at         TEXT    NOT NULL DEFAULT '',
+  sheet_id          TEXT    NOT NULL DEFAULT '',
+  stage_hint        TEXT    NOT NULL DEFAULT '', -- 自標題解析的關卡名（含級別）
+  stage_id          INTEGER NOT NULL DEFAULT 0,  -- 對應 stages.id（0＝未解析）
+  official_stage_id INTEGER NOT NULL DEFAULT 0,  -- 試算表 B 欄的遊戲關卡編號（若有）
+  record_count      INTEGER NOT NULL DEFAULT 0,
+  status            TEXT    NOT NULL DEFAULT '', -- ok | no_sheet | no_stage | parse_error
+  error             TEXT    NOT NULL DEFAULT '',
+  fetched_at        TEXT    NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS extreme_tabs (
+  sheet_id          TEXT    NOT NULL,
+  gid               TEXT    NOT NULL,
+  name              TEXT    NOT NULL DEFAULT '',
+  kind              TEXT    NOT NULL DEFAULT '', -- main | stats | other
+  thread_id         INTEGER NOT NULL DEFAULT 0,
+  stage_id          INTEGER NOT NULL DEFAULT 0,
+  official_stage_id INTEGER NOT NULL DEFAULT 0,
+  record_count      INTEGER NOT NULL DEFAULT 0,
+  fetched_at        TEXT    NOT NULL DEFAULT '',
+  PRIMARY KEY (sheet_id, gid)
+) WITHOUT ROWID;
+
+CREATE TABLE IF NOT EXISTS extreme_teams (
+  id                INTEGER PRIMARY KEY AUTOINCREMENT,
+  thread_id         INTEGER NOT NULL DEFAULT 0,
+  sheet_id          TEXT    NOT NULL DEFAULT '',
+  gid               TEXT    NOT NULL DEFAULT '',
+  tab_name          TEXT    NOT NULL DEFAULT '',
+  section           TEXT    NOT NULL DEFAULT '', -- 分頁內區段標籤（如「12月-LV10」）
+  stage_id          INTEGER NOT NULL DEFAULT 0,
+  official_stage_id INTEGER NOT NULL DEFAULT 0,
+  floor             INTEGER NOT NULL DEFAULT 0,  -- 巴哈樓層
+  leader_card_id    INTEGER NOT NULL,
+  member_ids        TEXT    NOT NULL DEFAULT '[]',
+  helper_card_id    INTEGER NOT NULL DEFAULT 0,
+  card_count        INTEGER NOT NULL DEFAULT 0,
+  team_type         TEXT    NOT NULL DEFAULT '',
+  group_label       TEXT    NOT NULL DEFAULT '',
+  record_type       TEXT    NOT NULL DEFAULT '',
+  attr_comp         TEXT    NOT NULL DEFAULT '',
+  race_comp         TEXT    NOT NULL DEFAULT '',
+  note              TEXT    NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_extreme_teams_stage  ON extreme_teams(stage_id);
+CREATE INDEX IF NOT EXISTS idx_extreme_teams_leader ON extreme_teams(leader_card_id);
+CREATE INDEX IF NOT EXISTS idx_extreme_teams_sheet  ON extreme_teams(sheet_id, gid);
+
+CREATE TABLE IF NOT EXISTS extreme_card_stats (
+  sheet_id    TEXT    NOT NULL,
+  gid         TEXT    NOT NULL,
+  stage_id    INTEGER NOT NULL DEFAULT 0,
+  card_id     INTEGER NOT NULL,
+  appearances INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (sheet_id, gid, stage_id, card_id)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_extreme_stats_stage ON extreme_card_stats(stage_id);
+
+-- ───────────────────────── 神魔健檢中心（checkup.tosgame.com） ─────────────────────────
+-- 玩家以 UID＋遊戲內「活動驗證碼」登入後匯入的個人資料；僅存本機 SQLite。
+-- token 不落庫（存使用者設定目錄），raw 保留原始 userData 以容忍欄位變動。
+
+CREATE TABLE IF NOT EXISTS checkup_players (
+  uid              INTEGER PRIMARY KEY,
+  nickname         TEXT    NOT NULL DEFAULT '',
+  cards_updated_at TEXT    NOT NULL DEFAULT '',
+  profile_updated_at TEXT  NOT NULL DEFAULT '',
+  raw              TEXT    NOT NULL DEFAULT '',
+  fetched_at       TEXT    NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS checkup_cards (
+  uid           INTEGER NOT NULL,
+  card_id       INTEGER NOT NULL,
+  level         INTEGER NOT NULL DEFAULT 0,
+  skill_level   INTEGER NOT NULL DEFAULT 0,
+  enhance_level INTEGER NOT NULL DEFAULT 0,
+  level_max     INTEGER NOT NULL DEFAULT 0,  -- 以本機 cards.max_level 判定
+  star          INTEGER NOT NULL DEFAULT 0,
+  attr          TEXT    NOT NULL DEFAULT '',
+  race          TEXT    NOT NULL DEFAULT '',
+  raw           TEXT    NOT NULL DEFAULT '',
+  PRIMARY KEY (uid, card_id)
+) WITHOUT ROWID;

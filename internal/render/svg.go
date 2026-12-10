@@ -231,6 +231,22 @@ func fitAttrs(s string, size, avail float64) string {
 
 // SVG 將 spec 渲染成完整的 SVG 字串（不含 XML 宣告，可直接內嵌 HTML）。
 func SVG(spec CardSpec) string {
+	s, _, _ := svg(spec, false)
+	return s
+}
+
+// SVGSize 回傳 SVG 字串與畫布尺寸（寬、高），供轉檔時指定視窗大小。
+func SVGSize(spec CardSpec) (string, int, int) {
+	return svg(spec, false)
+}
+
+// SVGOpaque 產生 PNG 轉檔用的版本：整張畫布先鋪滿深色底，
+// 避免圓角外的區域在瀏覽器截圖時露出白邊。
+func SVGOpaque(spec CardSpec) (string, int, int) {
+	return svg(spec, true)
+}
+
+func svg(spec CardSpec, opaque bool) (string, int, int) {
 	accent := attrColor(spec.Attr)
 
 	// 先換行，據此計算總高度。
@@ -285,6 +301,9 @@ func SVG(spec CardSpec) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, `<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d" viewBox="0 0 %d %d" role="img" aria-label="%s">`,
 		canvasW, height, canvasW, height, esc(spec.Name))
+	if opaque {
+		fmt.Fprintf(&b, `<rect width="%d" height="%d" fill="#0b0f17"/>`, canvasW, height)
+	}
 	fmt.Fprintf(&b, `<rect width="%d" height="%d" rx="24" fill="#0f1420"/>`, canvasW, height)
 	fmt.Fprintf(&b, `<rect width="%d" height="6" rx="3" fill="%s"/>`, canvasW, accent)
 	fmt.Fprintf(&b, `<g font-family="%s">`, fontStack)
@@ -400,5 +419,5 @@ func SVG(spec CardSpec) string {
 	}
 
 	b.WriteString(`</g></svg>`)
-	return b.String()
+	return b.String(), canvasW, height
 }

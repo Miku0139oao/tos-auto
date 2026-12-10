@@ -27,6 +27,8 @@ type ManifestItem struct {
 	DataVersion string `json:"data_version"`
 	GeneratedAt string `json:"generated_at"`
 	Bytes       int    `json:"bytes"`
+	PNGFile     string `json:"png_file,omitempty"` // 由 --png 產生的點陣圖（選填）
+	PNGBytes    int    `json:"png_bytes,omitempty"`
 }
 
 // ManifestPath 回傳輸出目錄中的 manifest 檔名。

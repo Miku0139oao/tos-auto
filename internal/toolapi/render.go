@@ -29,7 +29,18 @@ type RenderResult struct {
 	ToolVersion string `json:"tool_version"`
 	GeneratedAt string `json:"generated_at,omitempty"`
 	Cached      bool   `json:"cached"`
-	Portrait    bool   `json:"portrait"` // 是否嵌入了角色圖（false 表示用屬性色塊）
+	Portrait    bool   `json:"portrait"`           // 是否嵌入了角色圖／代表圖
+	PNGFile     string `json:"png_file,omitempty"` // --png 產生的點陣圖
+	PNGBytes    int    `json:"png_bytes,omitempty"`
+	PNGError    string `json:"png_error,omitempty"`
+}
+
+// RenderOptions 是一次圖卡生成的選項。
+type RenderOptions struct {
+	OutDir    string
+	Force     bool
+	WithImage bool // 是否嵌入維基圖片
+	PNG       bool // 是否同時輸出 PNG
 }
 
 // CheckEntry 是 manifest 中單一圖卡的狀態。
@@ -584,11 +595,19 @@ func safeManifestFile(name string) bool {
 // 同一份資料重複呼叫會回傳快取（Cached=true）；force=true 時強制重寫
 // （卡片圖檔也會重新抓取）。卡片會嵌入維基角色圖（需 API.Portrait）。
 func (a *API) RenderImage(kind, key, outDir string, force bool) (*RenderResult, error) {
-	return a.RenderImageOpt(kind, key, outDir, force, true)
+	return a.Render(kind, key, RenderOptions{OutDir: outDir, Force: force, WithImage: true})
 }
 
 // RenderImageOpt 同 RenderImage；withImage=false 時不抓角色圖，改用屬性色塊。
 func (a *API) RenderImageOpt(kind, key, outDir string, force, withImage bool) (*RenderResult, error) {
+	return a.Render(kind, key, RenderOptions{OutDir: outDir, Force: force, WithImage: withImage})
+}
+
+// Render 是圖卡生成的完整入口，可同時輸出 PNG（opt.PNG）。
+func (a *API) Render(kind, key string, opt RenderOptions) (*RenderResult, error) {
+	outDir := opt.OutDir
+	force := opt.Force
+	withImage := opt.WithImage
 	kind = strings.ToLower(strings.TrimSpace(kind))
 	key = strings.TrimSpace(key)
 	if key == "" {
@@ -670,11 +689,15 @@ func (a *API) RenderImageOpt(kind, key, outDir string, force, withImage bool) (*
 		if it, ok := m.Items[manifestKey]; ok && it.Hash == hash && it.DataVersion == dataVersion && safeManifestFile(it.File) {
 			path := filepath.Join(outDir, it.File)
 			if fi, statErr := os.Stat(path); statErr == nil && (it.Bytes <= 0 || fi.Size() == int64(it.Bytes)) {
-				return &RenderResult{
+				res := &RenderResult{
 					Kind: kind, Key: manifestKey, File: path, Hash: hash,
 					DataVersion: dataVersion, ToolVersion: version.Version,
 					GeneratedAt: it.GeneratedAt, Cached: true, Portrait: portrait,
-				}, nil
+				}
+				if opt.PNG {
+					a.attachPNG(res, spec, outDir, manifestKey, it)
+				}
+				return res, nil
 			}
 		}
 	}
@@ -688,10 +711,28 @@ func (a *API) RenderImageOpt(kind, key, outDir string, force, withImage bool) (*
 	if err := writeFileAtomic(path, []byte(svg)); err != nil {
 		return nil, err
 	}
+	var pngName, pngErr string
+	var pngBytes int
+	if opt.PNG {
+		pngPath := strings.TrimSuffix(path, ".svg") + ".png"
+		size, err := a.writePNG(spec, pngPath)
+		if err != nil {
+			pngErr = err.Error()
+		} else {
+			pngName = filepath.Base(pngPath)
+			pngBytes = size
+		}
+	}
 	now := time.Now().UTC().Format(time.RFC3339)
 	item := render.ManifestItem{
 		File: fileName, Kind: kind, Key: manifestKey, Hash: hash,
 		DataVersion: dataVersion, GeneratedAt: now, Bytes: len(svg),
+		PNGFile: pngName, PNGBytes: pngBytes,
+	}
+	// 記錄舊版 PNG，稍後在新版沒有 PNG 時清掉，避免同路徑留下過期快照。
+	oldPNG := ""
+	if old, ok := m.Items[manifestKey]; ok && safeManifestFile(old.PNGFile) {
+		oldPNG = old.PNGFile
 	}
 	if err := render.UpdateManifest(outDir, func(m *render.Manifest) {
 		m.Tool = "tos-tool"
@@ -702,11 +743,99 @@ func (a *API) RenderImageOpt(kind, key, outDir string, force, withImage bool) (*
 	}); err != nil {
 		return nil, err
 	}
-	return &RenderResult{
+	if pngName == "" && oldPNG != "" {
+		referenced := false
+		for k, other := range m.Items {
+			if k != manifestKey && other.PNGFile == oldPNG {
+				referenced = true
+				break
+			}
+		}
+		if !referenced {
+			_ = os.Remove(filepath.Join(outDir, oldPNG))
+		}
+	}
+	res := &RenderResult{
 		Kind: kind, Key: manifestKey, File: path, Hash: hash,
 		DataVersion: dataVersion, ToolVersion: version.Version,
 		GeneratedAt: now, Cached: false, Portrait: portrait,
-	}, nil
+	}
+	if pngName != "" {
+		res.PNGFile = strings.TrimSuffix(path, ".svg") + ".png"
+		res.PNGBytes = pngBytes
+	}
+	res.PNGError = pngErr
+	return res, nil
+}
+
+// rasterizePNG 可被測試替換，避免測試依賴本機瀏覽器。
+var rasterizePNG = RasterizePNG
+
+// writePNG 以深色滿版 SVG 產生 PNG（圓角外不露白邊），回傳檔案大小。
+func (a *API) writePNG(spec render.CardSpec, pngPath string) (int, error) {
+	svg, width, height := render.SVGOpaque(spec)
+	dir := filepath.Dir(pngPath)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return 0, err
+	}
+	tmp, err := os.CreateTemp(dir, ".png-src-*.svg")
+	if err != nil {
+		return 0, err
+	}
+	tmpName := tmp.Name()
+	if _, err := tmp.WriteString(svg); err != nil {
+		tmp.Close()
+		os.Remove(tmpName)
+		return 0, err
+	}
+	if err := tmp.Close(); err != nil {
+		os.Remove(tmpName)
+		return 0, err
+	}
+	defer os.Remove(tmpName)
+	if err := rasterizePNG(tmpName, pngPath, width, height); err != nil {
+		return 0, err
+	}
+	fi, err := os.Stat(pngPath)
+	if err != nil {
+		return 0, err
+	}
+	if fi.Size() == 0 {
+		return 0, fmt.Errorf("PNG 檔案為空：%s", pngPath)
+	}
+	return int(fi.Size()), nil
+}
+
+// attachPNG 在快取命中時補上 PNG：manifest 有記錄且檔案完整就重用，
+// 否則重新轉檔並把 PNG 資訊寫回 manifest。
+// 寫回前會確認 manifest 中的項目仍與本次渲染的 hash／資料版本一致，
+// 避免轉檔期間被其他行程以不同 spec 覆寫時，把舊 PNG 綁到新項目上。
+func (a *API) attachPNG(res *RenderResult, spec render.CardSpec, outDir, manifestKey string, it render.ManifestItem) {
+	pngPath := strings.TrimSuffix(res.File, ".svg") + ".png"
+	if it.PNGFile != "" && safeManifestFile(it.PNGFile) && it.PNGBytes > 0 &&
+		it.PNGFile == filepath.Base(pngPath) {
+		if fi, err := os.Stat(filepath.Join(outDir, it.PNGFile)); err == nil && fi.Size() == int64(it.PNGBytes) {
+			res.PNGFile = filepath.Join(outDir, it.PNGFile)
+			res.PNGBytes = it.PNGBytes
+			return
+		}
+	}
+	size, err := a.writePNG(spec, pngPath)
+	if err != nil {
+		res.PNGError = err.Error()
+		return
+	}
+	res.PNGFile = pngPath
+	res.PNGBytes = size
+	_ = render.UpdateManifest(outDir, func(m *render.Manifest) {
+		cur, ok := m.Items[manifestKey]
+		if !ok || cur.Hash != res.Hash || cur.DataVersion != res.DataVersion {
+			return // 期間已被其他行程以不同 spec 覆寫：丟棄本次 PNG 綁定
+		}
+		cur.PNGFile = filepath.Base(pngPath)
+		cur.PNGBytes = size
+		m.Items[manifestKey] = cur
+	})
 }
 
 // CheckImages 檢查輸出目錄中的圖卡是否與目前資料版本一致。
@@ -741,10 +870,41 @@ func (a *API) CheckImages(outDir string) (*CheckResult, error) {
 			entry.Stale = true
 			entry.Reason = "資料版本已更新"
 		}
+		if !entry.Stale && it.PNGFile != "" {
+			if !safeManifestFile(it.PNGFile) {
+				entry.Stale = true
+				entry.Reason = "PNG 檔名不合法"
+			} else if fi, err := os.Stat(filepath.Join(outDir, it.PNGFile)); err != nil {
+				entry.Stale = true
+				entry.Reason = "PNG 檔案不存在"
+			} else if it.PNGBytes > 0 && fi.Size() != int64(it.PNGBytes) {
+				entry.Stale = true
+				entry.Reason = "PNG 大小不符（可能損毀）"
+			}
+		}
 		if entry.Stale {
 			res.StaleCount++
 		}
 		res.Entries = append(res.Entries, entry)
+	}
+	// 掃描目錄中未被 manifest 引用的 PNG（重繪或轉檔失敗後可能遺留舊快照）。
+	referenced := make(map[string]bool, len(m.Items))
+	for _, it := range m.Items {
+		if it.PNGFile != "" {
+			referenced[it.PNGFile] = true
+		}
+	}
+	if files, globErr := filepath.Glob(filepath.Join(outDir, "*.png")); globErr == nil {
+		for _, p := range files {
+			name := filepath.Base(p)
+			if referenced[name] {
+				continue
+			}
+			res.Entries = append(res.Entries, CheckEntry{
+				File: name, Stale: true, Reason: "孤兒 PNG（未被 manifest 引用）",
+			})
+			res.StaleCount++
+		}
 	}
 	return res, nil
 }

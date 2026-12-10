@@ -2,6 +2,8 @@ package toolapi
 
 import (
 	"context"
+	"encoding/binary"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -434,6 +436,180 @@ func TestRenderImageCacheDetectsCorruptFile(t *testing.T) {
 	fi, err := os.Stat(res2.File)
 	if err != nil || fi.Size() <= int64(len("<svg")) {
 		t.Errorf("檔案應被重繪：err=%v size=%d", err, fi.Size())
+	}
+}
+
+func TestRenderImagePNG(t *testing.T) {
+	a := testAPI(t)
+	if err := a.DB.UpsertCards([]model.Card{{ID: 1, Name: "測試卡", Attr: "水"}}); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	old := rasterizePNG
+	t.Cleanup(func() { rasterizePNG = old })
+	calls := 0
+	var gotW, gotH int
+	rasterizePNG = func(svgPath, pngPath string, w, h int) error {
+		calls++
+		gotW, gotH = w, h
+		if _, err := os.Stat(svgPath); err != nil {
+			t.Errorf("轉檔來源 SVG 不存在：%v", err)
+		}
+		return os.WriteFile(pngPath, append(append([]byte{}, pngMagic...), make([]byte, 20)...), 0o644)
+	}
+
+	res, err := a.Render("card", "1", RenderOptions{OutDir: dir, WithImage: false, PNG: true})
+	if err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+	if res.PNGFile == "" || res.PNGError != "" || calls != 1 || res.PNGBytes == 0 {
+		t.Fatalf("PNG 結果 = %+v calls=%d", res, calls)
+	}
+	if gotW != 900 || gotH <= 0 {
+		t.Errorf("PNG 尺寸 = %dx%d", gotW, gotH)
+	}
+	if _, err := os.Stat(res.PNGFile); err != nil {
+		t.Fatalf("PNG 檔不存在：%v", err)
+	}
+	m, err := render.LoadManifest(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	item := m.Items["card:1"]
+	if item.PNGFile != filepath.Base(res.PNGFile) || item.PNGBytes == 0 {
+		t.Errorf("manifest PNG 欄位 = %+v", item)
+	}
+
+	// 第二次快取命中時應重用既有 PNG，不再轉檔
+	res2, err := a.Render("card", "1", RenderOptions{OutDir: dir, WithImage: false, PNG: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res2.Cached || res2.PNGFile == "" || calls != 1 || res2.PNGBytes != res.PNGBytes {
+		t.Errorf("快取時 PNG 應重用：res=%+v calls=%d", res2, calls)
+	}
+}
+
+func TestRenderImageRemovesStalePNGOnRerender(t *testing.T) {
+	a := testAPI(t)
+	if err := a.DB.UpsertCards([]model.Card{{ID: 1, Name: "測試卡", Attr: "水"}}); err != nil {
+		t.Fatal(err)
+	}
+	old := rasterizePNG
+	t.Cleanup(func() { rasterizePNG = old })
+	rasterizePNG = func(svgPath, pngPath string, w, h int) error {
+		return os.WriteFile(pngPath, append(append([]byte{}, pngMagic...), make([]byte, 20)...), 0o644)
+	}
+	dir := t.TempDir()
+	res, err := a.Render("card", "1", RenderOptions{OutDir: dir, WithImage: false, PNG: true})
+	if err != nil || res.PNGFile == "" {
+		t.Fatalf("首次 PNG：res=%+v err=%v", res, err)
+	}
+	// 資料版本變更後不帶 PNG 重繪：舊 PNG 屬過期快照，應被清除。
+	if err := a.DB.SetMeta("scrape_inc_at", "2026-12-11T00:00:00Z"); err != nil {
+		t.Fatal(err)
+	}
+	res2, err := a.Render("card", "1", RenderOptions{OutDir: dir, WithImage: false})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res2.Cached {
+		t.Fatal("資料版本變更後不應回報快取")
+	}
+	if _, err := os.Stat(res.PNGFile); !os.IsNotExist(err) {
+		t.Errorf("過期 PNG 應被移除：%v", err)
+	}
+	m, err := render.LoadManifest(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.Items["card:1"].PNGFile != "" {
+		t.Errorf("manifest 不應再記錄 PNG：%+v", m.Items["card:1"])
+	}
+}
+
+func TestRenderImagePNGError(t *testing.T) {
+	a := testAPI(t)
+	if err := a.DB.UpsertCards([]model.Card{{ID: 1, Name: "測試卡", Attr: "水"}}); err != nil {
+		t.Fatal(err)
+	}
+	old := rasterizePNG
+	t.Cleanup(func() { rasterizePNG = old })
+	rasterizePNG = func(svgPath, pngPath string, w, h int) error {
+		return errors.New("boom")
+	}
+	res, err := a.Render("card", "1", RenderOptions{OutDir: t.TempDir(), WithImage: false, PNG: true})
+	if err != nil {
+		t.Fatalf("PNG 失敗不應讓整個渲染失敗：%v", err)
+	}
+	if res.PNGError == "" || res.PNGFile != "" {
+		t.Errorf("PNG 失敗結果 = %+v", res)
+	}
+	if _, err := os.Stat(res.File); err != nil {
+		t.Errorf("SVG 仍應存在：%v", err)
+	}
+}
+
+func TestVerifyPNG(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "a.png")
+	iend := []byte{0, 0, 0, 0, 'I', 'E', 'N', 'D', 0xAE, 0x42, 0x60, 0x82}
+	buf := append([]byte{}, pngMagic...)
+	buf = append(buf, make([]byte, 16)...)
+	binary.BigEndian.PutUint32(buf[16:20], 10)
+	binary.BigEndian.PutUint32(buf[20:24], 20)
+	buf = append(buf, iend...)
+	if err := os.WriteFile(p, buf, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyPNG(p, 10, 20); err != nil {
+		t.Errorf("verifyPNG 合法檔：%v", err)
+	}
+	if err := verifyPNG(p, 11, 20); err == nil {
+		t.Error("尺寸不符應報錯")
+	}
+	// 缺少 IEND（半截檔）必須被拒絕。
+	trunc := filepath.Join(dir, "trunc.png")
+	if err := os.WriteFile(trunc, buf[:len(buf)-12], 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyPNG(trunc, 10, 20); err == nil {
+		t.Error("缺少 IEND 應報錯")
+	}
+	bad := filepath.Join(dir, "bad.png")
+	if err := os.WriteFile(bad, []byte("not png"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyPNG(bad, 10, 20); err == nil {
+		t.Error("非 PNG 應報錯")
+	}
+}
+
+func TestCheckImagesReportsOrphanPNG(t *testing.T) {
+	a := testAPI(t)
+	if err := a.DB.UpsertCards([]model.Card{{ID: 1, Name: "測試卡", Attr: "水"}}); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if _, err := a.Render("card", "1", RenderOptions{OutDir: dir, WithImage: false}); err != nil {
+		t.Fatal(err)
+	}
+	orphan := filepath.Join(dir, "orphan.png")
+	if err := os.WriteFile(orphan, append(append([]byte{}, pngMagic...), make([]byte, 20)...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res, err := a.CheckImages(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, e := range res.Entries {
+		if e.File == "orphan.png" && e.Stale && strings.Contains(e.Reason, "孤兒") {
+			found = true
+		}
+	}
+	if !found || res.StaleCount == 0 {
+		t.Errorf("應回報孤兒 PNG：%+v", res)
 	}
 }
 

@@ -39,7 +39,11 @@ description: 神魔之塔（Tower of Saviors）繁中版攻略技能：當使用
 | `tos_counters` | 解盾對照：機制＋硬解標籤＋軟解＋範例卡 | `enemy`（敵技名或家族，如 `首消水符石盾`、`拼圖盾`）、`limit` |
 | `tos_find_cards_by_tag` | 依功能標籤找卡 | `tag`（中文名或 slug，如 `無視拼圖盾`）、`limit`（預設 20） |
 | `tos_db_stats` | 資料庫概況與新鮮度 | 無 |
-| `tos_render_image` | 生成攻略圖卡 SVG（卡片／敵技／關卡；卡片嵌角色圖、關卡嵌 BOSS 代表圖） | `kind=card\|enemy\|stage`、`key`（卡片編號／名稱、敵技名或關卡名）、`force`（略過快取）、`image`（是否嵌維基圖片，預設 true）；輸出目錄讀 `TOS_IMG_DIR`，預設 `assets/generated` |
+| `tos_render_image` | 生成攻略圖卡（SVG，可同時輸出 PNG；卡片嵌角色圖、關卡嵌 BOSS 代表圖） | `kind=card\|enemy\|stage`、`key`（卡片編號／名稱、敵技名或關卡名）、`force`（略過快取）、`image`（是否嵌維基圖片，預設 true）、`png`（同時轉 PNG，預設 false）；輸出目錄讀 `TOS_IMG_DIR`，預設 `assets/generated` |
+| `tos_extreme_rank` | 極限通關彙整排行（巴哈「通關隊長彙整」＋Google 試算表） | `stage`（名稱或編號）、`global`（全域隊長排行）、`card`（查某卡出現的關卡）、`limit` |
+| `tos_checkup_profile` | 已匯入本機的健檢中心背包快照 | `uid`（預設登入帳號）、`limit`（預設 30） |
+| `tos_checkup_rank` | 背包 × 極限通關隊伍：投稿列出卡片皆持有的隊長／隊伍與缺卡 | `stage`、`uid`、`top`（每位隊長保留的隊伍數） |
+| `tos_checkup_popular` | 全體玩家常用隊長、常見隊員、建議關卡／隊伍 | `action=leaders\|members\|floors\|teams`、`leader_id`、`floor_id`、`limit` |
 
 **CLI 對照**（同一份查詢邏輯；`--json` 取結構化輸出；`--db` 或環境變數 `TOS_DB` 指定資料庫）：
 
@@ -55,13 +59,49 @@ tos-tool tag <名稱|slug> --json # 標籤定義＋解盾對策＋持有卡片
 tos-tool tags [--kind card|enemy|leader|team] --json
 tos-tool counters <敵技名/家族> --json
 tos-tool stats --json           # 新鮮度（meta：scrape_full_at / scrape_inc_at / schema_version）
-tos-tool image card <編號|名稱> [--out-dir 目錄] [--force] [--no-image] --json   # 攻略圖卡（角色圖）
-tos-tool image enemy <敵技名> [--out-dir 目錄] [--force] --json
-tos-tool image stage <關卡名> [--out-dir 目錄] [--force] --json                    # 關卡圖卡（逐波＋敵技）
-tos-tool image check [--out-dir 目錄] --json                                       # 過期圖卡清單
+tos-tool image card <編號|名稱> [--out-dir 目錄] [--force] [--no-image] [--png] --json   # 攻略圖卡（角色圖）
+tos-tool image enemy <敵技名> [--out-dir 目錄] [--force] [--png] --json
+tos-tool image stage <關卡名> [--out-dir 目錄] [--force] [--png] --json            # 關卡圖卡（逐波＋敵技）
+tos-tool image check [--out-dir 目錄] --json                                       # 過期／損壞圖卡清單
+tos-tool extreme import [--keyword 通關隊長彙整] [--thread N] --json               # 匯入巴哈彙整串與試算表
+tos-tool extreme reimport [--sheet ID] --json                                      # 以既有資料重算對位（不重抓巴哈）
+tos-tool extreme list --json                                                       # 已匯入的串／隊伍／已對位關卡
+tos-tool extreme rank --stage <關卡|編號> [--limit N] --json                       # 隊長／成員／出場統計排行
+tos-tool extreme rank --global --json                                              # 全域隊長排行
+tos-tool extreme rank --card <編號> --json                                         # 某卡出現的關卡
+tos-tool checkup login --uid <UID>                                                 # 驗證碼由 stdin 或 TOS_CHECKUP_AUTH 讀取
+tos-tool checkup import [--uid <UID>] --json                                       # 匯入背包（同卡多副本取最強）
+tos-tool checkup rank --stage <關卡|編號> [--top N] [--teams N] --json             # 背包能組出的極限通關隊伍
+tos-tool checkup popular leaders|members|floors|teams [...] --json                  # 全體玩家統計
+tos-tool checkup status|show|logout --json                                         # 登入狀態／背包／登出
 ```
 
 註：`families`、`tags` 為 CLI 專有清單命令；MCP 端以 `tos_enemy_skills`、`tos_counters` 替代。
+
+### 輸出圖卡
+
+要「圖」時一律走 `tos_render_image`（MCP）或 `tos-tool image …`（CLI），不要自行改寫 SVG、也不要假設本機裝了 rsvg-convert／inkscape／ImageMagick。
+
+- **需要 PNG 時帶 `png:true`（CLI `--png`；預設只輸出 SVG）**：需要可直接分享的圖片時用 `png:true`（CLI `--png`）。工具依序嘗試 rsvg-convert、Inkscape，再退到 Chrome／Chromium／Edge／Firefox 無頭模式；成功回傳 `png_file`／`png_bytes`。PNG 為深色滿版（`#0b0f17`），圓角外不露白。
+- **轉檔安全性**：PNG 先寫入同目錄唯一暫存檔，驗證（檔頭、尺寸、IEND）通過才改名到正式檔名；轉檔失敗不會覆蓋或刪除既有的有效 PNG。
+- **尺寸以 SVG 的 `width`／`height` 為準**：寬固定 900，高度依內容計算（卡片／敵技數百至千餘 px，關卡隨波數可到數千 px）；工具轉檔時自動用同尺寸，不需手動指定。
+- **轉檔失敗**：結果帶 `png_error`，`file` 指向的 SVG 仍有效。先回報錯誤原因再決定：可直接送 SVG；若一定要 PNG，用 Firefox 無頭模式手動轉（不需額外套件）：
+  `firefox --headless --window-size=<W>,<H> --screenshot out.png file:///<絕對路徑>.svg`
+  Chrome／Edge 需再加 `--user-data-dir=<空的暫存資料夾>`、`--headless=new`、`--force-device-scale-factor=1`、`--screenshot=<路徑>`；缺暫存 profile 時可能不輸出檔案。`--window-size` 必須等於 SVG 尺寸，否則會裁切或留邊。
+- **快取與重轉**：manifest 記錄 `png_file`／`png_bytes`，SVG 未變時不會重轉；要重新抓角色圖或強制重轉用 `force:true`（CLI `--force`）。`tos-tool image check` 會列出 SVG 過期、PNG 遺失或大小不符的項目。
+- **不要用 ImageMagick**：Windows 上的 `convert` 是系統內建的磁碟轉換工具（convert.exe），不是 ImageMagick，誤用會動到磁碟分割。
+
+### 極限通關排行與背包媒合
+
+使用者問「這關大家都怎麼組／有哪些隊伍／我的背包能不能打」時，先查彙整資料，再回到卡片與敵技驗證。
+
+- **資料語意**：`tos_extreme_rank` 的隊伍來自巴哈「通關隊長彙整」串連結的 Google 試算表，是社群**實際極限通關投稿**，不是理論隊。每隊含隊長、隊員、戰友、樓層與註記；**多數投稿只列關鍵卡片**（`card_count` 是投稿張數，`record_complete` 才表示列滿 4 名隊員），不要把部分名單講成完整 6 人隊。「出場統計」是試算表自己的計數。
+- **關卡對位**：同名挑戰任務每個月是獨立 `stage`；`--stage "挑戰任務 LV.10"` 會挑彙整資料最多的月份，若使用者指名月份（如 2025/12），先 `tos-tool stage "挑戰任務 LV.10" --limit 200 --json` 找該月 `stage.id`，再 `--stage <id>`。`stage_id=0` 是尚未對位的資料，**不要引用**。
+- **後期 LV.9 多數月份沒有彙整**（難度偏低），月挑戰榜以 LV.10／Extra 為主；缺資料就明說，不要用其他月份遞補。
+- **背包媒合**：`tos_checkup_rank` 以「投稿列出的隊長與隊員皆持有」算可組出；**戰友可借用、不列入需求**。投稿常只列關鍵卡片，回覆時要說明「依投稿名單」、必要時附上 `card_count`／`record_complete`，不要宣稱已驗證完整隊伍。背包快照來自使用者主動登入健檢中心（`checkup login`／`import`），驗證碼只在使用者手上，Agent 不得代為登入或索取。
+- **常用排行**：`tos_checkup_popular` 的 `count` 欄位是**名次**（1＝最常用；隊員組合同分同名次），不是使用次數；回覆時說「第 N 名」而不是「N 次」。`leaders`／`members`／`floors`／`teams` 免登入即可查。
+- **育成狀態**：本機只有卡片滿等等級（`max_level`），所以輸出「滿等」；技能等級與昇華等級照原值顯示。官方 All Max／Dual Max 需要 maxSkill／maxRefine，本工具不臆測。
+- **引用禮貌**：引用隊伍時附上巴哈樓層（`floor`）與原串精神；不要重新散布整份試算表。
 
 ## 攻略思考流程
 
@@ -95,6 +135,7 @@ tos-tool image check [--out-dir 目錄] --json                                  
 **6. 組隊**
 - 對每張候選卡 `tos_get_card`：`attr`、`race`、`star`、`cost`、`max_level`、`active_skill`／`leader_skill` 的 `effect` 與 CD/EP。
 - 核對：屬性相剋（水剋火、火剋木、木剋水、光暗互剋）、種族／屬性／星數限制（`limit_text`）、空間合計 ≤ 玩家上限、不可重複同編號、變身／合體鏈完整（`transform_to`／`merge_from`）。
+- 需要實戰參考時：`tos_extreme_rank stage=<關卡>` 看社群極限通關的隊長／隊員與出場統計；使用者已匯入背包時用 `tos_checkup_rank stage=<關卡>` 找「可完整組出」的隊伍與缺卡，再把候選卡逐張 `tos_get_card` 核對技能與限制。彙整隊伍只是起點，敵技對應仍要回到 `tos_counters` 驗證。
 
 **7. 風險清單**
 - 逐項掃：無法控制（`enemy-uncontrollable`）、無視減傷／無視意志（百分比扣血、自爆不可用普通減傷扛）、先制／突擊、附加消除、技能封鎖／重置、終結倒數、雙血第二段換技。

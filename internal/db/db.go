@@ -63,8 +63,10 @@ var columnMigrations = []struct{ table, column, ddl string }{
 }
 
 // 目前 schema 版本；v3 新增 fts_rowids（FTS5 rowid 對照表），
-// v4 將 skills 唯一鍵由 name 改為 (name, kind, src_id)。
-const schemaVersion = 4
+// v4 將 skills 唯一鍵由 name 改為 (name, kind, src_id)，
+// v5 新增極限通關彙整（extreme_*）與健檢中心（checkup_*）資料表（定義於 schema.sql），
+// v6 調整 checkup_cards：改存技能等級／昇華等級與滿等判定。
+const schemaVersion = 6
 
 // migrate 將既有資料庫補上缺少的欄位與資料表內容（幂等）。
 func (d *DB) migrate() error {
@@ -105,7 +107,25 @@ func (d *DB) migrate() error {
 		}
 	}
 
-	_, err := d.sql.Exec(`INSERT INTO meta(key, value) VALUES('schema_version', '4')
+	// v5→v6：checkup_cards 舊版以 all_max/dual_max 表示育成狀態，但本機沒有
+	// 官方 maxSkill/maxRefine，無法可靠判定；改存原始技能等級／昇華等級與滿等判定。
+	// 此表在 v5 尚未實際寫入資料，直接重建。
+	if cur < 6 {
+		has, err := d.hasColumn("checkup_cards", "skill_level")
+		if err != nil {
+			return err
+		}
+		if !has {
+			if _, err := d.sql.Exec(`DROP TABLE IF EXISTS checkup_cards`); err != nil {
+				return fmt.Errorf("重建 checkup_cards（刪除舊表）: %w", err)
+			}
+			if _, err := d.sql.Exec(schemaSQL); err != nil {
+				return fmt.Errorf("重建 checkup_cards（套用 schema）: %w", err)
+			}
+		}
+	}
+
+	_, err := d.sql.Exec(`INSERT INTO meta(key, value) VALUES('schema_version', '6')
 		ON CONFLICT(key) DO UPDATE SET value = excluded.value`)
 	return err
 }

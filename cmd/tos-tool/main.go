@@ -49,6 +49,10 @@ func main() {
 		err = cmdStats(args)
 	case "image":
 		err = cmdImage(args)
+	case "extreme":
+		err = cmdExtreme(args)
+	case "checkup":
+		err = cmdCheckup(args)
 	case "mcp":
 		err = cmdMCP(args)
 	case "version", "--version", "-v":
@@ -88,11 +92,24 @@ func usage() {
   stats                  資料庫統計與資料新鮮度
   image card|enemy <名稱> 生成攻略圖卡 SVG（--out-dir DIR、--force、--json）
   image check            檢查已生成圖卡是否與目前資料版本一致
+  extreme import         匯入巴哈「通關隊長彙整」與 Google 試算表（--keyword、--max-threads、--thread）
+  extreme reimport       以資料庫既有討論串重算關卡對位（--sheet；不動巴哈）
+  extreme list           列出已匯入的彙整串與隊伍數
+  extreme rank           極限通關排行（--stage 名稱|編號、--global、--card 編號、--limit N）
+  checkup login          以 UID＋遊戲內活動驗證碼登入健檢中心（--uid；驗證碼由 stdin 或 TOS_CHECKUP_AUTH 讀取）
+  checkup import         匯入自己的背包到資料庫（--uid 可指定他人公開資料）
+  checkup show           列出背包卡片（--uid、--limit、--all）
+  checkup popular        常用隊長／建議組合（leaders、members --leader N、floors、teams --floor N）
+  checkup rank           你的背包能組出哪些極限通關隊伍（--stage、--top N、--teams N）
+  checkup status         登入狀態與背包快照摘要
+  checkup logout         刪除本機登入狀態
   mcp                    以 MCP stdio server 模式執行
 
 全域環境變數：
   TOS_DB     資料庫路徑（預設 data/tos.db，可用 --db 覆寫）
   TOS_IMG_DIR 圖卡輸出目錄（預設 assets/generated）
+  TOS_CONFIG_DIR 設定目錄（預設 %AppData%\\tos-auto；健檢登入狀態存於此）
+  TOS_CHECKUP_AUTH 活動驗證碼（僅 checkup login；未設時由 stdin 讀取）
 
 資料來源：神魔之塔繁體中文維基（tos.fandom.com/zh）。`)
 }

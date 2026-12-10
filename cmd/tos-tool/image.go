@@ -4,18 +4,21 @@ import (
 	"fmt"
 	"os"
 	"strings"
+
+	"github.com/Miku0139oao/tos-auto/internal/toolapi"
 )
 
-// cmdImage 生成攻略圖卡（SVG）或以 manifest 檢查版本。
+// cmdImage 生成攻略圖卡（SVG，可加 PNG）或以 manifest 檢查版本。
 func cmdImage(args []string) error {
 	if len(args) == 0 {
-		return fmt.Errorf("用法：tos-tool image card|enemy|stage <名稱> [--out-dir DIR] [--force] [--no-image] [--json]；tos-tool image check [--out-dir DIR]")
+		return fmt.Errorf("用法：tos-tool image card|enemy|stage <名稱> [--out-dir DIR] [--force] [--no-image] [--png] [--json]；tos-tool image check [--out-dir DIR]")
 	}
 	sub, rest := args[0], args[1:]
 	fs, dbPath, jsonOut := newFlagSet("image")
 	outDir := fs.String("out-dir", "", "輸出目錄（預設 assets/generated 或環境變數 TOS_IMG_DIR）")
 	force := fs.Bool("force", false, "即使資料未變也重新生成（卡片會重新抓角色圖）")
 	noImage := fs.Bool("no-image", false, "不抓角色圖，改用屬性色塊")
+	png := fs.Bool("png", false, "同時輸出 PNG（本機需有 rsvg-convert／Inkscape 或 Chrome／Edge／Firefox）")
 	if err := parseFlags(fs, rest); err != nil {
 		return err
 	}
@@ -34,7 +37,9 @@ func cmdImage(args []string) error {
 		if key == "" {
 			return fmt.Errorf("請提供要渲染的%s名稱", map[string]string{"card": "卡片", "enemy": "敵技", "stage": "關卡"}[sub])
 		}
-		res, err := api.RenderImageOpt(sub, key, dir, *force, !*noImage)
+		res, err := api.Render(sub, key, toolapi.RenderOptions{
+			OutDir: dir, Force: *force, WithImage: !*noImage, PNG: *png,
+		})
 		if err != nil {
 			return err
 		}
@@ -45,6 +50,12 @@ func cmdImage(args []string) error {
 			fmt.Printf("已是最新：%s（資料版本 %s）\n", res.File, res.DataVersion)
 		} else {
 			fmt.Printf("已生成：%s（雜湊 %s）\n", res.File, res.Hash[:12])
+		}
+		if res.PNGFile != "" {
+			fmt.Println("PNG：" + res.PNGFile)
+		}
+		if res.PNGError != "" {
+			return fmt.Errorf("PNG 轉檔失敗：%s", res.PNGError)
 		}
 		if sub == "card" || sub == "stage" {
 			label := "角色圖"
