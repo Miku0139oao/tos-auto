@@ -33,9 +33,12 @@ cmd/scraper/          維基爬蟲與資料庫匯入（全量 / 增量）
 cmd/tos-tool/         攻略查詢工具（CLI 與 MCP server 兩種模式）
 internal/db/          SQLite schema、upsert、查詢、別名、維護
 internal/parser/      CJK 斷詞（FTS5）、技能文字正規化、功能標籤規則、敵技家族登錄表
+internal/render/      攻略圖卡 SVG 渲染與 manifest 版本控制
+internal/version/     版本常數
 internal/wiki/        MediaWiki API client、wikitext 與實體解析
 skills/tos-strategy/  SKILL.md（攻略思考框架、解盾對照表、自我驗證規則）
                       references/mechanics.md（進階機制與術語，按需讀取）
+assets/generated/     生成圖卡輸出（gitignored）
 data/tos.db           建置產物（gitignored）
 ```
 
@@ -86,6 +89,10 @@ bin/tos-tool counters 拼圖盾                   # 解盾對照：硬解卡片�
 bin/tos-tool tag 固定版面                      # 標籤定義與持有卡片
 bin/tos-tool tags --kind enemy                 # 敵技家族清單
 bin/tos-tool stats                             # 資料量與資料新鮮度
+bin/tos-tool image card 莫莉                   # 攻略圖卡 SVG：角色圖＋三圍＋技能（預設 assets/generated）
+bin/tos-tool image enemy 拼圖盾                # 敵技圖卡（效果／解盾對策／標籤）
+bin/tos-tool image stage 誓言的重量             # 關卡圖卡（逐波敵人＋敵技＋限制／成就／獎勵）
+bin/tos-tool image check                       # 檢查已生成圖卡是否過期
 ```
 
 所有子命令支援 `--json`（適合程式或 LLM 消費）。資料庫路徑：`--db` > 環境變數 `TOS_DB` > `data/tos.db`。
@@ -103,9 +110,19 @@ bin/tos-tool stats                             # 資料量與資料新鮮度
 
 SQLite FTS5 沒有中文分詞，入庫時以「漢字 unigram ＋ 相鄰 bigram ＋ 英文/數字詞」預先斷詞；查詢先 AND 全部 token，無結果再退回 OR（只用 ≥2 字的 token，避免單字噪音）。
 
+### 攻略圖卡（生圖）
+
+Agent 查到資料後，可直接把卡片、敵技或關卡渲染成可分享的 SVG 圖卡：
+
+- `tos-tool image card <編號|名稱>`：維基**角色圖**、屬性、三圍、主動技／隊長技／昇華。角色圖取自 `File:<編號>i.png`（320px 縮圖），快取在輸出目錄的 `.cache/`；抓不到圖時自動改用屬性色塊，`--no-image` 可強制不抓圖。
+- `tos-tool image enemy <敵技名>`：效果、詳細說明、解盾對策（硬解標籤＋軟解策略）與機制標籤。
+- `tos-tool image stage <關卡名>`：**BOSS 代表圖**（取最後一波的卡片圖）、體力／層數／EXP、入場限制、逐波敵人（HP/ATK/CD/DEF，波次屬性優先於卡片屬性）、敵技、關卡成就與通關獎勵（A1–A10／AC1–AC5；卡片編號會解析成名稱，靈魂、金幣等道具原樣顯示）。同名關卡（例如每月「挑戰任務 LV.1」）取**最近更新**的一筆。
+
+輸出為**確定性 SVG**（同資料同版本 → 逐位元組相同；角色圖位元組也納入內容雜湊），預設寫到 `assets/generated/`（`--out-dir` 或 `TOS_IMG_DIR` 可改）。版本控制靠同目錄的 `manifest.json`：每張圖記錄 `data_version`（schema 版本＋爬取時間戳）、內容雜湊、生成時間與檔案大小；重跑時資料未變直接快取，`--force` 可強制重繪（卡片會重新抓角色圖），`tos-tool image check` 列出已過期（資料已更新或檔案遺失）的圖卡。
+
 ## MCP 設定（給 Agent 使用）
 
-`tos-tool mcp` 以 stdio 提供 9 個工具：`tos_search`、`tos_get_card`、`tos_get_skill`、`tos_get_stage`、`tos_list_stages`、`tos_enemy_skills`、`tos_counters`、`tos_find_cards_by_tag`、`tos_db_stats`。
+`tos-tool mcp` 以 stdio 提供 10 個工具：`tos_search`、`tos_get_card`、`tos_get_skill`、`tos_get_stage`、`tos_list_stages`、`tos_enemy_skills`、`tos_counters`、`tos_find_cards_by_tag`、`tos_db_stats`、`tos_render_image`（卡片／敵技／關卡圖卡；輸出目錄讀 `TOS_IMG_DIR`）。
 
 Claude Code 專案範圍 `.mcp.json`（Windows 請用絕對路徑）：
 

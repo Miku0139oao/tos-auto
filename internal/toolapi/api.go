@@ -15,6 +15,9 @@ import (
 // API 是工具層的進入點。
 type API struct {
 	DB *db.DB
+	// Portrait 取得卡片角色圖（nil 表示不抓圖，改用屬性色塊）。
+	// 正式入口（CLI／MCP）會設為 WikiPortrait()；測試可注入假資料。
+	Portrait PortraitFunc
 }
 
 // New 建立 API。

@@ -14,9 +14,8 @@ import (
 	"github.com/Miku0139oao/tos-auto/internal/db"
 	"github.com/Miku0139oao/tos-auto/internal/mcp"
 	"github.com/Miku0139oao/tos-auto/internal/toolapi"
+	"github.com/Miku0139oao/tos-auto/internal/version"
 )
-
-const version = "0.1.0"
 
 func main() {
 	if len(os.Args) < 2 {
@@ -48,10 +47,12 @@ func main() {
 		err = cmdCounters(args)
 	case "stats":
 		err = cmdStats(args)
+	case "image":
+		err = cmdImage(args)
 	case "mcp":
 		err = cmdMCP(args)
 	case "version", "--version", "-v":
-		fmt.Println("tos-tool", version)
+		fmt.Println("tos-tool", version.Version)
 		return
 	case "help", "--help", "-h":
 		usage()
@@ -85,10 +86,13 @@ func usage() {
   tags                   標籤清單（--kind card|enemy|leader|team）
   counters <敵技關鍵字>  解盾對照查詢（敵技家族 → 可用卡片標籤與策略）
   stats                  資料庫統計與資料新鮮度
+  image card|enemy <名稱> 生成攻略圖卡 SVG（--out-dir DIR、--force、--json）
+  image check            檢查已生成圖卡是否與目前資料版本一致
   mcp                    以 MCP stdio server 模式執行
 
 全域環境變數：
-  TOS_DB   資料庫路徑（預設 data/tos.db，可用 --db 覆寫）
+  TOS_DB     資料庫路徑（預設 data/tos.db，可用 --db 覆寫）
+  TOS_IMG_DIR 圖卡輸出目錄（預設 assets/generated）
 
 資料來源：神魔之塔繁體中文維基（tos.fandom.com/zh）。`)
 }
@@ -145,7 +149,9 @@ func openAPI(path string) (*toolapi.API, error) {
 	if err != nil {
 		return nil, err
 	}
-	return toolapi.New(d), nil
+	api := toolapi.New(d)
+	api.Portrait = toolapi.WikiPortrait()
+	return api, nil
 }
 
 func printJSON(v any) error {
@@ -768,7 +774,7 @@ func cmdMCP(args []string) error {
 	}
 	server := &mcp.Server{
 		Name:         "tos-copilot",
-		Version:      version,
+		Version:      version.Version,
 		Instructions: mcpInstructions,
 		Tools:        mcpTools(api),
 		Logf: func(format string, a ...any) {

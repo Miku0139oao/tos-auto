@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"os"
 	"strconv"
 	"strings"
 
@@ -16,7 +17,8 @@ const mcpInstructions = `神魔之塔攻略資料庫（資料來自繁體中文�
 1. 先 tos_get_stage / tos_search 確認關卡與敵人技能的正確名稱。
 2. 以 tos_counters 查詢敵技家族的破解手段（硬解卡片標籤＋軟解策略）。
 3. 以 tos_find_cards_by_tag / tos_search 找出實際可用的卡片，注意屬性、種族、空間限制。
-4. 組隊建議務必核對：卡片是否存在於資料庫、技能是否對應敵技、隊伍限制是否滿足。`
+4. 組隊建議務必核對：卡片是否存在於資料庫、技能是否對應敵技、隊伍限制是否滿足。
+5. 需要圖卡時呼叫 tos_render_image（kind=card|enemy|stage），回傳 SVG 路徑、資料版本與內容雜湊；卡片會嵌入維基角色圖。`
 
 // ───────────────────────── 工具結構定義 ─────────────────────────
 
@@ -197,6 +199,34 @@ func mcpTools(api *toolapi.API) []mcp.Tool {
 					return nil, fmt.Errorf("缺少 tag 參數")
 				}
 				return api.CardsByTag(tag, argInt(args, "limit", 20))
+			},
+		},
+		{
+			Name: "tos_render_image",
+			Description: "把卡片、敵人技能或關卡渲染成攻略圖卡（SVG），寫入輸出目錄並以 manifest 記錄資料版本與內容雜湊；" +
+				"相同資料重複呼叫會回傳快取。卡片嵌入維基角色圖，關卡嵌入 BOSS 代表圖（抓不到時改用屬性色塊）。" +
+				"輸出目錄可用環境變數 TOS_IMG_DIR 指定（預設 assets/generated）。",
+			InputSchema: obj(map[string]any{
+				"kind":  strProp("card | enemy | stage"),
+				"key":   strProp("卡片編號、名稱或別名；敵技名稱；或關卡名稱"),
+				"force": map[string]any{"type": "boolean", "description": "即使資料未變也重新生成（會重新抓角色圖／代表圖）"},
+				"image": map[string]any{"type": "boolean", "description": "卡片／關卡是否嵌入維基圖片（預設 true；false 改用屬性色塊）"},
+			}, "kind", "key"),
+			Handler: func(args map[string]any) (any, error) {
+				kind := argStr(args, "kind")
+				if kind != "card" && kind != "enemy" && kind != "stage" {
+					return nil, fmt.Errorf("kind 只能是 card、enemy 或 stage")
+				}
+				key := strings.TrimSpace(argStr(args, "key"))
+				if key == "" {
+					return nil, fmt.Errorf("缺少 key 參數")
+				}
+				force, _ := args["force"].(bool)
+				withImage := true
+				if v, ok := args["image"].(bool); ok {
+					withImage = v
+				}
+				return api.RenderImageOpt(kind, key, os.Getenv("TOS_IMG_DIR"), force, withImage)
 			},
 		},
 		{

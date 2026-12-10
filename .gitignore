@@ -12,6 +12,9 @@
 *.exe
 *.exe.tmp
 
+# 生成圖卡（由 tos-tool image 產生，manifest 記錄版本）
+/assets/generated/
+
 # 雜項
 *.log
 Thumbs.db

@@ -39,6 +39,7 @@ description: 神魔之塔（Tower of Saviors）繁中版攻略技能：當使用
 | `tos_counters` | 解盾對照：機制＋硬解標籤＋軟解＋範例卡 | `enemy`（敵技名或家族，如 `首消水符石盾`、`拼圖盾`）、`limit` |
 | `tos_find_cards_by_tag` | 依功能標籤找卡 | `tag`（中文名或 slug，如 `無視拼圖盾`）、`limit`（預設 20） |
 | `tos_db_stats` | 資料庫概況與新鮮度 | 無 |
+| `tos_render_image` | 生成攻略圖卡 SVG（卡片／敵技／關卡；卡片嵌角色圖、關卡嵌 BOSS 代表圖） | `kind=card\|enemy\|stage`、`key`（卡片編號／名稱、敵技名或關卡名）、`force`（略過快取）、`image`（是否嵌維基圖片，預設 true）；輸出目錄讀 `TOS_IMG_DIR`，預設 `assets/generated` |
 
 **CLI 對照**（同一份查詢邏輯；`--json` 取結構化輸出；`--db` 或環境變數 `TOS_DB` 指定資料庫）：
 
@@ -54,6 +55,10 @@ tos-tool tag <名稱|slug> --json # 標籤定義＋解盾對策＋持有卡片
 tos-tool tags [--kind card|enemy|leader|team] --json
 tos-tool counters <敵技名/家族> --json
 tos-tool stats --json           # 新鮮度（meta：scrape_full_at / scrape_inc_at / schema_version）
+tos-tool image card <編號|名稱> [--out-dir 目錄] [--force] [--no-image] --json   # 攻略圖卡（角色圖）
+tos-tool image enemy <敵技名> [--out-dir 目錄] [--force] --json
+tos-tool image stage <關卡名> [--out-dir 目錄] [--force] --json                    # 關卡圖卡（逐波＋敵技）
+tos-tool image check [--out-dir 目錄] --json                                       # 過期圖卡清單
 ```
 
 註：`families`、`tags` 為 CLI 專有清單命令；MCP 端以 `tos_enemy_skills`、`tos_counters` 替代。

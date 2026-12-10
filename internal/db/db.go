@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -249,6 +250,21 @@ func (d *DB) GetMeta(key string) (value string, ok bool, err error) {
 		return "", false, err
 	}
 	return value, true, nil
+}
+
+// DataVersion 回傳資料快照版本（schema 版本＋全量/增量爬取時間），
+// 供圖卡等衍生資產判斷是否需要重新生成。
+func (d *DB) DataVersion() string {
+	parts := make([]string, 0, 3)
+	for _, key := range []string{"schema_version", "scrape_full_at", "scrape_inc_at"} {
+		if v, ok, err := d.GetMeta(key); err == nil && ok && v != "" {
+			parts = append(parts, key+"="+v)
+		}
+	}
+	if len(parts) == 0 {
+		return "unknown"
+	}
+	return strings.Join(parts, ";")
 }
 
 // nowStamp 回傳統一格式的 UTC 時戳（RFC3339）。
