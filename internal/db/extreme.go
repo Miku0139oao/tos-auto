@@ -53,6 +53,7 @@ type ExtremeTeam struct {
 	MemberIDs       []int64 `json:"member_ids,omitempty"`
 	HelperCardID    int64   `json:"helper_card_id,omitempty"`
 	CardCount       int     `json:"card_count,omitempty"`
+	TimeCards       int     `json:"time_cards,omitempty"`
 	TeamType        string  `json:"team_type,omitempty"`
 	GroupLabel      string  `json:"group_label,omitempty"`
 	RecordType      string  `json:"record_type,omitempty"`
@@ -145,11 +146,11 @@ func (d *DB) ReplaceExtremeTab(tab *ExtremeTab, teams []ExtremeTeam, stats []Ext
 			}
 			if _, err := tx.Exec(`INSERT INTO extreme_teams
 				(thread_id, sheet_id, gid, tab_name, section, stage_id, official_stage_id, floor,
-				 leader_card_id, member_ids, helper_card_id, card_count, team_type, group_label,
+				 leader_card_id, member_ids, helper_card_id, card_count, time_cards, team_type, group_label,
 				 record_type, attr_comp, race_comp, note)
-				VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+				VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 				t.ThreadID, t.SheetID, t.GID, t.TabName, t.Section, t.StageID, t.OfficialStageID,
-				t.Floor, t.LeaderCardID, string(members), t.HelperCardID, t.CardCount, t.TeamType,
+				t.Floor, t.LeaderCardID, string(members), t.HelperCardID, t.CardCount, t.TimeCards, t.TeamType,
 				t.GroupLabel, t.RecordType, t.AttrComp, t.RaceComp, t.Note); err != nil {
 				return fmt.Errorf("寫入隊伍 %s/%s 樓層 %d: %w", t.SheetID, t.GID, t.Floor, err)
 			}
@@ -204,6 +205,15 @@ func (d *DB) ListExtremeTabs(sheetID string) ([]ExtremeTab, error) {
 	return out, rows.Err()
 }
 
+// ExtremeTabHasTeams 回報某工作表分頁目前是否已有隊伍資料
+// （用來區分「上游清空分頁」與「匯出端點回錯誤頁」）。
+func (d *DB) ExtremeTabHasTeams(sheetID, gid string) (bool, error) {
+	var n int
+	err := d.sql.QueryRow(
+		`SELECT COUNT(*) FROM extreme_teams WHERE sheet_id=? AND gid=?`, sheetID, gid).Scan(&n)
+	return n > 0, err
+}
+
 // KnownSheetIDs 回傳 extreme_tabs 出現過的所有工作表編號（供重新對位用）。
 func (d *DB) KnownSheetIDs() ([]string, error) {
 	rows, err := d.sql.Query(`SELECT DISTINCT sheet_id FROM extreme_tabs WHERE sheet_id <> '' ORDER BY sheet_id`)
@@ -226,7 +236,7 @@ func (d *DB) KnownSheetIDs() ([]string, error) {
 func (d *DB) ExtremeTeamsForStage(stageID int64) ([]ExtremeTeam, error) {
 	rows, err := d.sql.Query(`SELECT id, thread_id, sheet_id, gid, tab_name, section, stage_id,
 		official_stage_id, floor, leader_card_id, member_ids, helper_card_id, card_count,
-		team_type, group_label, record_type, attr_comp, race_comp, note
+		time_cards, team_type, group_label, record_type, attr_comp, race_comp, note
 		FROM extreme_teams WHERE stage_id=? ORDER BY leader_card_id, floor`, stageID)
 	if err != nil {
 		return nil, err
@@ -238,7 +248,7 @@ func (d *DB) ExtremeTeamsForStage(stageID int64) ([]ExtremeTeam, error) {
 		var members string
 		if err := rows.Scan(&t.ID, &t.ThreadID, &t.SheetID, &t.GID, &t.TabName, &t.Section,
 			&t.StageID, &t.OfficialStageID, &t.Floor, &t.LeaderCardID, &members, &t.HelperCardID,
-			&t.CardCount, &t.TeamType, &t.GroupLabel, &t.RecordType, &t.AttrComp, &t.RaceComp,
+			&t.CardCount, &t.TimeCards, &t.TeamType, &t.GroupLabel, &t.RecordType, &t.AttrComp, &t.RaceComp,
 			&t.Note); err != nil {
 			return nil, err
 		}

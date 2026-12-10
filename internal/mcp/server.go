@@ -5,10 +5,12 @@ package mcp
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"strings"
+	"sync"
 )
 
 // ProtocolVersion 是本 server 回報的最新 legacy 協定版本。
@@ -30,7 +32,11 @@ type Tool struct {
 	Description string
 	InputSchema map[string]any
 	// Handler 回傳可序列化為 JSON 的值；錯誤會以 isError=true 的 content 回報。
+	// 長時間的工具有 Handler 時仍可執行，但無法被取消；需要取消請改用 ContextHandler。
 	Handler func(args map[string]any) (any, error)
+	// ContextHandler 設定時優先於 Handler。ctx 會在 client 送出
+	// notifications/cancelled 或連線結束時被取消，長時工作應據此中止。
+	ContextHandler func(ctx context.Context, args map[string]any) (any, error)
 }
 
 // Server 是 MCP stdio server。
@@ -63,6 +69,12 @@ type response struct {
 	Error   *rpcError       `json:"error,omitempty"`
 }
 
+// inflightCall 是一次進行中的 tools/call；以指標身分識別，
+// 避免相同 id 重送時，舊呼叫的收尾誤刪新呼叫的取消函式。
+type inflightCall struct {
+	cancel context.CancelFunc
+}
+
 type rpcError struct {
 	Code    int    `json:"code"`
 	Message string `json:"message"`
@@ -70,10 +82,42 @@ type rpcError struct {
 }
 
 // Serve 在 r 上讀取請求、於 w 寫出回應，直到 EOF。
+// 帶 id 的 tools/call 會以獨立 goroutine 並行執行，因此長時間的呼叫不會阻塞
+// ping、tools/list 或其他呼叫；client 可用 notifications/cancelled 取消進行中的
+// 呼叫（支援 ContextHandler 的工具會收到 ctx 取消），連線結束時也會全部取消。
 func (s *Server) Serve(r io.Reader, w io.Writer) error {
 	reader := bufio.NewReaderSize(r, 1<<20)
 	enc := json.NewEncoder(w)
 	enc.SetEscapeHTML(false)
+	var wmu sync.Mutex
+	write := func(v any) error {
+		wmu.Lock()
+		defer wmu.Unlock()
+		return enc.Encode(v)
+	}
+
+	var (
+		cmu      sync.Mutex
+		inflight = map[string]*inflightCall{} // key：原始 request id（JSON 字面值）
+		wg       sync.WaitGroup
+	)
+	cancelAll := func() {
+		cmu.Lock()
+		calls := make([]*inflightCall, 0, len(inflight))
+		for _, c := range inflight {
+			calls = append(calls, c)
+		}
+		cmu.Unlock()
+		for _, c := range calls {
+			c.cancel()
+		}
+	}
+	// 結束時取消所有進行中的呼叫並等它們收尾，避免 goroutine 洩漏。
+	defer func() {
+		cancelAll()
+		wg.Wait()
+	}()
+
 	s.logf("MCP server %s %s 已啟動（stdio）", s.Name, s.Version)
 	for {
 		line, err := reader.ReadString('\n')
@@ -84,27 +128,83 @@ func (s *Server) Serve(r io.Reader, w io.Writer) error {
 			case !json.Valid(raw):
 				// 無法解析的 JSON → -32700（id 一律回 null）。
 				s.logf("無法解析的訊息：%v", jerr)
-				if err := enc.Encode(map[string]any{
+				if werr := write(map[string]any{
 					"jsonrpc": "2.0",
 					"id":      nil,
 					"error":   map[string]any{"code": -32700, "message": "Parse error"},
-				}); err != nil {
-					return err
+				}); werr != nil {
+					return werr
 				}
 			case jerr != nil:
 				// 合法 JSON 但不是物件（例如 batch 陣列）→ -32600。
-				if err := enc.Encode(map[string]any{
+				if werr := write(map[string]any{
 					"jsonrpc": "2.0",
 					"id":      nil,
 					"error":   map[string]any{"code": -32600, "message": "Invalid Request: batch 未支援"},
-				}); err != nil {
-					return err
+				}); werr != nil {
+					return werr
 				}
 			default:
-				resp := s.handle(&req)
-				if resp != nil {
-					if err := enc.Encode(resp); err != nil {
-						return err
+				switch {
+				case req.Method == "notifications/cancelled":
+					// client 取消進行中的 tools/call；找不到（已完成）就忽略。
+					var p struct {
+						RequestID json.RawMessage `json:"requestId"`
+					}
+					_ = json.Unmarshal(req.Params, &p)
+					key := string(p.RequestID)
+					cmu.Lock()
+					entry, ok := inflight[key]
+					cmu.Unlock()
+					if ok {
+						s.logf("取消請求 %s", key)
+						entry.cancel()
+					}
+				case req.Method == "tools/call" && len(req.ID) > 0 && string(req.ID) != "null":
+					key := string(req.ID)
+					ctx, cancel := context.WithCancel(context.Background())
+					entry := &inflightCall{cancel: cancel}
+					cmu.Lock()
+					if old, ok := inflight[key]; ok {
+						old.cancel() // 相同 id 重送：取消前一個
+					}
+					inflight[key] = entry
+					cmu.Unlock()
+					wg.Add(1)
+					go func(req request, key string, ctx context.Context, entry *inflightCall) {
+						defer wg.Done()
+						defer func() {
+							cmu.Lock()
+							if inflight[key] == entry { // 被同 id 新呼叫取代時不要誤刪
+								delete(inflight, key)
+							}
+							cmu.Unlock()
+							entry.cancel()
+						}()
+						var resp *response
+						func() {
+							defer func() {
+								if r := recover(); r != nil {
+									s.logf("工具處理函式 panic：%v", r)
+									resp = &response{JSONRPC: "2.0", ID: req.ID, Result: map[string]any{
+										"content": []map[string]any{{"type": "text", "text": fmt.Sprintf("工具內部錯誤：%v", r)}},
+										"isError": true,
+									}}
+								}
+							}()
+							resp = s.handle(ctx, &req)
+						}()
+						if resp != nil {
+							if werr := write(resp); werr != nil {
+								s.logf("寫出回應失敗：%v", werr)
+							}
+						}
+					}(req, key, ctx, entry)
+				default:
+					if resp := s.handle(context.Background(), &req); resp != nil {
+						if werr := write(resp); werr != nil {
+							return werr
+						}
 					}
 				}
 			}
@@ -119,7 +219,7 @@ func (s *Server) Serve(r io.Reader, w io.Writer) error {
 }
 
 // handle 處理單一請求；回傳 nil 表示無需回應（通知）。
-func (s *Server) handle(req *request) *response {
+func (s *Server) handle(ctx context.Context, req *request) *response {
 	if req.JSONRPC != "2.0" || strings.TrimSpace(req.Method) == "" {
 		id := req.ID
 		if len(id) == 0 {
@@ -197,7 +297,16 @@ func (s *Server) handle(req *request) *response {
 			if t.Name != params.Name {
 				continue
 			}
-			out, herr := t.Handler(params.Arguments)
+			var out any
+			var herr error
+			switch {
+			case t.ContextHandler != nil:
+				out, herr = t.ContextHandler(ctx, params.Arguments)
+			case t.Handler != nil:
+				out, herr = t.Handler(params.Arguments)
+			default:
+				herr = fmt.Errorf("工具 %s 未實作處理函式", t.Name)
+			}
 			if herr != nil {
 				return reply(map[string]any{
 					"content": []map[string]any{{"type": "text", "text": "錯誤：" + herr.Error()}},

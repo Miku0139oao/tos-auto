@@ -60,13 +60,17 @@ var columnMigrations = []struct{ table, column, ddl string }{
 	{"cards", "merge_from", "ALTER TABLE cards ADD COLUMN merge_from TEXT NOT NULL DEFAULT '[]'"},
 	{"skills", "max_ep", "ALTER TABLE skills ADD COLUMN max_ep INTEGER NOT NULL DEFAULT 0"},
 	{"skills", "min_ep", "ALTER TABLE skills ADD COLUMN min_ep INTEGER NOT NULL DEFAULT 0"},
+	{"community_terms", "era", "ALTER TABLE community_terms ADD COLUMN era TEXT NOT NULL DEFAULT ''"},
+	{"extreme_teams", "time_cards", "ALTER TABLE extreme_teams ADD COLUMN time_cards INTEGER NOT NULL DEFAULT 0"},
 }
 
 // 目前 schema 版本；v3 新增 fts_rowids（FTS5 rowid 對照表），
 // v4 將 skills 唯一鍵由 name 改為 (name, kind, src_id)，
 // v5 新增極限通關彙整（extreme_*）與健檢中心（checkup_*）資料表（定義於 schema.sql），
-// v6 調整 checkup_cards：改存技能等級／昇華等級與滿等判定。
-const schemaVersion = 6
+// v6 調整 checkup_cards：改存技能等級／昇華等級與滿等判定，
+// v7 新增巴哈社群知識（forum_threads）與社群術語表（community_terms）資料表，
+// v8 極限通關隊伍新增時光牌數（extreme_teams.time_cards）。
+const schemaVersion = 8
 
 // migrate 將既有資料庫補上缺少的欄位與資料表內容（幂等）。
 func (d *DB) migrate() error {
@@ -125,8 +129,8 @@ func (d *DB) migrate() error {
 		}
 	}
 
-	_, err := d.sql.Exec(`INSERT INTO meta(key, value) VALUES('schema_version', '6')
-		ON CONFLICT(key) DO UPDATE SET value = excluded.value`)
+	_, err := d.sql.Exec(fmt.Sprintf(`INSERT INTO meta(key, value) VALUES('schema_version', '%d')
+		ON CONFLICT(key) DO UPDATE SET value = excluded.value`, schemaVersion))
 	return err
 }
 

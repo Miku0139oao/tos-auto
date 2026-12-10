@@ -166,3 +166,316 @@ func TestImportSheetIgnoresYearLabelMismatch(t *testing.T) {
 		t.Fatalf("整年彙總統計 stage = %v，預期 [0]（不繼承彙整串關卡）", got)
 	}
 }
+
+func TestImportOnePreservesRecordCountWhenSheetFails(t *testing.T) {
+	d, err := db.Open(filepath.Join(t.TempDir(), "extreme.db"))
+	if err != nil {
+		t.Fatalf("開啟測試資料庫: %v", err)
+	}
+	t.Cleanup(func() { d.Close() })
+
+	const threadID = 4321
+	if err := d.UpsertExtremeThread(&db.ExtremeThread{
+		ThreadID: threadID, Title: "【討論】#1 2025/12月挑戰任務 LV.10 通關隊長彙整",
+		SheetID: "SHEETFAIL00000000000001", Status: "ok", RecordCount: 144,
+		FetchedAt: "2026-01-01T00:00:00Z",
+	}); err != nil {
+		t.Fatalf("預置討論串: %v", err)
+	}
+
+	page := `<html><head><title>【討論】#1 2025/12月挑戰任務 LV.10 通關隊長彙整 - 巴哈姆特</title></head>` +
+		`<body><article class="cbox_txt"><a href="https://docs.google.com/spreadsheets/d/SHEETFAIL00000000000001/htmlview">表</a></article></body></html>`
+	bahamut := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, page)
+	}))
+	defer bahamut.Close()
+	sheets := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "boom", http.StatusInternalServerError)
+	}))
+	defer sheets.Close()
+
+	im := &Importer{
+		DB: d,
+		Client: &Client{HTTP: bahamut.Client(), BahamutBase: bahamut.URL,
+			SheetsBase: sheets.URL, MinInterval: 0},
+	}
+	summary, err := im.ImportOne(context.Background(), threadID)
+	if err != nil {
+		t.Fatalf("ImportOne: %v", err)
+	}
+	if len(summary.Errors) == 0 {
+		t.Fatal("試算表抓取失敗應記入 summary.Errors")
+	}
+	threads, err := d.ListExtremeThreads()
+	if err != nil {
+		t.Fatalf("ListExtremeThreads: %v", err)
+	}
+	for _, th := range threads {
+		if th.ThreadID == threadID {
+			if th.RecordCount != 144 {
+				t.Fatalf("record_count = %d，預期保留 144（舊隊伍仍在 extreme_teams）", th.RecordCount)
+			}
+			// 討論串頁抓取成功、試算表失敗：資料不完整，應在列上標記 error。
+			if !strings.Contains(th.Error, "試算表") || !strings.Contains(th.Error, "SHEETFAIL") {
+				t.Fatalf("error = %q，預期標示失敗的試算表", th.Error)
+			}
+			return
+		}
+	}
+	t.Fatalf("找不到討論串 %d", threadID)
+}
+
+// htmlview 回 HTTP 200 但沒有分頁（登入／錯誤頁）時，必須視為失敗，
+// 不能當成「成功刷新、0 隊」。
+func TestImportSheetEmptyTabListIsError(t *testing.T) {
+	d, err := db.Open(filepath.Join(t.TempDir(), "extreme.db"))
+	if err != nil {
+		t.Fatalf("開啟測試資料庫: %v", err)
+	}
+	t.Cleanup(func() { d.Close() })
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, "<html><body>請先登入</body></html>")
+	}))
+	defer srv.Close()
+	im := &Importer{DB: d, Client: &Client{HTTP: srv.Client(), SheetsBase: srv.URL, MinInterval: 0}}
+	tc := &threadCtx{Info: &ThreadInfo{ID: 1, Title: "t"}}
+	summary := &ImportSummary{}
+	if err := im.importSheet(context.Background(), "SHEETEMPTY00000000000001", []*threadCtx{tc}, summary, ImportOptions{}); err == nil {
+		t.Fatal("0 個分頁應回錯誤（可能是登入或錯誤頁）")
+	}
+	if summary.Sheets != 0 {
+		t.Fatalf("失敗的工作表不應計入 summary.Sheets：%d", summary.Sheets)
+	}
+}
+
+// 整份匯出都解析不到隊伍、但資料庫已有舊隊伍時，保留舊資料並標記錯誤，
+// 不可把 200 的錯誤頁當成上游清空。
+func TestImportOneKeepsTeamsWhenExportLooksLikeErrorPage(t *testing.T) {
+	d, err := db.Open(filepath.Join(t.TempDir(), "extreme.db"))
+	if err != nil {
+		t.Fatalf("開啟測試資料庫: %v", err)
+	}
+	t.Cleanup(func() { d.Close() })
+
+	const threadID = 5151
+	const sheetID = "SHEETERR000000000000001"
+	if err := d.UpsertExtremeThread(&db.ExtremeThread{
+		ThreadID: threadID, Title: "【討論】#1 2026/12月挑戰任務 LV.10 通關隊長彙整",
+		SheetID: sheetID, Status: "ok", RecordCount: 144,
+		FetchedAt: "2026-01-01T00:00:00Z",
+	}); err != nil {
+		t.Fatalf("預置討論串: %v", err)
+	}
+	if _, err := d.SQL().Exec(
+		`INSERT INTO extreme_teams(thread_id, sheet_id, gid, leader_card_id, member_ids) VALUES (?,?,?,?,?)`,
+		threadID, sheetID, "1", 4242, "[]"); err != nil {
+		t.Fatalf("預置隊伍: %v", err)
+	}
+
+	threadPage := `<html><head><title>【討論】#1 2026/12月挑戰任務 LV.10 通關隊長彙整 - 巴哈姆特</title></head>` +
+		`<body><article class="cbox_txt"><a href="https://docs.google.com/spreadsheets/d/` + sheetID + `/htmlview">表</a></article></body></html>`
+	tabsPage := `items.push({name: "2026/12月挑戰任務 LV.10", foo: 1, gid=1});` + "\n"
+	bahamut := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, threadPage)
+	}))
+	defer bahamut.Close()
+	sheets := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/htmlview") {
+			io.WriteString(w, tabsPage)
+			return
+		}
+		io.WriteString(w, "<html><body>暫時無法取得匯出檔</body></html>")
+	}))
+	defer sheets.Close()
+
+	im := &Importer{DB: d, Client: &Client{HTTP: bahamut.Client(), BahamutBase: bahamut.URL,
+		SheetsBase: sheets.URL, MinInterval: 0}}
+	summary, err := im.ImportOne(context.Background(), threadID)
+	if err != nil {
+		t.Fatalf("ImportOne: %v", err)
+	}
+	if len(summary.Errors) == 0 {
+		t.Fatal("整份匯出無隊伍且有舊資料時應記入 summary.Errors")
+	}
+	threads, err := d.ListExtremeThreads()
+	if err != nil {
+		t.Fatalf("ListExtremeThreads: %v", err)
+	}
+	for _, th := range threads {
+		if th.ThreadID == threadID {
+			if th.RecordCount != 144 {
+				t.Fatalf("record_count = %d，預期保留 144", th.RecordCount)
+			}
+			if !strings.Contains(th.Error, "保留舊資料") {
+				t.Fatalf("error = %q，預期標示保留舊資料", th.Error)
+			}
+		}
+	}
+	var n int
+	if err := d.SQL().QueryRow(
+		`SELECT COUNT(*) FROM extreme_teams WHERE sheet_id=? AND gid='1'`, sheetID).Scan(&n); err != nil {
+		t.Fatalf("查詢隊伍: %v", err)
+	}
+	if n != 1 {
+		t.Fatalf("舊隊伍被清掉了：gid=1 剩 %d 筆，預期 1", n)
+	}
+}
+
+// 同一本表其他分頁正常、某分頁被上游清空時，該分頁的舊隊伍要真的消失。
+func TestImportSheetClearsEmptiedTab(t *testing.T) {
+	d, err := db.Open(filepath.Join(t.TempDir(), "extreme.db"))
+	if err != nil {
+		t.Fatalf("開啟測試資料庫: %v", err)
+	}
+	t.Cleanup(func() { d.Close() })
+
+	const sheetID = "SHEETCLEAR0000000000001"
+	if _, err := d.SQL().Exec(
+		`INSERT INTO extreme_teams(thread_id, sheet_id, gid, leader_card_id, member_ids) VALUES (?,?,?,?,?)`,
+		42, sheetID, "2", 4242, "[]"); err != nil {
+		t.Fatalf("預置隊伍: %v", err)
+	}
+
+	tabsPage := "items.push({name: \"2026/12月挑戰任務 LV.10\", foo: 1, gid=1});\n" +
+		"items.push({name: \"2026/12月挑戰任務 LV.9\", foo: 1, gid=2});\n"
+	mainCSV := func(withTeam bool) string {
+		rows := [][]string{make([]string, 23), make([]string, 23)}
+		if withTeam {
+			rows[1][0] = "1"
+			rows[1][5] = "1717"
+		}
+		var buf bytes.Buffer
+		if err := csv.NewWriter(&buf).WriteAll(rows); err != nil {
+			t.Fatalf("組 CSV: %v", err)
+		}
+		return buf.String()
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/htmlview"):
+			io.WriteString(w, tabsPage)
+		case strings.Contains(r.URL.Path, "/export"):
+			if r.URL.Query().Get("gid") == "2" {
+				io.WriteString(w, mainCSV(false))
+				return
+			}
+			io.WriteString(w, mainCSV(true))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	title := "#45 2026/12月挑戰任務 LV.10「皮耶勇酷雞」通關隊長彙整"
+	im := &Importer{DB: d, Client: &Client{HTTP: srv.Client(), SheetsBase: srv.URL, MinInterval: 0}}
+	tc := &threadCtx{Info: &ThreadInfo{ID: 42, Title: title}, Hints: ParseTitleHints(title)}
+	summary := &ImportSummary{}
+	if err := im.importSheet(context.Background(), sheetID, []*threadCtx{tc}, summary, ImportOptions{}); err != nil {
+		t.Fatalf("匯入分頁: %v", err)
+	}
+	if len(summary.Errors) != 0 {
+		t.Fatalf("不應有錯誤：%v", summary.Errors)
+	}
+	count := func(gid string) int {
+		t.Helper()
+		var n int
+		if err := d.SQL().QueryRow(
+			`SELECT COUNT(*) FROM extreme_teams WHERE sheet_id=? AND gid=?`, sheetID, gid).Scan(&n); err != nil {
+			t.Fatalf("查詢 gid %s: %v", gid, err)
+		}
+		return n
+	}
+	if got := count("2"); got != 0 {
+		t.Fatalf("被清空的分頁仍有 %d 筆隊伍，預期 0", got)
+	}
+	if got := count("1"); got != 1 {
+		t.Fatalf("正常分頁隊伍數 = %d，預期 1", got)
+	}
+}
+
+// 上游清空某分頁後，討論串的 record_count 要跟著下降（不能永遠保留舊值）。
+func TestImportOneRecountsAfterTabCleared(t *testing.T) {
+	d, err := db.Open(filepath.Join(t.TempDir(), "extreme.db"))
+	if err != nil {
+		t.Fatalf("開啟測試資料庫: %v", err)
+	}
+	t.Cleanup(func() { d.Close() })
+
+	const threadID = 6161
+	const sheetID = "SHEETCLEAR0000000000002"
+	if err := d.UpsertExtremeThread(&db.ExtremeThread{
+		ThreadID: threadID, Title: "【討論】#1 2026/12月挑戰任務 LV.10 通關隊長彙整",
+		SheetID: sheetID, Status: "ok", RecordCount: 144,
+		FetchedAt: "2026-01-01T00:00:00Z",
+	}); err != nil {
+		t.Fatalf("預置討論串: %v", err)
+	}
+	if _, err := d.SQL().Exec(
+		`INSERT INTO extreme_teams(thread_id, sheet_id, gid, leader_card_id, member_ids) VALUES (?,?,?,?,?)`,
+		threadID, sheetID, "2", 4242, "[]"); err != nil {
+		t.Fatalf("預置隊伍: %v", err)
+	}
+
+	threadPage := `<html><head><title>【討論】#1 2026/12月挑戰任務 LV.10 通關隊長彙整 - 巴哈姆特</title></head>` +
+		`<body><article class="cbox_txt"><a href="https://docs.google.com/spreadsheets/d/` + sheetID + `/htmlview">表</a></article></body></html>`
+	tabsPage := "items.push({name: \"2026/12月挑戰任務 LV.10\", foo: 1, gid=1});\n" +
+		"items.push({name: \"2026/12月挑戰任務 LV.9\", foo: 1, gid=2});\n"
+	mainCSV := func(withTeam bool) string {
+		rows := [][]string{make([]string, 23), make([]string, 23)}
+		if withTeam {
+			rows[1][0] = "1"
+			rows[1][5] = "1717"
+		}
+		var buf bytes.Buffer
+		if err := csv.NewWriter(&buf).WriteAll(rows); err != nil {
+			t.Fatalf("組 CSV: %v", err)
+		}
+		return buf.String()
+	}
+	bahamut := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, threadPage)
+	}))
+	defer bahamut.Close()
+	sheets := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/htmlview"):
+			io.WriteString(w, tabsPage)
+		case strings.Contains(r.URL.Path, "/export"):
+			if r.URL.Query().Get("gid") == "2" {
+				io.WriteString(w, mainCSV(false))
+				return
+			}
+			io.WriteString(w, mainCSV(true))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer sheets.Close()
+
+	im := &Importer{DB: d, Client: &Client{HTTP: bahamut.Client(), BahamutBase: bahamut.URL,
+		SheetsBase: sheets.URL, MinInterval: 0}}
+	summary, err := im.ImportOne(context.Background(), threadID)
+	if err != nil {
+		t.Fatalf("ImportOne: %v", err)
+	}
+	if len(summary.Errors) != 0 {
+		t.Fatalf("不應有錯誤：%v", summary.Errors)
+	}
+	threads, err := d.ListExtremeThreads()
+	if err != nil {
+		t.Fatalf("ListExtremeThreads: %v", err)
+	}
+	for _, th := range threads {
+		if th.ThreadID == threadID {
+			if th.RecordCount != 1 {
+				t.Fatalf("record_count = %d，預期 1（清空的分頁不再計入）", th.RecordCount)
+			}
+			if th.Error != "" {
+				t.Fatalf("成功刷新後 error 應為空，得到 %q", th.Error)
+			}
+			return
+		}
+	}
+	t.Fatalf("找不到討論串 %d", threadID)
+}

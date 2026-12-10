@@ -122,6 +122,10 @@ func (d *DB) ftsSearch(match, kind string, opt SearchOptions, cap int) ([]Hit, e
 		if kind != "" {
 			q += ` AND fts.kind = ?`
 			args = append(args, kind)
+		} else {
+			// 巴哈討論串（kind='forum'）有專屬的 forum 檢索與視圖；
+			// 混進通用結果只會出現 name=編號的假命中，還會佔用 limit。
+			q += ` AND fts.kind <> 'forum'`
 		}
 	}
 	q += ` ORDER BY bm25(fts) LIMIT ?`

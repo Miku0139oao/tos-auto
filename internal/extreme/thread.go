@@ -96,14 +96,19 @@ func htmlUnescape(s string) string {
 	return strings.ReplaceAll(s, "&amp;", "&")
 }
 
-// ParseThreadID 接受討論串網址或純數字。
+// ParseThreadID 接受討論串網址或純數字；編號必須為正整數。
 func ParseThreadID(s string) (int64, error) {
 	s = strings.TrimSpace(s)
-	if id, err := strconv.ParseInt(s, 10, 64); err == nil {
-		return id, nil
+	id := int64(0)
+	if n, err := strconv.ParseInt(s, 10, 64); err == nil {
+		id = n
+	} else if m := regexp.MustCompile(`snA=(\d+)`).FindStringSubmatch(s); len(m) > 1 {
+		id, _ = strconv.ParseInt(m[1], 10, 64)
+	} else {
+		return 0, fmt.Errorf("無法解析討論串編號：%q", s)
 	}
-	if m := regexp.MustCompile(`snA=(\d+)`).FindStringSubmatch(s); len(m) > 1 {
-		return strconv.ParseInt(m[1], 10, 64)
+	if id <= 0 {
+		return 0, fmt.Errorf("討論串編號需為正整數：%q", s)
 	}
-	return 0, fmt.Errorf("無法解析討論串編號：%q", s)
+	return id, nil
 }

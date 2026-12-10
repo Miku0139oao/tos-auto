@@ -51,6 +51,10 @@ func main() {
 		err = cmdImage(args)
 	case "extreme":
 		err = cmdExtreme(args)
+	case "forum":
+		err = cmdForum(args)
+	case "term":
+		err = cmdTerm(args)
 	case "checkup":
 		err = cmdCheckup(args)
 	case "mcp":
@@ -96,6 +100,14 @@ func usage() {
   extreme reimport       以資料庫既有討論串重算關卡對位（--sheet；不動巴哈）
   extreme list           列出已匯入的彙整串與隊伍數
   extreme rank           極限通關排行（--stage 名稱|編號、--global、--card 編號、--limit N）
+  forum crawl            爬取巴哈神魔板文章（--keywords、--latest-pages、--max-pages、--max-threads、--refresh）
+  forum search <關鍵字>  檢索社群文章：術語、技巧、玩法、隊伍類型（--type 攻略|心得|密技…、--limit N）
+  forum thread <識別碼>  單篇討論串全文（編號|網址|標題關鍵字；--max-chars N）
+  forum list             已收錄文章清單（--type、--limit N）
+  forum stats            社群語料統計（篇數、字數、類型分布、最近爬取）
+  forum seed-terms       匯入社群術語表 JSON（--file path）
+  forum export           匯出語料 Markdown 批次（--out DIR、--batch N、--max-chars N）
+  term [關鍵字]          查詢社群術語表（--category、--limit N）
   checkup login          以 UID＋遊戲內活動驗證碼登入健檢中心（--uid；驗證碼由 stdin 或 TOS_CHECKUP_AUTH 讀取）
   checkup import         匯入自己的背包到資料庫（--uid 可指定他人公開資料）
   checkup show           列出背包卡片（--uid、--limit、--all）
@@ -111,7 +123,8 @@ func usage() {
   TOS_CONFIG_DIR 設定目錄（預設 %AppData%\\tos-auto；健檢登入狀態存於此）
   TOS_CHECKUP_AUTH 活動驗證碼（僅 checkup login；未設時由 stdin 讀取）
 
-資料來源：神魔之塔繁體中文維基（tos.fandom.com/zh）。`)
+資料來源：神魔之塔繁體中文維基（tos.fandom.com/zh）；
+社群文章與術語來自巴哈姆特神魔之塔哈啦板（手機版，bsn=23805）。`)
 }
 
 // ───────────────────────── 共用工具 ─────────────────────────

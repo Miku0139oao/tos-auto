@@ -2,6 +2,7 @@ package db
 
 import (
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -129,8 +130,9 @@ func TestMigrateBackfillsFTSRowids(t *testing.T) {
 		t.Errorf("FTS 列數 = %d，期望 1", n)
 	}
 	var ver string
-	if err := d.SQL().QueryRow(`SELECT value FROM meta WHERE key='schema_version'`).Scan(&ver); err != nil || ver != "6" {
-		t.Errorf("schema_version = %q, %v，期望 6", ver, err)
+	wantVer := strconv.Itoa(schemaVersion)
+	if err := d.SQL().QueryRow(`SELECT value FROM meta WHERE key='schema_version'`).Scan(&ver); err != nil || ver != wantVer {
+		t.Errorf("schema_version = %q, %v，期望 %s", ver, err, wantVer)
 	}
 }
 

@@ -78,20 +78,21 @@ func TabKindByName(name string) string {
 
 // 主表欄位（0 基）：沿用歷屆彙整表的固定配置。
 // A=樓層、B=關卡編號或區段、D=屬性組成、E=種族組成、F=隊長、
-// M=註記、P=分組、Q=卡數、R=隊伍類型、S–V=成員、W=戰友。
+// M=註記、N=時光牌數、P=分組、Q=卡數、R=隊伍類型、S–V=成員、W=戰友。
 const (
-	colFloor    = 0
-	colSection  = 1
-	colAttrComp = 3
-	colRaceComp = 4
-	colLeader   = 5
-	colRecord   = 12
-	colGroup    = 15
-	colCardNum  = 16
-	colTeamType = 17
-	colMember0  = 18
-	colMember3  = 21
-	colHelper   = 22
+	colFloor     = 0
+	colSection   = 1
+	colAttrComp  = 3
+	colRaceComp  = 4
+	colLeader    = 5
+	colRecord    = 12
+	colTimeCards = 13
+	colGroup     = 15
+	colCardNum   = 16
+	colTeamType  = 17
+	colMember0   = 18
+	colMember3   = 21
+	colHelper    = 22
 )
 
 // sentinelCardID 以上的編號視為表格哨兵（例如 99999＝無單一隊長），不是卡片。
@@ -176,6 +177,7 @@ func ParseMainTab(rows [][]string) []db.ExtremeTeam {
 			MemberIDs:       members,
 			HelperCardID:    helper,
 			CardCount:       cardCount,
+			TimeCards:       atoi(cell(row, colTimeCards)),
 			TeamType:        cell(row, colTeamType),
 			GroupLabel:      cell(row, colGroup),
 			RecordType:      cell(row, colRecord),

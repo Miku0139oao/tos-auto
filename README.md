@@ -35,11 +35,16 @@ internal/db/          SQLite schema、upsert、查詢、別名、維護
 internal/parser/      CJK 斷詞（FTS5）、技能文字正規化、功能標籤規則、敵技家族登錄表
 internal/render/      攻略圖卡 SVG 渲染與 manifest 版本控制
 internal/extreme/     巴哈「通關隊長彙整」與 Google 試算表匯入（極限通關隊伍）
+internal/forum/       巴哈神魔板社群文章爬取（手機版列表／搜尋／文章解析）與匯入
 internal/checkup/     神魔健檢中心 API（背包、常用隊長、建議組合）
 internal/version/     版本常數
 internal/wiki/        MediaWiki API client、wikitext 與實體解析
 skills/tos-strategy/  SKILL.md（攻略思考框架、解盾對照表、自我驗證規則）
                       references/mechanics.md（進階機制與術語，按需讀取）
+                      references/community.md（巴哈社群術語與玩法整理，按需讀取）
+                      references/community-terms.json（術語表資料，供 forum seed-terms 匯入）
+                      references/cases.md（真實通關個案與隊伍判讀示範，按需讀取）
+                      references/time-cards.md（時光牌／流光系統、效果與應用，按需讀取）
 assets/generated/     生成圖卡輸出（gitignored）
 data/tos.db           建置產物（gitignored）
 ```
@@ -99,6 +104,14 @@ bin/tos-tool image check                       # 檢查已生成圖卡是否過�
 bin/tos-tool extreme import                    # 匯入巴哈「通關隊長彙整」與 Google 試算表（首次約數十分鐘）
 bin/tos-tool extreme reimport                  # 以既有資料重算關卡對位（不重抓巴哈；--sheet 只跑一張表）
 bin/tos-tool extreme rank --stage 為歌姬獻上喝采  # 極限通關隊長／成員排行（--global、--card N）
+bin/tos-tool forum crawl --keywords "術語,新手,組隊,轉珠,龍刻" --latest-pages 10  # 爬取巴哈社群文章
+bin/tos-tool forum search 界王拳              # 檢索社群文章（標題、內文摘要；--type 攻略）
+bin/tos-tool forum thread 697991              # 單篇討論串第一樓全文（編號／網址／標題關鍵字）
+bin/tos-tool forum list --type 攻略           # 已收錄文章清單
+bin/tos-tool forum stats                      # 社群語料統計（篇數、字數、類型分布）
+bin/tos-tool forum seed-terms --file terms.json  # 匯入社群術語表
+bin/tos-tool forum export --out data/forum-export # 匯出語料 Markdown 批次
+bin/tos-tool term 空轉                        # 查詢社群術語表（--category 轉珠）
 bin/tos-tool checkup login --uid <UID>         # 健檢中心登入（遊戲內活動驗證碼由 stdin 讀取）
 bin/tos-tool checkup import                    # 匯入自己的背包（--uid 可看他人公開資料）
 bin/tos-tool checkup rank --stage 黑暗吞噬的長夜  # 我的背包能組出哪些極限通關隊伍、還缺哪幾張
@@ -135,11 +148,22 @@ Agent 查到資料後，可直接把卡片、敵技或關卡渲染成可分享�
 攻略資料庫之外，`tos-tool extreme` 會匯入社群實際的**極限通關隊伍**：
 
 - **來源**：巴哈姆特神魔板（`bsn=23805`）的「通關隊長彙整」系列。以手機版 AJAX 枚舉搜尋結果，抓第一樓的 Google 試算表；同一本試算表常給多個關卡共用，每關卡一個分頁。
-- **解析**：主分頁逐列取樓層、隊長、隊員、戰友、隊伍類型、屬性／種族組成與註記；「出場統計」分頁取卡片出場次數。
+- **解析**：主分頁逐列取樓層、隊長、隊員、戰友、卡數、時光牌數（試算表 N 欄）、隊伍類型、屬性／種族組成與註記；「出場統計」分頁取卡片出場次數。
 - **對位**：由串標題解析關卡名、級別、年月與挑戰任務難度；分頁區段或分頁名（如「2025/12月EX.1」）優先，跨年度總表以分頁自己的年份為準。標題只有月份時以**巴哈發文時間**補年份（僅在該月一日前後 45 天內才採用）。多年月關卡（如「月月挑戰之夜長月 2025/6~10」）在 `open_record` 缺漏時改用頁名月份範圍判斷。整年彙總統計分頁不對應單一關卡。合作活動總表常見「日期＋頭目」分頁，會用波次敵人反查關卡，**只在結果唯一時採用**，不確定就留未對位（`stage_id=0`）。
 - **重算對位**：`extreme reimport` 不重抓巴哈，只用資料庫既有的討論串標題與工作表重跑上述對位（`--sheet` 可只跑一張表），適合在對位邏輯更新後修正既有資料。
 - **排行**：`extreme rank --stage <關卡>` 給隊長、成員與出場統計；`--global` 依通關關卡數排隊長；`--card <編號>` 查某卡出現過的關卡。同名挑戰任務每月各是一筆關卡，可指定月份難度或直接用 `--stage <stage 編號>`。
 - 後期 LV.9 多數月份已無彙整（難度偏低），月挑戰以 LV.10／Extra 為主；資料量與對位狀態見 `extreme list`。
+
+### 巴哈社群知識（論壇文章 × 術語表）
+
+攻略資料庫之外，`tos-tool forum` 會把巴哈神魔板（`bsn=23805`）的**社群文章**收進本機，補上「玩家怎麼講、怎麼玩」：
+
+- **入口**：桌面版 `forum.gamer.com.tw` 與 `api.gamer.com.tw` 的看板端點都取不到完整資料；本工具走**手機版** `m.gamer.com.tw` 的 AJAX 列表與 `C.php` 文章頁（伺服器端渲染 HTML），與極限通關彙整同一條路。
+- **爬取**：`forum crawl` 以關鍵字搜尋＋最新頁列表收集討論串，逐串抓**第一樓**（攻略、教學、整理文的知識幾乎都在一樓），預設 700ms 禮貌延遲；已收錄的串預設跳過（`--refresh` 重抓、更新 GP／回覆數與內文）。內文會轉純文字：保留段落換行，圖片以 `[圖片]` 標記、影片 `[影片]`。
+- **入庫**：`forum_threads`（標題、類型、子板、作者、時間、GP、回覆數、內文）＋ FTS5（與維基同一套 CJK 斷詞）；`forum search` 先 AND 後 OR、再退 LIKE。
+- **術語表**：`community_terms` 由論壇文章整理出的黑話、簡稱、玩法與隊伍類型用語（詞義、分類、別名、出處）；`forum seed-terms --file <json>` 全量匯入，`term <關鍵字>` 查詢。
+- **給 Agent**：MCP 工具 `tos_forum_search`（文章檢索，回傳摘要片段）、`tos_forum_get`（第一樓全文，可截斷）、`tos_forum_refresh`（即時抓取，同步、可取消）、`tos_terms`（術語表）。
+- **新舊內容**：語料同時涵蓋 2013 年創板初期與 2026 年現行版本；整理檔（`skills/tos-strategy/references/community.md`）以近年發文與現行版本為準，過時術語會標注「歷史」。社群文章是玩家觀點：機制與數值仍以維基資料庫為準，引用時附上原串。
 
 ### 健檢中心（個人背包 × 建議隊伍）
 
@@ -147,15 +171,16 @@ Agent 查到資料後，可直接把卡片、敵技或關卡渲染成可分享�
 
 - **登入**：`checkup login --uid <UID>`，輸入遊戲內「設定 → 其他 → 遊戲公告」左上角的**活動驗證碼**。驗證碼只在遊戲內顯示、有有效期，本工具只從 stdin 或環境變數 `TOS_CHECKUP_AUTH` 讀取，不落地也不進 shell history；換得的 token 存於使用者設定目錄（Windows `%AppData%\tos-auto\checkup.json`，Unix 權限 0600，`TOS_CONFIG_DIR` 可改），不寫入資料庫。
 - **匯入**：`checkup import` 抓取背包（卡片編號、等級、技能等級、昇華等級；同一張卡多個副本只留最強的一份），存入本機 SQLite。`--uid` 可匯入他人的公開資料。
-- **個人化排行**：`checkup rank --stage <關卡>` 把背包與極限通關隊伍比對；投稿列出的隊長與隊員需自備、**戰友可借用**，列出可組出的隊長／隊伍與缺卡最少的隊長。彙整表常只列關鍵卡片（少數投稿才列滿 4 名隊員），因此「可組出」是指**投稿列出的卡片都持有**，不代表已驗證完整 6 人隊；輸出會標示投稿張數與「部分名單」。因為本機只有卡片的滿等等級，標示為「滿等」；技能與昇華等級原樣呈現，不硬猜官方 All Max。
+- **個人化排行**：`checkup rank --stage <關卡>` 把背包與極限通關隊伍比對；投稿列出的隊長與隊員需自備、**戰友可借用**，列出可組出的隊長／隊伍與缺卡最少的隊長。彙整表常只列關鍵卡片（少數投稿才列滿 4 名隊員），因此「可組出」是指**投稿列出的卡片都持有**，不代表已驗證完整 6 人隊；輸出會標示投稿張數、時光牌數與「部分名單」。因為本機只有卡片的滿等等級，標示為「滿等」；技能與昇華等級原樣呈現，不硬猜官方 All Max。
 - **全體統計**：`checkup popular leaders`（常用隊長）、`members --leader N`（常見隊員組合）、`floors`（建議關卡）、`teams --floor N`（建議隊伍）。這四個端點免登入即可查；排行 API 的 `count` 欄位是**名次**（1＝最常用、同分同名次），不是使用次數。
 - **隱私**：登入狀態與背包只留在本機；`checkup logout` 刪除 token，`checkup status` 看目前狀態。資料表為 `checkup_players`／`checkup_cards`。
+- **加好友**：作者遊戲 UID [`347037565`](https://checkup.tosgame.com/case/347037565)（公開健檢頁面）。神魔之塔好友邀請請註明「來自 GitHub」；驗證碼不在 repo、也不公開。
 
 
 
 ## MCP 設定（給 Agent 使用）
 
-`tos-tool mcp` 以 stdio 提供 14 個工具：`tos_search`、`tos_get_card`、`tos_get_skill`、`tos_get_stage`、`tos_list_stages`、`tos_enemy_skills`、`tos_counters`、`tos_find_cards_by_tag`、`tos_db_stats`、`tos_render_image`（卡片／敵技／關卡圖卡；`png:true` 同時輸出 PNG；輸出目錄讀 `TOS_IMG_DIR`）、`tos_extreme_rank`（極限通關排行）、`tos_checkup_profile`（背包快照）、`tos_checkup_rank`（背包 × 極限通關隊伍）、`tos_checkup_popular`（常用隊長／建議組合）。
+`tos-tool mcp` 以 stdio 提供 19 個工具：`tos_search`、`tos_get_card`、`tos_get_skill`、`tos_get_stage`、`tos_list_stages`、`tos_enemy_skills`、`tos_counters`、`tos_find_cards_by_tag`、`tos_db_stats`、`tos_render_image`（卡片／敵技／關卡圖卡；`png:true` 同時輸出 PNG；輸出目錄讀 `TOS_IMG_DIR`）、`tos_extreme_rank`（極限通關排行）、`tos_extreme_refresh`（即時抓取彙整串與試算表，`thread` 可只刷新單一串；呼叫期間其他工具仍可用、可取消，同時間僅允許一個刷新；keyword 模式可能數分鐘）、`tos_forum_search`（社群文章檢索，`type` 可篩文章類型）、`tos_forum_get`（討論串第一樓全文）、`tos_forum_refresh`（即時抓取板上文章，同步、可取消）、`tos_terms`（社群術語表：黑話／簡稱／玩法與隊伍類型用語）、`tos_checkup_profile`（背包快照）、`tos_checkup_rank`（背包 × 極限通關隊伍）、`tos_checkup_popular`（常用隊長／建議組合）。
 
 Claude Code 專案範圍 `.mcp.json`（Windows 請用絕對路徑）：
 
@@ -182,6 +207,7 @@ claude mcp add --transport stdio tos-copilot -- C:/path/to/bin/tos-tool.exe mcp
 
 `skills/tos-strategy/SKILL.md` 定義攻略思考框架：讀關卡 → 逐波列敵技 → 家族判定 → 硬解/軟解 → 組隊驗證 → 風險清單 → 自我驗證。
 `references/mechanics.md` 收錄完整家族登錄、敵技觸發語法、卡片特殊機制（雙技能/變身/合體/異轉/熔煉/EP/昇華）、關卡資料模型與術語表。
+`references/community.md` 整理巴哈神魔板的黑話術語、技巧與玩法類型（標注現行／歷史）；`references/cases.md` 收錄真實通關個案（含「隊長及戰友均為…」閘門誤判、2 卡最低隊形、逐波解法與信心標記），示範資料庫與遊戲內文字的分工；`references/time-cards.md` 說明時光牌（流光）的取得、插牌規則（一隊 1 張）、FP 資源、效果類型與應用（依巴哈語料＋玩家確認，未覆蓋處標待驗證）。
 
 安裝到 Claude Code（專案層）：
 
@@ -208,6 +234,7 @@ schtasks /Create /SC WEEKLY /D MON /TN "tos-scraper" /TR "\"C:\path\to\tos-auto\
 
 - 遊戲資料來源：**神魔之塔繁體中文維基**（<https://tos.fandom.com/zh>，社群維護，CC BY-SA）。本專案只做結構化擷取與查詢，不重新散布原始文本；使用與再散布時請遵守維基授權並註明出處。
 - 極限通關隊伍來源：**巴哈姆特神魔之塔板「通關隊長彙整」系列**與其連結的 Google 試算表（各串作者整理）。本專案只在使用者本機抓取與檢索，不重新散布試算表內容；引用時請尊重原作者並附上原串。
+- 社群文章來源：**巴哈姆特神魔之塔哈啦板**（`bsn=23805`）公開文章第一樓，以手機版頁面抓取並遵守禮貌延遲。內容為各原作者觀點（非官方）；本專案只在使用者本機儲存與檢索，不重新散布全文，引用時請附上原作者與原串連結。`community_terms` 為自語料整理出的衍生資料，出處欄標注來源討論串。
 - 健檢中心資料：<https://checkup.tosgame.com>（官方）。API 為非公開介面，可能隨網站改版失效；登入 token 與背包只存在使用者本機（token 於設定目錄、背包於 `data/tos.db`），`checkup logout` 可刪除 token。活動驗證碼不保存。
 - 名詞與功能標籤體系參考社群工具 [`tinghan33704/tos_tools`](https://github.com/tinghan33704/tos_tools) 的公開詞彙。
 - 本專案程式碼授權：**MIT**（見 [`LICENSE`](LICENSE)）。維基資料的 CC BY-SA 條款不受此授權取代，重製資料時仍須遵守維基授權。

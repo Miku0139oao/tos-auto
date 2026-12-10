@@ -7,10 +7,12 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Miku0139oao/tos-auto/internal/checkup"
 	"github.com/Miku0139oao/tos-auto/internal/db"
+	"github.com/Miku0139oao/tos-auto/internal/extreme"
 	"github.com/Miku0139oao/tos-auto/internal/mcp"
 	"github.com/Miku0139oao/tos-auto/internal/toolapi"
 )
@@ -23,8 +25,9 @@ const mcpInstructions = `神魔之塔攻略資料庫（資料來自繁體中文�
 3. 以 tos_find_cards_by_tag / tos_search 找出實際可用的卡片，注意屬性、種族、空間限制。
 4. 組隊建議務必核對：卡片是否存在於資料庫、技能是否對應敵技、隊伍限制是否滿足。
 5. 需要圖卡時呼叫 tos_render_image（kind=card|enemy|stage），回傳 SVG 路徑、資料版本與內容雜湊；卡片會嵌入維基角色圖。需要可直接分享的點陣圖時帶 png:true（結果含 png_file；轉檔失敗時 png_error 說明原因，SVG 仍有效）。
-6. 需要「實際通關隊伍」時用 tos_extreme_rank（巴哈彙整串＋Google 試算表的極限通關投稿）；同名挑戰任務要指定月份或難度（如「2025/12月EX.1」）以免混到其他月份。
-7. 使用者已在本機登入健檢中心（checkup login／import）時，用 tos_checkup_profile 看背包、tos_checkup_rank 看「我的背包能組出哪些極限通關隊伍」；tos_checkup_popular 查常用隊長與建議組合（免登入；回傳的 count 是名次，不是次數）。驗證碼只在使用者手上，勿代為登入。`
+6. 需要「實際通關隊伍」時用 tos_extreme_rank（巴哈彙整串＋Google 試算表的極限通關投稿）。同名挑戰任務每月各一筆，直接用 stage_id 最準（refresh 回傳的 thread.stage_id 以字串傳；用名稱查會挑彙整資料最多的月份）。資料可能落後：使用者貼上新的「通關隊長彙整」討論串、或查無近期關卡時，先用 tos_extreme_refresh thread=討論串編號或網址 即時更新，再查 tos_extreme_rank。refresh 會等到抓取完成才回傳、keyword 模式可能數分鐘（期間其他工具仍可用；可取消）；updated=false 表示有錯誤（見 summary.errors；thread.error 標示試算表抓取失敗的串）；thread.status=no_sheet／no_stage 表示該串沒有試算表或關卡尚未對位，rank 查不到，需先更新關卡資料。
+7. 使用者已在本機登入健檢中心（checkup login／import）時，用 tos_checkup_profile 看背包、tos_checkup_rank 看「我的背包能組出哪些極限通關隊伍」；tos_checkup_popular 查常用隊長與建議組合（免登入；回傳的 count 是名次，不是次數）。驗證碼只在使用者手上，勿代為登入。
+8. 社群知識（巴哈神魔板，本機已收錄文章）：玩家黑話用語先查 tos_terms；轉珠／組隊技巧、當前版本玩法與隊伍類型、活動攻略心得用 tos_forum_search 檢索、tos_forum_get 讀第一樓全文。板上新文章或查無資料時，先用 tos_forum_refresh（同步、可取消，每次 0.6～0.8 秒／串，預設只抓最新幾頁）再查。社群內容是玩家觀點、新舊混雜：機制與數值以 tos_get_stage／tos_counters 為準，引用時標注新舊（文章時間、術語的現行／歷史分類）。`
 
 // ───────────────────────── 工具結構定義 ─────────────────────────
 
@@ -71,7 +74,7 @@ func argInt(args map[string]any, key string, def int) int {
 
 // mcpTools 回傳所有暴露給 MCP client 的工具。
 func mcpTools(api *toolapi.API) []mcp.Tool {
-	return []mcp.Tool{
+	tools := []mcp.Tool{
 		{
 			Name: "tos_search",
 			Description: "全文檢索神魔之塔資料庫的卡片、技能與關卡。支援中文關鍵字（卡片名、技能名、關卡名、效果內文）" +
@@ -249,7 +252,7 @@ func mcpTools(api *toolapi.API) []mcp.Tool {
 				"可查單一關卡的隊長／成員／出場統計排行、全域隊長排行，或某張卡出現過的關卡。" +
 				"排行以實際投稿的極限通關隊伍為準；同名挑戰任務會挑彙整資料最多的月份。",
 			InputSchema: obj(map[string]any{
-				"stage":  strProp("關卡名稱或編號（可模糊）"),
+				"stage":  strProp("關卡名稱或編號：純數字視為編號（必須存在，查無此 ID 直接報錯）；其他字串以名稱模糊比對"),
 				"global": boolProp("true＝全域隊長排行（依通關關卡數）"),
 				"card":   intProp("卡片編號：查此卡作為隊長或成員出現的關卡"),
 				"limit":  intProp("筆數（預設 20）"),
@@ -272,11 +275,33 @@ func mcpTools(api *toolapi.API) []mcp.Tool {
 				}
 				stageArg := strings.TrimSpace(argStr(args, "stage"))
 				if stageArg == "" {
+					// 接受 JSON 數字型別（例如 refresh 回傳的 stage_id）。
+					if v, ok := args["stage"].(float64); ok {
+						stageArg = strconv.FormatInt(int64(v), 10)
+					}
+				}
+				if stageArg == "" {
 					return nil, fmt.Errorf("請提供 stage，或 global=true、card")
 				}
-				stage, err := resolveStageArg(api.DB, stageArg)
-				if err != nil {
-					return nil, err
+				var stage *db.StageBrief
+				if id, perr := strconv.ParseInt(stageArg, 10, 64); perr == nil {
+					// 數字輸入（含 stage_id 字串）只認關卡編號：查無此 ID 直接報錯，
+					// 不可退回名稱模糊比對——否則 stage_id=0 會用 LIKE '%0%' 命中
+					// 別關卡，靜默回傳另一串／另一月份的排行。
+					if id <= 0 {
+						return nil, fmt.Errorf("stage 編號需為正整數：%q", stageArg)
+					}
+					s, serr := api.DB.StageByID(id)
+					if serr != nil {
+						return nil, fmt.Errorf("找不到編號 %d 的關卡（可用關卡名稱查詢，或先更新關卡資料）", id)
+					}
+					stage = s
+				} else {
+					s, serr := resolveStageArg(api.DB, stageArg)
+					if serr != nil {
+						return nil, serr
+					}
+					stage = s
 				}
 				teams, err := api.DB.ExtremeTeamsForStage(stage.ID)
 				if err != nil {
@@ -298,6 +323,24 @@ func mcpTools(api *toolapi.API) []mcp.Tool {
 					"mode": "stage", "stage": stage, "team_count": len(teams),
 					"leaders": leaders, "members": members, "stats": stats,
 				}, nil
+			},
+		},
+		{
+			Name: "tos_extreme_refresh",
+			Description: "即時抓取巴哈神魔板「通關隊長彙整」討論串與其 Google 試算表，更新本機資料庫。網路請求會節流；thread 模式（建議）數秒到數十秒，keyword 模式可能數分鐘。" +
+				"呼叫會等到刷新完成才回傳；期間其他工具（ping、查詢等）仍可照常使用，client 取消請求（notifications/cancelled）會中止刷新。" +
+				"同一時間只允許一個刷新，重疊呼叫會直接報錯。" +
+				"指定 thread（編號或網址）只刷新該串，並回傳資料庫中的討論串列（stage_id／status／error／record_count）；否則依 keyword 搜尋並匯入最多 max_threads 串。" +
+				"回傳 summary、updated（是否全部成功）與 note；部分失敗見 summary.errors（thread.error 標示試算表抓取失敗的串；匯入為冪等，可重跑）。" +
+				"updated=true 且 thread.status=ok 時，用 tos_extreme_rank 帶 thread.stage_id（字串）即可查到新資料；no_sheet／no_stage 代表該串沒有可查的隊伍。",
+			InputSchema: obj(map[string]any{
+				"thread":      strProp("只刷新指定彙整串（巴哈討論串編號或網址）"),
+				"keyword":     strProp("搜尋關鍵字（預設「通關隊長彙整」）"),
+				"max_threads": intProp("本次最多匯入幾串（預設 20，上限 200）"),
+				"max_pages":   intProp("搜尋結果最多翻幾頁（預設 10，上限 60）"),
+			}),
+			ContextHandler: func(ctx context.Context, args map[string]any) (any, error) {
+				return mcpExtremeRefresh(ctx, api, args)
 			},
 		},
 		{
@@ -363,6 +406,143 @@ func mcpTools(api *toolapi.API) []mcp.Tool {
 			},
 		},
 	}
+	return append(tools, forumMCPTools(api)...)
+}
+
+// ───────────────────────── 極限通關即時刷新 ─────────────────────────
+
+// newExtremeClient 可被測試替換，指向假的巴哈／試算表站台。
+var newExtremeClient = extreme.NewClient
+
+// argThread 讀取 thread 參數：接受字串（編號或網址）或 JSON 數字。
+// 有給但無效（非字串或數字、"0"、負數）一律報錯，避免靜默改跑 keyword 全量匯入。
+func argThread(args map[string]any) (int64, error) {
+	v, ok := args["thread"]
+	if !ok || v == nil {
+		return 0, nil
+	}
+	var s string
+	switch t := v.(type) {
+	case string:
+		s = strings.TrimSpace(t)
+	case float64:
+		s = strconv.FormatInt(int64(t), 10)
+	case int:
+		s = strconv.Itoa(t)
+	default:
+		return 0, fmt.Errorf("thread 需為討論串編號或網址")
+	}
+	if s == "" {
+		return 0, nil
+	}
+	return extreme.ParseThreadID(s)
+}
+
+// extremeRefreshMu 確保同時只有一個刷新在寫資料庫（刷新會開可寫連線抓網路，
+// 兩個並行刷新只是重複抓取並拉長彼此時間）。
+var extremeRefreshMu sync.Mutex
+
+// mcpExtremeRefresh 即時抓取彙整串與試算表並寫入資料庫。
+// MCP server 的連線是 query_only，這裡用同一路徑另開可寫連線。
+// ctx 由 MCP server 提供：client 取消（notifications/cancelled）或連線結束時中止。
+func mcpExtremeRefresh(ctx context.Context, api *toolapi.API, args map[string]any) (any, error) {
+	threadID, err := argThread(args)
+	if err != nil {
+		return nil, err
+	}
+	if !extremeRefreshMu.TryLock() {
+		return nil, fmt.Errorf("已有另一個 tos_extreme_refresh 正在執行，請等它結束再試")
+	}
+	defer extremeRefreshMu.Unlock()
+	maxThreads := argInt(args, "max_threads", 20)
+	if maxThreads <= 0 {
+		maxThreads = 20
+	}
+	if maxThreads > 200 {
+		maxThreads = 200
+	}
+	maxPages := argInt(args, "max_pages", 10)
+	if maxPages <= 0 {
+		maxPages = 10
+	}
+	if maxPages > 60 {
+		maxPages = 60
+	}
+	keyword := strings.TrimSpace(argStr(args, "keyword"))
+	if keyword == "" {
+		keyword = "通關隊長彙整"
+	}
+
+	d, err := db.Open(api.DB.Path())
+	if err != nil {
+		return nil, fmt.Errorf("開啟資料庫（可寫）: %w", err)
+	}
+	defer d.Close()
+
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+	defer cancel()
+	im := &extreme.Importer{DB: d, Client: newExtremeClient()}
+	var summary *extreme.ImportSummary
+	if threadID > 0 {
+		summary, err = im.ImportOne(ctx, threadID)
+	} else {
+		summary, err = im.Import(ctx, extreme.ImportOptions{
+			Keyword: keyword, MaxPages: maxPages, MaxThreads: maxThreads,
+		})
+	}
+	if err != nil {
+		// 部分資料可能已提交（逐串／逐分頁），把已寫入的範圍一併告訴呼叫端。
+		// Import 在搜尋階段就失敗時 summary 為 nil。
+		if summary != nil {
+			return nil, fmt.Errorf("%w（本次已寫入：討論串 %d、試算表 %d、分頁 %d、隊伍 %d；匯入為冪等，可安全重跑）",
+				err, summary.Threads, summary.Sheets, summary.Tabs, summary.Teams)
+		}
+		return nil, err
+	}
+	updated := len(summary.Errors) == 0 && summary.Threads > 0
+	out := map[string]any{
+		"summary": summary,
+		"updated": updated,
+	}
+	// thread 模式先讀回資料庫中的討論串列（stage_id／status／error），
+	// note 再依實際狀態給下一步，避免對 no_sheet／no_stage 的串叫 rank 查詢。
+	var threadPtr *db.ExtremeThread
+	if threadID > 0 {
+		if threads, lerr := d.ListExtremeThreads(); lerr == nil {
+			for i := range threads {
+				if threads[i].ThreadID == threadID {
+					th := threads[i]
+					threadPtr = &th
+					break
+				}
+			}
+		}
+	}
+	if threadPtr != nil {
+		out["thread"] = *threadPtr
+		out["thread_updated"] = summary.Threads > 0
+	}
+	switch {
+	case len(summary.Errors) > 0:
+		out["note"] = "部分資料未更新（見 summary.errors；thread.error 標示試算表抓取失敗的串，其 record_count 為舊值）。" +
+			"已寫入的資料仍可用 tos_extreme_rank 查詢；匯入為冪等，可重跑。"
+	case threadID > 0 && summary.Threads == 0 && threadPtr == nil:
+		out["note"] = "未更新指定的討論串（抓取失敗或該串不存在），資料庫也沒有這串的資料；修正後可重試。"
+	case threadID > 0 && summary.Threads == 0:
+		out["note"] = "未更新指定的討論串；回傳的 thread 是資料庫中的舊資料（fetched_at 為上次成功抓取時間）。"
+	case threadID > 0 && threadPtr != nil && threadPtr.Status == "ok" && threadPtr.StageID > 0:
+		out["note"] = fmt.Sprintf("已更新本機資料庫。下一步：tos_extreme_rank stage=%q（即回傳的 thread.stage_id，以字串傳）。",
+			strconv.FormatInt(threadPtr.StageID, 10))
+	case threadID > 0 && threadPtr != nil:
+		out["note"] = fmt.Sprintf("已更新本機資料庫，但該串目前沒有可查的排行（thread.status=%s）。"+
+			"no_sheet 表示該串沒有試算表；no_stage 表示標題中的關卡尚未對位（需先更新關卡資料），"+
+			"tos_extreme_rank 查不到這串的隊伍。", threadPtr.Status)
+	case summary.Threads == 0:
+		out["note"] = "本次搜尋沒有匯入任何討論串（可調整 keyword／max_pages 後重試）。"
+	default:
+		out["note"] = "已更新本機資料庫；用 tos_extreme_rank 依關卡名稱或 stage_id 查詢（同名挑戰任務按月各一筆，指定 stage_id 最準）。"
+	}
+	return out, nil
 }
 
 // ───────────────────────── 健檢中心工具輔助 ─────────────────────────

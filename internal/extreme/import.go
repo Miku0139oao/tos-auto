@@ -48,6 +48,18 @@ type threadCtx struct {
 	StageID     int64
 	HintName    string
 	recordCount int
+	// partial 表示這串在本輪有分頁抓取／解析失敗，隊伍數不可信、需保留舊值；
+	// partialMsg 說明原因（空字串時用通用訊息）。
+	partial    bool
+	partialMsg string
+}
+
+// markPartial 標記本串資料不完整；保留第一個原因。
+func (tc *threadCtx) markPartial(msg string) {
+	tc.partial = true
+	if tc.partialMsg == "" {
+		tc.partialMsg = msg
+	}
 }
 
 type mainTabInfo struct {
@@ -187,6 +199,13 @@ func (im *Importer) importRefs(ctx context.Context, refs []ThreadRef, opts Impor
 	}
 	resolver := NewResolver(im.DB)
 	now := im.now().UTC().Format(time.RFC3339)
+	// 既有彙整串先載入：刷新時保留 record_count，試算表暫時抓不到時
+	// 不會把隊伍數洗成 0（舊隊伍仍在 extreme_teams）。
+	known, _ := im.DB.ListExtremeThreads()
+	existing := map[int64]db.ExtremeThread{}
+	for _, row := range known {
+		existing[row.ThreadID] = row
+	}
 
 	sheetOrder := []string{}
 	sheets := map[string][]*threadCtx{}
@@ -214,7 +233,7 @@ func (im *Importer) importRefs(ctx context.Context, refs []ThreadRef, opts Impor
 		row := &db.ExtremeThread{
 			ThreadID: info.ID, Title: info.Title, Author: info.Author, PostedAt: info.PostedAt,
 			SheetID: strings.Join(info.SheetIDs, ","), StageHint: hintName, StageID: stageID,
-			Status: status, FetchedAt: now,
+			Status: status, FetchedAt: now, RecordCount: existing[info.ID].RecordCount,
 		}
 		if err := im.DB.UpsertExtremeThread(row); err != nil {
 			summary.Errors = appendErr(summary.Errors, fmt.Sprintf("寫入討論串 %d：%v", info.ID, err))
@@ -237,49 +256,87 @@ func (im *Importer) importRefs(ctx context.Context, refs []ThreadRef, opts Impor
 	}
 	// 以資料庫中既有的彙整串補齊共用工作表的對位：只補匯入單一串時，
 	// 同一本表的其他關卡分頁仍能維持原本的 stage 對位，不會被洗成 0。
-	if known, err := im.DB.ListExtremeThreads(); err == nil {
-		for _, row := range known {
-			if _, ok := rows[row.ThreadID]; ok || strings.TrimSpace(row.Title) == "" {
-				continue
+	for _, row := range known {
+		if _, ok := rows[row.ThreadID]; ok || strings.TrimSpace(row.Title) == "" {
+			continue
+		}
+		tc := &threadCtx{
+			Info:     &ThreadInfo{ID: row.ThreadID, Title: row.Title, PostedAt: row.PostedAt},
+			Hints:    hintsForTitle(row.Title, row.PostedAt),
+			StageID:  row.StageID,
+			HintName: row.StageHint,
+		}
+		for _, sid := range strings.Split(row.SheetID, ",") {
+			sid = strings.TrimSpace(sid)
+			list, ok := sheets[sid]
+			if !ok {
+				continue // 只補進這次要處理的工作表
 			}
-			tc := &threadCtx{
-				Info:     &ThreadInfo{ID: row.ThreadID, Title: row.Title, PostedAt: row.PostedAt},
-				Hints:    hintsForTitle(row.Title, row.PostedAt),
-				StageID:  row.StageID,
-				HintName: row.StageHint,
+			dup := false
+			for _, x := range list {
+				if x.Info.ID == row.ThreadID {
+					dup = true
+					break
+				}
 			}
-			for _, sid := range strings.Split(row.SheetID, ",") {
-				sid = strings.TrimSpace(sid)
-				list, ok := sheets[sid]
-				if !ok {
-					continue // 只補進這次要處理的工作表
-				}
-				dup := false
-				for _, x := range list {
-					if x.Info.ID == row.ThreadID {
-						dup = true
-						break
-					}
-				}
-				if !dup {
-					sheets[sid] = append(list, tc)
-				}
+			if !dup {
+				sheets[sid] = append(list, tc)
 			}
 		}
 	}
+	sheetErrors := map[string]error{}
 	for _, sid := range sheetOrder {
 		if err := ctx.Err(); err != nil {
 			return summary, err
 		}
 		if err := im.importSheet(ctx, sid, sheets[sid], summary, opts); err != nil {
+			sheetErrors[sid] = err
 			summary.Errors = appendErr(summary.Errors, fmt.Sprintf("工作表 %s：%v", sid, err))
 		}
 	}
+	// 工作表整批抓取失敗時，討論串頁本身是抓成功的（fetched_at 仍誠實），
+	// 但資料不完整：在討論串列標記 error，讓呼叫端知道 record_count 不是這次的結果。
+	tcByID := threadsWithCount(sheets)
+	for _, row := range rows {
+		var msgs []string
+		for _, sid := range sheetIDList(row.SheetID) {
+			if serr, ok := sheetErrors[sid]; ok {
+				msgs = append(msgs, fmt.Sprintf("試算表 %s：%v", sid, serr))
+			}
+		}
+		if tc, ok := tcByID[row.ThreadID]; ok && tc.partial {
+			msg := tc.partialMsg
+			if msg == "" {
+				msg = "部分分頁抓取或解析失敗"
+			}
+			msgs = append(msgs, msg)
+		}
+		if len(msgs) > 0 {
+			row.Error = strings.Join(msgs, "；")
+			_ = im.DB.UpsertExtremeThread(row)
+		}
+	}
 
-	// 回填每串的隊伍數（狀態維持原判定）。
-	for id, tc := range threadsWithCount(sheets) {
+	// 回填每串的隊伍數（狀態維持原判定）。只有「這輪完整處理了該串的所有
+	// 工作表、且沒有任何錯誤」才更新——包含更新為 0：上游清空分頁時隊伍數
+	// 必須真的下降；局部抓取或失敗的串保留舊值，免得把部分數量當成完整值。
+	processed := map[string]bool{}
+	for _, sid := range sheetOrder {
+		processed[sid] = true
+	}
+	for id, tc := range tcByID {
 		row, ok := rows[id]
-		if !ok || tc.recordCount == 0 {
+		if !ok || tc.partial || row.Error != "" {
+			continue
+		}
+		complete := true
+		for _, sid := range sheetIDList(row.SheetID) {
+			if _, serr := sheetErrors[sid]; serr || !processed[sid] {
+				complete = false
+				break
+			}
+		}
+		if !complete {
 			continue
 		}
 		row.RecordCount = tc.recordCount
@@ -293,6 +350,11 @@ func (im *Importer) importSheet(ctx context.Context, sheetID string, threads []*
 	if err != nil {
 		return err
 	}
+	// 公開試算表的 htmlview 一定列得出分頁；0 個分頁代表拿到的是登入或
+	// 錯誤頁（HTTP 200 但沒有內容），不能當成「已成功刷新」。
+	if len(tabs) == 0 {
+		return fmt.Errorf("分頁清單為空（可能是登入或錯誤頁）")
+	}
 	summary.Sheets++
 	now := im.now().UTC().Format(time.RFC3339)
 	type statsPending struct {
@@ -301,6 +363,8 @@ func (im *Importer) importSheet(ctx context.Context, sheetID string, threads []*
 	}
 	var pending []statsPending
 	var mainTabs []mainTabInfo
+	var emptyTabs []Tab // 解析到 0 隊的主表分頁；稍後判斷是上游清空或錯誤頁
+	mainTeams := 0
 	threadStages := map[int64]map[int64]bool{}
 
 	for _, tab := range tabs {
@@ -314,6 +378,9 @@ func (im *Importer) importSheet(ctx context.Context, sheetID string, threads []*
 		trows, err := im.Client.TabCSV(ctx, sheetID, tab.GID)
 		if err != nil {
 			summary.Errors = appendErr(summary.Errors, fmt.Sprintf("分頁 %s／%s：%v", sheetID, tab.Name, err))
+			for _, t := range threads {
+				t.markPartial(fmt.Sprintf("分頁 %s 抓取失敗", tab.Name))
+			}
 			continue
 		}
 		if kind == "stats" {
@@ -324,8 +391,10 @@ func (im *Importer) importSheet(ctx context.Context, sheetID string, threads []*
 		}
 		teams := ParseMainTab(trows)
 		if len(teams) == 0 {
+			emptyTabs = append(emptyTabs, tab)
 			continue
 		}
+		mainTeams += len(teams)
 		tc := matchTabThread(tab.Name, threads)
 		stageSet := map[int64]bool{}
 		resolver := NewResolver(im.DB)
@@ -386,6 +455,52 @@ func (im *Importer) importSheet(ctx context.Context, sheetID string, threads []*
 		}
 		mainTabs = append(mainTabs, mainTabInfo{name: tab.Name, stageIDs: sortedIDs(stageSet)})
 		progressf(opts, "  %s：%d 隊（%s）", tab.Name, len(teams), stageText(stageSet))
+	}
+
+	// 主表分頁解析到 0 隊：上游把分頁清空時，舊隊伍必須真的消失；但整份
+	// 匯出都解析不到隊伍，更可能是 Google 回 200 的錯誤頁——只有同一本表
+	// 還有其他分頁正常解析時，才把 0 隊分頁視為已清空並刪除舊隊伍。
+	if len(emptyTabs) > 0 {
+		if mainTeams == 0 {
+			hadData := false
+			for _, tab := range emptyTabs {
+				if has, _ := im.DB.ExtremeTabHasTeams(sheetID, tab.GID); has {
+					hadData = true
+					break
+				}
+			}
+			if hadData {
+				summary.Errors = appendErr(summary.Errors, fmt.Sprintf(
+					"分頁 %s：所有主表分頁都解析不到隊伍（可能是匯出錯誤頁），保留舊資料", sheetID))
+				for _, t := range threads {
+					t.markPartial("所有主表分頁都解析不到隊伍（可能是匯出錯誤頁），保留舊資料")
+				}
+			}
+			// 沒有舊資料：新表尚無投稿，安靜略過。
+		} else {
+			for _, tab := range emptyTabs {
+				has, _ := im.DB.ExtremeTabHasTeams(sheetID, tab.GID)
+				if !has {
+					continue // 原本就沒有隊伍，無需改寫
+				}
+				tabRec := &db.ExtremeTab{
+					SheetID: sheetID, GID: tab.GID, Name: tab.Name, Kind: "main",
+					RecordCount: 0, FetchedAt: now,
+				}
+				if tc := matchTabThread(tab.Name, threads); tc != nil {
+					tabRec.ThreadID = tc.Info.ID
+				}
+				if err := im.DB.ReplaceExtremeTab(tabRec, nil, nil); err != nil {
+					summary.Errors = appendErr(summary.Errors, fmt.Sprintf("清空分頁 %s／%s：%v", sheetID, tab.Name, err))
+					for _, t := range threads {
+						t.markPartial(fmt.Sprintf("清空分頁 %s 失敗", tab.Name))
+					}
+					continue
+				}
+				summary.Tabs++
+				progressf(opts, "  %s：已清空（0 隊）", tab.Name)
+			}
+		}
 	}
 
 	for _, p := range pending {

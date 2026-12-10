@@ -31,6 +31,8 @@ type TeamCoverage struct {
 	// CardCount 是投稿列出的卡片數（含隊長與戰友）；彙整表常只列關鍵卡片，
 	// 不代表實際 6 張完整隊伍。
 	CardCount int `json:"card_count,omitempty"`
+	// TimeCards 是投稿標示的時光牌數（0 表示未使用或未填）。
+	TimeCards int `json:"time_cards,omitempty"`
 	// RecordComplete 表示投稿列滿 4 個隊員欄位（少數投稿才會列滿）。
 	RecordComplete bool      `json:"record_complete"`
 	Required       []CardRef `json:"required"`
@@ -103,7 +105,7 @@ func teamCoverage(t db.ExtremeTeam, owned map[int64]db.CheckupCard) TeamCoverage
 	cov := TeamCoverage{
 		Floor: t.Floor, Section: t.Section, LeaderCardID: t.LeaderCardID,
 		HelperCardID: t.HelperCardID, RequiredCount: len(ids),
-		CardCount: t.CardCount, RecordComplete: len(t.MemberIDs) >= 4,
+		CardCount: t.CardCount, TimeCards: t.TimeCards, RecordComplete: len(t.MemberIDs) >= 4,
 		RecordType: t.RecordType, Note: t.Note,
 	}
 	for _, id := range ids {

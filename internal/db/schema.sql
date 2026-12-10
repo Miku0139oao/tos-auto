@@ -227,6 +227,7 @@ CREATE TABLE IF NOT EXISTS extreme_teams (
   member_ids        TEXT    NOT NULL DEFAULT '[]',
   helper_card_id    INTEGER NOT NULL DEFAULT 0,
   card_count        INTEGER NOT NULL DEFAULT 0,
+  time_cards        INTEGER NOT NULL DEFAULT 0,  -- 投稿標示的時光牌數（試算表 N 欄）
   team_type         TEXT    NOT NULL DEFAULT '',
   group_label       TEXT    NOT NULL DEFAULT '',
   record_type       TEXT    NOT NULL DEFAULT '',
@@ -247,6 +248,43 @@ CREATE TABLE IF NOT EXISTS extreme_card_stats (
   PRIMARY KEY (sheet_id, gid, stage_id, card_id)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS idx_extreme_stats_stage ON extreme_card_stats(stage_id);
+
+-- ───────────────────────── 巴哈社群知識（論壇文章） ─────────────────────────
+-- 資料源：巴哈姆特神魔之塔哈啦板（bsn=23805）手機版列表與文章頁（第一樓）。
+-- 供 Agent 檢索社群術語、遊戲技巧、玩法與隊伍類型；全文檢索以 FTS kind='forum'。
+-- body 為第一樓純文字（圖片以 [圖片] 標記），body_len 為字元數。
+
+CREATE TABLE IF NOT EXISTS forum_threads (
+  thread_id  INTEGER PRIMARY KEY,            -- 巴哈 snA
+  title      TEXT    NOT NULL,
+  type       TEXT    NOT NULL DEFAULT '',    -- 討論／攻略／心得／密技／情報／閒聊…
+  subboard   TEXT    NOT NULL DEFAULT '',    -- 綜合討論／攻略心得／官方情報／健檢專區…
+  author     TEXT    NOT NULL DEFAULT '',
+  posted_at  TEXT    NOT NULL DEFAULT '',
+  gp         INTEGER NOT NULL DEFAULT 0,
+  replies    INTEGER NOT NULL DEFAULT 0,
+  pinned     INTEGER NOT NULL DEFAULT 0,
+  body       TEXT    NOT NULL DEFAULT '',
+  body_len   INTEGER NOT NULL DEFAULT 0,
+  url        TEXT    NOT NULL DEFAULT '',
+  fetched_at TEXT    NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_forum_threads_type   ON forum_threads(type);
+CREATE INDEX IF NOT EXISTS idx_forum_threads_posted ON forum_threads(posted_at);
+
+-- 社群術語表：由論壇文章整理出的黑話、簡稱、玩法與隊伍類型用語。
+-- 以策展種子（JSON）全量匯入；aliases 為 JSON 字串陣列。
+CREATE TABLE IF NOT EXISTS community_terms (
+  term       TEXT PRIMARY KEY,
+  category   TEXT NOT NULL DEFAULT '',
+  meaning    TEXT NOT NULL DEFAULT '',
+  aliases    TEXT NOT NULL DEFAULT '[]',
+  examples   TEXT NOT NULL DEFAULT '',
+  source     TEXT NOT NULL DEFAULT '',
+  era        TEXT NOT NULL DEFAULT '',    -- 現行｜歷史｜不確定（依語料年代判斷）
+  updated_at TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_community_terms_category ON community_terms(category);
 
 -- ───────────────────────── 神魔健檢中心（checkup.tosgame.com） ─────────────────────────
 -- 玩家以 UID＋遊戲內「活動驗證碼」登入後匯入的個人資料；僅存本機 SQLite。

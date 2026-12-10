@@ -97,3 +97,24 @@ func TestMatchTabThreadUsesYearAndLevel(t *testing.T) {
 		t.Fatalf("2026/10月EX.1 應對到 2026 串 #3，得到 %+v", got)
 	}
 }
+
+func TestParseThreadID(t *testing.T) {
+	cases := []struct {
+		in   string
+		want int64
+		ok   bool
+	}{
+		{"732370", 732370, true},
+		{" https://forum.gamer.com.tw/C.php?bsn=23805&snA=732370 ", 732370, true},
+		{"0", 0, false},
+		{"-5", 0, false},
+		{"", 0, false},
+		{"abc", 0, false},
+	}
+	for _, c := range cases {
+		id, err := ParseThreadID(c.in)
+		if (err == nil) != c.ok || (c.ok && id != c.want) {
+			t.Errorf("ParseThreadID(%q) = (%d, %v)，預期 (%d, ok=%v)", c.in, id, err, c.want, c.ok)
+		}
+	}
+}
