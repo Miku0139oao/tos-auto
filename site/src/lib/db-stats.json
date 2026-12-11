@@ -1,0 +1,12 @@
+{
+  "cards": 5195,
+  "skills": 15354,
+  "stages": 11850,
+  "waves": 98441,
+  "aliases": 5489,
+  "enemyCoveragePct": 93.8,
+  "dbSizeBytes": 109031424,
+  "schemaVersion": "10",
+  "scrapeFullAt": "2026-12-10T10:39:58Z",
+  "forumLastCrawlAt": "2026-12-10T19:30:20Z"
+}

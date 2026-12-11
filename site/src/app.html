@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="zh-Hant" class="dark">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<script>
+  // 預設深色；使用者切換過淺色就在首次繪製前套用，避免閃爍。
+  try {
+    if (localStorage.getItem('theme') === 'light') document.documentElement.classList.remove('dark');
+  } catch (e) {}
+</script>
+<title>tos-auto：給 AI 的神魔之塔攻略資料庫</title>
+<meta property="og:type" content="website" />
+<meta property="og:title" content="tos-auto：給 AI 的神魔之塔攻略資料庫" />
+<meta property="og:description" content="離線 SQLite ＋ 22 個 MCP 工具：查卡、解盾、隊伍技、極限通關。純 Go、MIT 開源。" />
+<meta property="og:image" content="https://tos-ai.app/share.jpg" />
+<meta name="twitter:card" content="summary_large_image" />
+<link rel="icon" href="favicon.svg" type="image/svg+xml" />
+<meta name="theme-color" content="#09090b" />
+
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400..500&display=swap" rel="stylesheet" />
+
+%sveltekit.head%
+</head>
+<body>
+%sveltekit.body%
+</body>
+</html>
