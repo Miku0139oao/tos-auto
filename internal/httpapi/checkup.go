@@ -44,7 +44,10 @@ func checkupNeedsSync(b *db.CheckupBinding) bool {
 	return time.Since(t) >= checkupSyncInterval
 }
 
-// syncCheckup 以既有 token 換發並匯入背包；token 被拒時標記 expired（保留快照）。
+// syncCheckup 匯入背包快照。官方 token 可直接用於 getUserProfile；newTokenAuth
+// 則是一次性交換——換發後拿到的 token 再拿去 newTokenAuth 會被回
+// Incorrect auth.。因此先用既有 token 直接抓資料，只有被拒時才嘗試換發一次
+// （涵蓋尚未交換過的舊格式 token）；兩次都被拒才標記 expired。
 func (s *Server) syncCheckup(ctx context.Context, b *db.CheckupBinding) (*checkup.ImportSummary, error) {
 	token, err := secure.Open(s.checkupKey(), b.TokenEnc)
 	if err != nil {
@@ -52,25 +55,35 @@ func (s *Server) syncCheckup(ctx context.Context, b *db.CheckupBinding) (*checku
 		return nil, errors.New("驗證資料無法解密，請重新綁定健檢中心")
 	}
 	client := newCheckupClient()
-	res, err := client.NewTokenAuth(ctx, token)
-	if err != nil {
-		if checkup.IsAuthError(err) {
+	client.Token = token
+	im := &checkup.Importer{DB: s.db, Client: client}
+
+	sum, err := im.Import(ctx, b.UID)
+	if err != nil && checkup.IsAuthError(err) {
+		if _, nerr := client.NewTokenAuth(ctx, token); nerr != nil {
+			if checkup.IsAuthError(nerr) {
+				_ = s.db.MarkCheckupExpired(b.UserID, "驗證碼已失效，請重新輸入")
+				s.logf("健檢同步：驗證已失效（user=%d），標記為 expired：%v", b.UserID, nerr)
+				return nil, errors.New("驗證碼已失效，請到帳號中心重新輸入")
+			}
+			s.logf("健檢同步：換發 token 失敗（user=%d）：%v", b.UserID, nerr)
+			return nil, fmt.Errorf("向健檢中心換發驗證失敗：%w", nerr)
+		}
+		// NewTokenAuth 成功後 client.Token 已是新 token。
+		sum, err = im.Import(ctx, b.UID)
+		if err != nil && checkup.IsAuthError(err) {
 			_ = s.db.MarkCheckupExpired(b.UserID, "驗證碼已失效，請重新輸入")
-			s.logf("健檢同步：驗證已失效（user=%d），標記為 expired：%v", b.UserID, err)
+			s.logf("健檢同步：換發後仍被拒（user=%d），標記為 expired：%v", b.UserID, err)
 			return nil, errors.New("驗證碼已失效，請到帳號中心重新輸入")
 		}
-		s.logf("健檢同步：換發 token 失敗（user=%d）：%v", b.UserID, err)
-		return nil, fmt.Errorf("向健檢中心換發驗證失敗：%w", err)
 	}
-	im := &checkup.Importer{DB: s.db, Client: client}
-	sum, err := im.Import(ctx, b.UID)
 	if err != nil {
 		s.logf("健檢同步：匯入背包失敗（user=%d uid=%d）：%v", b.UserID, b.UID, err)
 		return nil, err
 	}
 	var enc []byte
-	if res.Token != "" && res.Token != token {
-		if blob, serr := secure.Seal(s.checkupKey(), res.Token); serr == nil {
+	if t := client.Token; t != "" && t != token {
+		if blob, serr := secure.Seal(s.checkupKey(), t); serr == nil {
 			enc = blob
 		}
 	}

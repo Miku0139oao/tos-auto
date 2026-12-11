@@ -12,9 +12,12 @@ import (
 )
 
 // fakeCheckupAPI 模擬健檢中心後端：登入、換發 token 與玩家資料。
-// 回傳 3 張卡（含 1 張滿等），足以驗證 Importer 真的把資料寫進 DB。
+// 依正式站實測行為：token 可直接用於 getUserProfile，但 newTokenAuth 是一次性
+// 交換——tok-test-1 只能換一次，之後任何 newTokenAuth 都回 HTTP 500
+// Incorrect auth.。回傳 3 張卡（含 1 張滿等），足以驗證 Importer 真的把資料寫進 DB。
 func fakeCheckupAPI(t *testing.T) *httptest.Server {
 	t.Helper()
+	var exchanged bool
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /login", func(w http.ResponseWriter, r *http.Request) {
 		if got := r.URL.Query().Get("auth"); got == "" {
@@ -24,10 +27,13 @@ func fakeCheckupAPI(t *testing.T) *httptest.Server {
 		_ = json.NewEncoder(w).Encode(map[string]any{"token": "tok-test-1", "uid": 123456})
 	})
 	mux.HandleFunc("POST /newTokenAuth", func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Query().Get("token") != "tok-test-1" {
-			http.Error(w, `{"isError":true,"message":"Incorrect auth.","statusCode":401}`, http.StatusOK)
+		if r.URL.Query().Get("token") != "tok-test-1" || exchanged {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = w.Write([]byte(`{"isError":true,"type":"httpException","message":"資料不正確 Incorrect auth.","statusCode":500}`))
 			return
 		}
+		exchanged = true
 		_ = json.NewEncoder(w).Encode(map[string]any{"token": "tok-test-2", "uid": 123456})
 	})
 	mux.HandleFunc("GET /getUserProfile", func(w http.ResponseWriter, r *http.Request) {
@@ -68,15 +74,13 @@ func TestCheckupPageSurvivesBindingDeletedDuringSync(t *testing.T) {
 		t.Fatalf("SaveCheckupBinding: %v", err)
 	}
 
-	// 假健檢 API：換發 token 的請求一進來，就模擬另一個分頁解除綁定。
+	// 假健檢 API：第一次抓玩家資料時，就模擬另一個分頁解除綁定。
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/newTokenAuth":
+		case "/getUserProfile":
 			if _, derr := e.db.DeleteCheckupBinding(u.ID); derr != nil {
 				t.Errorf("DeleteCheckupBinding: %v", derr)
 			}
-			_ = json.NewEncoder(w).Encode(map[string]any{"token": "tok-test-2", "uid": 123456})
-		case "/getUserProfile":
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"userData": map[string]any{
 					"_id":            123456,
@@ -169,7 +173,7 @@ func TestCheckupBindAndSyncPersistSnapshot(t *testing.T) {
 		t.Fatalf("背包快照應為去重後 2 張卡，得到 %d", len(prof.Cards))
 	}
 
-	// sync：以既有密文換發 token 並重新匯入，同樣會經過 Importer.DB。
+	// sync：既有 token 直接抓資料後重新匯入，同樣會經過 Importer.DB。
 	resp = e.postForm(t, "/account/checkup", url.Values{"csrf": {csrf}, "action": {"sync"}})
 	final = resp.Request.URL
 	bodyOf(t, resp)
@@ -180,5 +184,20 @@ func TestCheckupBindAndSyncPersistSnapshot(t *testing.T) {
 	b2, err := e.db.GetCheckupBinding(u.ID)
 	if err != nil || b2 == nil || b2.TokenState == "expired" {
 		t.Fatalf("同步後綁定狀態異常：b=%+v err=%v", b2, err)
+	}
+
+	// 第二次 sync 是回歸重點：官方 newTokenAuth 是一次性交換，舊流程每次
+	// 同步都先換發，第二次起必被回 Incorrect auth. 而誤標 expired。
+	// 新流程直接用既有 token 抓資料，連續同步都應成功。
+	resp = e.postForm(t, "/account/checkup", url.Values{"csrf": {csrf}, "action": {"sync"}})
+	final = resp.Request.URL
+	bodyOf(t, resp)
+	resp.Body.Close()
+	if final.Path != "/account/checkup" || final.Query().Get("ok") != "synced" {
+		t.Fatalf("第二次同步導向 %q（ok=%q），預期 /account/checkup?ok=synced", final.String(), final.Query().Get("ok"))
+	}
+	b3, err := e.db.GetCheckupBinding(u.ID)
+	if err != nil || b3 == nil || b3.TokenState == "expired" {
+		t.Fatalf("第二次同步後綁定狀態異常：b=%+v err=%v", b3, err)
 	}
 }
