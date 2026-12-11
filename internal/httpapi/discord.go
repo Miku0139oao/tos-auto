@@ -21,6 +21,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/Miku0139oao/tos-auto/internal/auth"
 )
@@ -68,7 +69,24 @@ func (s *Server) discordConfigured() bool {
 }
 
 func (s *Server) discordRedirectURI() string {
-	return strings.TrimRight(s.cfg.BaseURL, "/") + "/oauth/discord/callback"
+	if u := strings.TrimSpace(s.cfg.DiscordRedirectURL); u != "" {
+		return u
+	}
+	return strings.TrimRight(s.cfg.BaseURL, "/") + "/login"
+}
+
+// handleLoginEntry 兼任對外 /login 捷徑與 Discord OAuth callback（依 query 參數分流）。
+func (s *Server) handleLoginEntry(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	if q.Has("state") || q.Has("code") || q.Has("error") {
+		s.handleDiscordCallback(w, r)
+		return
+	}
+	target := "/account/login"
+	if r.URL.RawQuery != "" {
+		target += "?" + r.URL.RawQuery
+	}
+	http.Redirect(w, r, target, http.StatusSeeOther)
 }
 
 func (s *Server) handleDiscordStart(w http.ResponseWriter, r *http.Request) {
@@ -96,7 +114,7 @@ func (s *Server) handleDiscordStart(w http.ResponseWriter, r *http.Request) {
 	}
 	nonce := base64.RawURLEncoding.EncodeToString(nonceBytes)
 	http.SetCookie(w, &http.Cookie{
-		Name: oauthNonceCookie, Value: nonce, Path: "/oauth/discord", MaxAge: 600,
+		Name: oauthNonceCookie, Value: nonce, Path: "/", MaxAge: 600,
 		HttpOnly: true, Secure: !s.cfg.CookieInsecure, SameSite: http.SameSiteLaxMode,
 	})
 	payload := purpose + "|" + nonce + "|" + invite + "|" + strconv.FormatInt(s.now().Add(10*time.Minute).Unix(), 10)
@@ -147,7 +165,7 @@ func (s *Server) handleDiscordCallback(w http.ResponseWriter, r *http.Request) {
 	}
 	// nonce 一次性：無論後續成敗都清除。
 	http.SetCookie(w, &http.Cookie{
-		Name: oauthNonceCookie, Value: "", Path: "/oauth/discord", MaxAge: -1,
+		Name: oauthNonceCookie, Value: "", Path: "/", MaxAge: -1,
 		HttpOnly: true, Secure: !s.cfg.CookieInsecure, SameSite: http.SameSiteLaxMode,
 	})
 
@@ -245,10 +263,7 @@ func (s *Server) discordRegister(w http.ResponseWriter, r *http.Request, du disc
 		s.renderPage(w, r, http.StatusBadRequest, tmplMessage, pageData{Title: "需要邀請碼", Error: "以 Discord 註冊需要邀請碼。"})
 		return
 	}
-	username := du.GlobalName
-	if strings.TrimSpace(username) == "" {
-		username = du.Username
-	}
+	username := discordDisplayUsername(du)
 	var userID int64
 	err := s.db.Tx(func(tx *sql.Tx) error {
 		id, err := auth.CreateUserTx(tx, auth.CreateUserParams{
@@ -282,6 +297,28 @@ func (s *Server) discordRegister(w http.ResponseWriter, r *http.Request, du disc
 		return
 	}
 	s.finishSignup(w, r, userID, s.clientIP(r))
+}
+
+func discordDisplayUsername(du discordUser) string {
+	clean := func(s string) string {
+		var b strings.Builder
+		n := 0
+		for _, r := range strings.TrimSpace(s) {
+			if unicode.IsControl(r) {
+				continue
+			}
+			b.WriteRune(r)
+			n++
+			if n >= 32 {
+				break
+			}
+		}
+		return strings.TrimSpace(b.String())
+	}
+	if u := clean(du.GlobalName); u != "" {
+		return u
+	}
+	return clean(du.Username)
 }
 
 func (s *Server) discordBind(w http.ResponseWriter, r *http.Request, du discordUser) {

@@ -65,6 +65,7 @@ func cmdServe(args []string) error {
 		BaseURL:             *baseURL,
 		DiscordClientID:     os.Getenv("TOS_DISCORD_CLIENT_ID"),
 		DiscordClientSecret: os.Getenv("TOS_DISCORD_CLIENT_SECRET"),
+		DiscordRedirectURL:  os.Getenv("TOS_DISCORD_REDIRECT_URI"),
 		StateKey:            stateKey,
 		IPHashKey:           ipKey,
 		MCPName:             "tos-copilot",

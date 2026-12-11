@@ -898,7 +898,7 @@ bearer_token_env_var = "TOS_MCP_TOKEN"</pre>
       {{if .DiscordLinked}}<span class="badge ok">已綁定</span>{{else}}<span class="badge">未綁定</span>{{end}}
     </div>
     {{if .DiscordLinked}}
-      <p class="card-sub">已綁定 Discord 帳號（ID <span class="mono">{{.DiscordID}}</span>），可直接由 Discord 快速登入。</p>
+      <p class="card-sub">已綁定 Discord 帳號（ID <span class="mono">{{.User.DiscordID}}</span>），可直接由 Discord 快速登入。</p>
       <div class="row" style="margin-top:1rem">
         {{if .HasPassword}}
           <form method="post" action="/account/discord/unlink" style="margin:0">
@@ -1265,7 +1265,7 @@ func (s *Server) renderPage(w http.ResponseWriter, r *http.Request, status int, 
 	if data.BaseURL == "" {
 		data.BaseURL = strings.TrimRight(s.cfg.BaseURL, "/")
 	}
-	data.Discord = s.cfg.DiscordClientID != ""
+	data.Discord = s.discordConfigured()
 	data.Script = template.JS(accountScript)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)

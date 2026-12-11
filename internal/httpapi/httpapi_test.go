@@ -561,7 +561,7 @@ func TestAccountPasswordDiscordUnlinkAndTokenTTL(t *testing.T) {
 	uURL, _ := url.Parse(e.ts.URL + "/")
 	e.client.Jar.SetCookies(uURL, []*http.Cookie{{Name: sessCookie, Value: sess, Path: "/"}})
 
-	// 取得 /account 並驗證 CSP sha256 含實際腳本雜湊
+	// 取得 /account 並驗證 CSP sha256 含實際腳本雜湊，且已綁定 Discord 時模板完整渲染不截斷
 	resp := e.get(t, "/account")
 	csp := resp.Header.Get("Content-Security-Policy")
 	body := bodyOf(t, resp)
@@ -570,6 +570,9 @@ func TestAccountPasswordDiscordUnlinkAndTokenTTL(t *testing.T) {
 	}
 	if !strings.Contains(body, accountScript) {
 		t.Fatal("渲染頁面未完整包含 accountScript")
+	}
+	if !strings.Contains(body, "999888777") || !strings.Contains(body, "資料主權與匯出") {
+		t.Fatalf("/account 渲染未包含 Discord ID 或後方區塊遭截斷：\n%s", trunc(body, 600))
 	}
 
 	// 無密碼時解除 Discord 綁定必須被拒
@@ -612,5 +615,78 @@ func TestAccountPasswordDiscordUnlinkAndTokenTTL(t *testing.T) {
 	}
 	if tokens[0].ExpiresAt == "" || tokens[1].ExpiresAt != "" {
 		t.Fatalf("TTL 寫入不符：30d=%q, never=%q", tokens[0].ExpiresAt, tokens[1].ExpiresAt)
+	}
+}
+
+// 驗證：Discord OAuth redirect_uri 預設為 /login、nonce cookie Path=/、/login 依參數轉導或收 callback。
+func TestDiscordOAuthRedirectLoginAndCallback(t *testing.T) {
+	e := newTestEnv(t, func(c *Config) {
+		c.BaseURL = "https://tos-ai.app"
+		c.DiscordClientID = "dummy-client-id"
+		c.DiscordClientSecret = "dummy-client-secret"
+	})
+
+	// 1. 無 query 访问 /login -> 導向 /account/login
+	noRedirClient := &http.Client{
+		Jar: e.client.Jar,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	rPlain, err := noRedirClient.Get(e.ts.URL + "/login?next=%2Faccount%2Ftokens")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = bodyOf(t, rPlain)
+	if rPlain.StatusCode != http.StatusSeeOther || rPlain.Header.Get("Location") != "/account/login?next=%2Faccount%2Ftokens" {
+		t.Fatalf("GET /login = %d Location=%q", rPlain.StatusCode, rPlain.Header.Get("Location"))
+	}
+
+	// 2. /account/login 應同時顯示 Passkey 與 Discord 按鈕
+	loginHTML := bodyOf(t, e.get(t, "/account/login"))
+	if !strings.Contains(loginHTML, `/oauth/discord/start?purpose=login`) || !strings.Contains(loginHTML, `id="pk-login-btn"`) {
+		t.Fatalf("/account/login 缺少 Discord 或 Passkey 按鈕")
+	}
+
+	// 3. /oauth/discord/start redirect_uri 應為 https://tos-ai.app/login 且 nonce cookie Path=/
+	rStart, err := noRedirClient.Get(e.ts.URL + "/oauth/discord/start?purpose=login")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = bodyOf(t, rStart)
+	if rStart.StatusCode != http.StatusSeeOther {
+		t.Fatalf("discord/start = %d，期望 303", rStart.StatusCode)
+	}
+	loc, err := url.Parse(rStart.Header.Get("Location"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := loc.Query().Get("redirect_uri"); got != "https://tos-ai.app/login" {
+		t.Fatalf("redirect_uri = %q，want https://tos-ai.app/login", got)
+	}
+	var nonceFound bool
+	for _, c := range rStart.Cookies() {
+		if c.Name == oauthNonceCookie {
+			nonceFound = true
+			if c.Path != "/" {
+				t.Fatalf("oauthNonceCookie Path = %q，want /", c.Path)
+			}
+		}
+	}
+	if !nonceFound {
+		t.Fatal("未設定 tos_oauth_nonce cookie")
+	}
+
+	// 4. 帶 OAuth error 至 /login 應由 callback 處理並附上 CSP 標頭
+	rCB, err := noRedirClient.Get(e.ts.URL + "/login?error=access_denied&state=x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cbBody := bodyOf(t, rCB)
+	if rCB.StatusCode != http.StatusBadRequest || !strings.Contains(cbBody, "Discord 授權未完成") {
+		t.Fatalf("/login callback 處理不符：%d %s", rCB.StatusCode, trunc(cbBody, 200))
+	}
+	if csp := rCB.Header.Get("Content-Security-Policy"); !strings.Contains(csp, "script-src 'sha256-"+accountScriptHash+"'") {
+		t.Fatalf("/login callback 缺少 CSP：%q", csp)
 	}
 }

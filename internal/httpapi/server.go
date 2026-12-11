@@ -34,6 +34,7 @@ type Config struct {
 
 	DiscordClientID     string
 	DiscordClientSecret string
+	DiscordRedirectURL  string // 選填；留空預設 BaseURL + "/login"
 
 	StateKey  []byte // 32B：OAuth state／CSRF 的 HMAC 金鑰
 	IPHashKey []byte // 32B：IP 雜湊金鑰（DB 不存明文 IP）
@@ -160,6 +161,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /account/passkey/login/finish", s.handlePasskeyLoginFinish)
 	mux.HandleFunc("POST /account/passkey/delete", s.requireSession(s.handlePasskeyDelete))
 
+	mux.HandleFunc("GET /login", s.handleLoginEntry)
 	mux.HandleFunc("GET /oauth/discord/start", s.handleDiscordStart)
 	mux.HandleFunc("GET /oauth/discord/callback", s.handleDiscordCallback)
 
@@ -173,7 +175,7 @@ func (s *Server) secureHeaders(next http.Handler) http.Handler {
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("Cache-Control", "no-store")
-		if strings.HasPrefix(r.URL.Path, "/account") || strings.HasPrefix(r.URL.Path, "/oauth") {
+		if r.URL.Path == "/login" || strings.HasPrefix(r.URL.Path, "/account") || strings.HasPrefix(r.URL.Path, "/oauth") {
 			h.Set("Content-Security-Policy", accountCSP)
 		}
 		next.ServeHTTP(w, r)
