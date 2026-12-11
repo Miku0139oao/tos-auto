@@ -452,9 +452,12 @@ func (s *Server) discordExchange(ctx context.Context, code string) (discordUser,
 	return du, nil
 }
 
+// discordAPIBase 是 Discord API 的根網址；測試可覆寫為 httptest 伺服器。
+var discordAPIBase = "https://discord.com/api"
+
 // fetchGuildMember 以使用者 access token 取得公會清單，比對是否含設定中的公會。
 func (s *Server) fetchGuildMember(ctx context.Context, client *http.Client, accessToken string) (bool, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://discord.com/api/users/@me/guilds", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, discordAPIBase+"/users/@me/guilds", nil)
 	if err != nil {
 		return false, err
 	}

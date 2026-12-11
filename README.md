@@ -392,7 +392,9 @@ TOS_STATE_KEY="$(openssl rand -hex 32)" TOS_IP_HASH_KEY="$(openssl rand -hex 32)
 bin/tos-tool cron --db /var/lib/tos-ai/tos.db
 ```
 
-可選環境變數：`TOS_DISCORD_CLIENT_ID`／`TOS_DISCORD_CLIENT_SECRET`（Discord OAuth，預設回呼 `BaseURL/login`）、`TOS_DISCORD_REDIRECT_URI`、`TOS_DISCORD_GUILD_ID`（設定後只允許該 Discord 公會的新使用者註冊；需要 guilds scope，結果快取 10 分鐘；既有帳號登入不受影響）、`TOS_INVITE_ONLY`（1/true＝註冊需邀請碼）、`TOS_COOKIE_DOMAIN`（例 `.example.com`，讓子網域共用登入 cookie；預設 host-only；啟用前請評估下方「短效 token 交換」的安全性權衡）、`TOS_MCP_USER_RPS`／`TOS_MCP_USER_BURST`／`TOS_MCP_USER_DAILY`／`TOS_MCP_IP_RPS`／`TOS_MCP_IP_BURST`／`TOS_MCP_IP_DAILY`／`TOS_MCP_UNAUTH_PER_MIN`（覆寫 `/mcp` 預設限流與配額；同機 loopback 呼叫不計 IP 桶）、`TOS_DISCORD_WEBHOOK`（供 `tos-tool cron` 每週刷新／每日 canary 失敗告警）。
+可選環境變數：`TOS_DISCORD_CLIENT_ID`／`TOS_DISCORD_CLIENT_SECRET`（Discord OAuth，預設回呼 `BaseURL/login`）、`TOS_DISCORD_REDIRECT_URI`、`TOS_DISCORD_GUILD_ID`（設定後只允許該 Discord 公會的新使用者註冊；需要 guilds scope，結果快取 10 分鐘；既有帳號登入不受影響）、`TOS_INVITE_ONLY`（1/true＝註冊需邀請碼）、`TOS_COOKIE_DOMAIN`（例 `.example.com`，讓子網域共用登入 cookie；預設 host-only；啟用前請評估下方「短效 token 交換」的安全性權衡）、`TOS_MCP_USER_RPS`／`TOS_MCP_USER_BURST`／`TOS_MCP_USER_DAILY`／`TOS_MCP_IP_RPS`／`TOS_MCP_IP_BURST`／`TOS_MCP_IP_DAILY`／`TOS_MCP_UNAUTH_PER_MIN`（覆寫 `/mcp` 預設限流與配額；同機 loopback 呼叫不計 IP 桶）、`TOS_TRUSTED_IPS`（逗號分隔的受信任服務來源 IP，例如遠端 chat 後端；這些來源不計 per-IP 限流與每日配額桶，但仍受每人限流、配額與 token 驗證約束；loopback 一律受信任）、`TOS_DISCORD_WEBHOOK`（供 `tos-tool cron` 每週刷新／每日 canary 失敗告警）。
+
+**啟用 Discord 公會把關**：在 Discord 開啟「使用者設定 → 進階 → 開發者模式」，對目標伺服器右鍵「複製伺服器 ID」，把 64 位元字串寫入伺服器環境變數 `TOS_DISCORD_GUILD_ID` 後重啟 `tos-mcpd`。留空＝不檢查公會（目前預設）；設定後只擋「新註冊」，既有帳號登入不受影響。
 
 健檢 token 以 AES-256-GCM 加密保存，金鑰由 `TOS_STATE_KEY` 派生；**更換 `TOS_STATE_KEY` 會使既有健檢綁定失效**（使用者需重新輸入驗證碼），其餘資料不受影響。
 

@@ -100,7 +100,9 @@ func (s *Server) verifySessionMCPToken(raw string, now time.Time) (auth.User, bo
 // 全體使用者共用一個小桶）＋單一 session（5 rps／burst 30，防單一工作階段狂打）。
 func (s *Server) handleAPISession(w http.ResponseWriter, r *http.Request) {
 	ip := s.clientIP(r)
-	if !s.limiter.Allow("api-session-ip:"+ip, 10, 300) {
+	// 受信任來源（chat 後端）跳過 IP 桶，只留每 session 限流；其他來源給
+	// 10 rps／burst 300，避免全體使用者共用一個小桶。
+	if !s.isTrustedIP(ip) && !s.limiter.Allow("api-session-ip:"+ip, 10, 300) {
 		w.Header().Set("Retry-After", "60")
 		writeJSONError(w, http.StatusTooManyRequests, "rate_limited", "請求過於頻繁")
 		return

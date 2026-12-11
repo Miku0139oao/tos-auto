@@ -65,6 +65,11 @@ type Config struct {
 	// cookie。留空＝host-only（預設，較安全）。
 	CookieDomain string
 
+	// TrustedIPs 是受信任的服務來源 IP（例如遠端 chat 後端）。來自這些 IP 的
+	// /mcp 與 /api/session 呼叫不計 per-IP 限流與每日配額桶，仍受 per-user
+	// 限流、配額與 token 驗證約束；loopback 一律視為受信任。
+	TrustedIPs []string
+
 	// CookieInsecure 僅供測試（httptest 走 http）；正式環境必須為 false。
 	CookieInsecure bool
 }
@@ -122,6 +127,8 @@ type Server struct {
 	popularMu  sync.Mutex
 	popularIDs []int64
 	popularAt  time.Time
+
+	trusted map[string]struct{}
 }
 
 // New 建立 Server 並啟動用量背景寫入器；結束時請呼叫 Close。
@@ -131,6 +138,16 @@ func New(cfg Config, d *db.DB, am *auth.Manager, baseAPI *toolapi.API, toolsFor 
 		logf = log.Printf
 	}
 	now := time.Now
+	trusted := make(map[string]struct{}, len(cfg.TrustedIPs)+2)
+	for _, raw := range cfg.TrustedIPs {
+		if ip := net.ParseIP(strings.TrimSpace(raw)); ip != nil {
+			trusted[ip.String()] = struct{}{}
+		}
+	}
+	// loopback 一律受信任：只有本機程序能直接連到 127.0.0.1:18080，
+	// 外部請求一律經 Caddy 注入 X-Forwarded-For。
+	trusted["127.0.0.1"] = struct{}{}
+	trusted["::1"] = struct{}{}
 	return &Server{
 		cfg:      cfg,
 		db:       d,
@@ -144,6 +161,7 @@ func New(cfg Config, d *db.DB, am *auth.Manager, baseAPI *toolapi.API, toolsFor 
 		passkeys: newPasskeyStore(now),
 		now:      now,
 		logf:     logf,
+		trusted:  trusted,
 	}
 }
 
@@ -234,6 +252,19 @@ func (s *Server) clientIP(r *http.Request) string {
 		return ip.String()
 	}
 	return "0.0.0.0"
+}
+
+// isTrustedIP 判斷來源 IP 是否為受信任的服務（含 loopback）。受信任來源不計
+// per-IP 限流與每日配額桶，避免全體使用者共用同一個後端 IP 時互相排隊。
+func (s *Server) isTrustedIP(ip string) bool {
+	if ip == "" {
+		return false
+	}
+	if parsed := net.ParseIP(ip); parsed != nil {
+		ip = parsed.String()
+	}
+	_, ok := s.trusted[ip]
+	return ok
 }
 
 // ipHash 回傳 IP 的 HMAC 雜湊（HEX）。

@@ -83,6 +83,8 @@ func cmdServe(args []string) error {
 		IPBurst:      envFloat("TOS_MCP_IP_BURST"),
 		IPDaily:      envInt("TOS_MCP_IP_DAILY"),
 		UnauthPerMin: envFloat("TOS_MCP_UNAUTH_PER_MIN"),
+		// 受信任的服務來源 IP（逗號分隔），例如遠端 chat 後端；不計 per-IP 桶。
+		TrustedIPs: splitCSV(os.Getenv("TOS_TRUSTED_IPS")),
 	}
 	// serve 模式的工具集：per-request API；依名稱套用可見性旗標（B 的 tools 檔維持不動）。
 	srv := httpapi.New(cfg, d, am, baseAPI, serveToolsFor, func(format string, a ...any) {
@@ -178,6 +180,17 @@ func envInt(name string) int64 {
 		return 0
 	}
 	return v
+}
+
+// splitCSV 將逗號分隔的環境變數拆成去空白、去掉空項的清單。
+func splitCSV(s string) []string {
+	var out []string
+	for _, part := range strings.Split(s, ",") {
+		if part = strings.TrimSpace(part); part != "" {
+			out = append(out, part)
+		}
+	}
+	return out
 }
 
 // serveToolsFor 依請求身分套用 serve 模式權限旗標與逾時，並過濾可見工具集。

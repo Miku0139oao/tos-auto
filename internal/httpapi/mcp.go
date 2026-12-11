@@ -37,6 +37,18 @@ type mcpResult struct {
 	err     error
 }
 
+// allowUnauth 對未認證／無效 token 的請求限流。受信任來源（例如 chat 後端）
+// 使用獨立的較寬桶：大量 token 同時過期重試時，預期中的 401 不應變成 429。
+func (s *Server) allowUnauth(ip string) bool {
+	perMin := s.cfg.UnauthPerMin
+	bucket := "unauth:" + ip
+	if s.isTrustedIP(ip) {
+		bucket = "unauth-trusted:" + ip
+		perMin *= 20
+	}
+	return s.limiter.Allow(bucket, perMin/60, perMin)
+}
+
 // handleMCPNotAllowed 回應 GET/DELETE /mcp。
 func (s *Server) handleMCPNotAllowed(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Allow", "POST")
@@ -59,7 +71,7 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 	raw, ok := bearerToken(r)
 	if !ok || raw == "" {
 		// 未認證請求也限流（30/min/IP）。
-		if !s.limiter.Allow("unauth:"+ip, s.cfg.UnauthPerMin/60, s.cfg.UnauthPerMin) {
+		if !s.allowUnauth(ip) {
 			w.Header().Set("Retry-After", "60")
 			writeJSONError(w, http.StatusTooManyRequests, "rate_limited", "請求過於頻繁")
 			return
@@ -79,7 +91,7 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		// 無效 token 也吃未認證額度，避免無限次猜測／DB 查詢。
-		if !s.limiter.Allow("unauth:"+ip, s.cfg.UnauthPerMin/60, s.cfg.UnauthPerMin) {
+		if !s.allowUnauth(ip) {
 			w.Header().Set("Retry-After", "60")
 			writeJSONError(w, http.StatusTooManyRequests, "rate_limited", "請求過於頻繁")
 			return
@@ -94,19 +106,19 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// 速率限制：2 rps / burst 20 per-user；10 rps / burst 30 per-IP。
-	// loopback（同機 chat 後端）不佔公用 IP 桶：它代表全體使用者共用一個來源，
-	// 仍受 per-user 限流與配額約束，但不應讓所有 chat 使用者互相排隊。
-	isLocal := ip == "127.0.0.1" || ip == "::1"
+	// 受信任來源（loopback 或 TOS_TRUSTED_IPS，例如遠端 chat 後端）不佔公用
+	// IP 桶：它代表全體使用者共用一個來源，仍受 per-user 限流與配額約束。
+	trusted := s.isTrustedIP(ip)
 	userOK := s.limiter.Allow(fmt.Sprintf("user:%d", u.ID), s.cfg.UserRPS, s.cfg.UserBurst)
-	ipOK := isLocal || s.limiter.Allow("ip:"+ip, s.cfg.IPRPS, s.cfg.IPBurst)
+	ipOK := trusted || s.limiter.Allow("ip:"+ip, s.cfg.IPRPS, s.cfg.IPBurst)
 	if !userOK || !ipOK {
 		w.Header().Set("Retry-After", "1")
 		writeJSONError(w, http.StatusTooManyRequests, "rate_limited", "請求過於頻繁，請稍候")
 		return
 	}
-	// 每日配額：3000/user + 5000/IP（Asia/Singapore 日界）；loopback 只計 user 桶。
+	// 每日配額：3000/user + 5000/IP（Asia/Singapore 日界）；受信任來源只計 user 桶。
 	ipDaily := s.cfg.IPDaily
-	if isLocal {
+	if trusted {
 		ipDaily = math.MaxInt64
 	}
 	if !s.usage.Allow(u.ID, s.cfg.UserDaily, s.ipHash(ip), ipDaily) {
