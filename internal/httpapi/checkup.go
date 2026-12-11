@@ -85,8 +85,8 @@ func (s *Server) handleCheckup(w http.ResponseWriter, r *http.Request, u auth.Us
 		Section: "checkup",
 	}
 	if b != nil && b.UserID > 0 {
-		if checkupNeedsSync(b) {
-			s.checkupMu.Lock()
+		if checkupNeedsSync(b) && s.checkupMu.TryLock() {
+			// TryLock：已有同步在跑時直接跳過本次，避免頁面互相排隊卡住。
 			// 重新讀取，避免等鎖期間已被其他請求更新。
 			if fresh, err := s.db.GetCheckupBinding(u.ID); err == nil && checkupNeedsSync(fresh) {
 				ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
