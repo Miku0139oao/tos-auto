@@ -17,6 +17,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/Miku0139oao/tos-auto/internal/auth"
+	"github.com/Miku0139oao/tos-auto/internal/db"
 )
 
 const (
@@ -118,6 +119,27 @@ func safeNext(next string) string {
 	return next
 }
 
+func (s *Server) recordRequestLog(r *http.Request, userID int64, kind, action, detail, status string, latencyMS int64) {
+	if s.usage == nil || userID <= 0 {
+		return
+	}
+	var ip, ua string
+	if r != nil {
+		ip = s.clientIP(r)
+		ua = r.UserAgent()
+	}
+	s.usage.RecordLog(db.UserLog{
+		UserID:    userID,
+		Kind:      kind,
+		Action:    action,
+		Detail:    detail,
+		IP:        ip,
+		UserAgent: ua,
+		Status:    status,
+		LatencyMS: latencyMS,
+	})
+}
+
 func (s *Server) populateAccountStats(u auth.User, d *pageData) {
 	count, bytes, _ := s.db.NoteUsageFor(u.ID)
 	tokens, _ := s.auth.ListTokens(u.ID)
@@ -135,6 +157,7 @@ func (s *Server) populateAccountStats(u auth.User, d *pageData) {
 		}
 		active++
 	}
+	d.IsAdmin = u.Role == "admin"
 	d.NoteCount = count
 	d.NoteBytes = bytes
 	d.NoteBytesLabel = formatBytes(bytes)
@@ -271,13 +294,22 @@ func (s *Server) handleAccountHome(w http.ResponseWriter, r *http.Request, u aut
 	case "pk_del":
 		d.Flash = "已移除 Passkey。"
 	}
+	if r.URL.Query().Get("err") == "pk_del" {
+		d.Error = "找不到這組 Passkey（可能已在其他分頁移除），未變更任何設定。"
+	}
 	s.populateAccountStats(u, &d)
 	s.renderPage(w, r, http.StatusOK, tmplAccount, d)
 }
 
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
-	_ = limitForm(w, r)
+	if !limitForm(w, r) || !s.checkCSRF(r) {
+		http.Error(w, "bad request", http.StatusBadRequest)
+		return
+	}
 	// 一律撤銷伺服器端 session（強制登出只是小騷擾；留下有效 session 風險更大）。
+	if u, _, ok := s.sessionUser(r); ok {
+		s.recordRequestLog(r, u.ID, "auth", "logout", "", "ok", 0)
+	}
 	if c, err := r.Cookie(sessCookie); err == nil && c.Value != "" {
 		_ = s.auth.DeleteSession(c.Value)
 	}
@@ -327,10 +359,14 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	if err != nil || !ok {
 		s.fails.Note(ipKey)
 		s.fails.Note(acctKey)
+		if u.ID > 0 {
+			s.recordRequestLog(r, u.ID, "auth", "login:password", "密碼錯誤", "err", 0)
+		}
 		renderErr(http.StatusUnauthorized, "帳號或密碼錯誤。")
 		return
 	}
 	if u.Status != "active" {
+		s.recordRequestLog(r, u.ID, "auth", "login:password", "帳號已停用", "denied", 0)
 		renderErr(http.StatusForbidden, "此帳號已停用。")
 		return
 	}
@@ -341,6 +377,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.setSessionCookie(w, raw)
+	s.recordRequestLog(r, u.ID, "auth", "login:password", "", "ok", 0)
 	http.Redirect(w, r, next, http.StatusSeeOther)
 }
 
@@ -432,6 +469,11 @@ func (s *Server) finishSignup(w http.ResponseWriter, r *http.Request, userID int
 	}
 	s.setSessionCookie(w, raw)
 	u, _ := s.auth.FindUserByID(userID)
+	if u.DiscordID != "" {
+		s.recordRequestLog(r, u.ID, "auth", "register:discord", "Discord ID "+u.DiscordID, "ok", 0)
+	} else {
+		s.recordRequestLog(r, u.ID, "auth", "register:invite", "", "ok", 0)
+	}
 	d := pageData{Title: "恢復碼", User: &u, Section: "recovery", Codes: codes}
 	s.populateAccountStats(u, &d)
 	s.renderPage(w, r, http.StatusOK, tmplCodes, d)
@@ -482,6 +524,7 @@ func (s *Server) handleTokensPost(w http.ResponseWriter, r *http.Request, u auth
 			s.renderPage(w, r, http.StatusInternalServerError, tmplMessage, pageData{Title: "建立失敗", User: &u, Message: "無法建立 token，請稍後再試。"})
 			return
 		}
+		s.recordRequestLog(r, u.ID, "token", "token:create", name, "ok", 0)
 		d := pageData{Title: "Token 已建立", User: &u, Section: "tokens", Token: raw, TokenName: name}
 		s.populateAccountStats(u, &d)
 		s.renderPage(w, r, http.StatusOK, tmplTokenCreated, d)
@@ -490,6 +533,8 @@ func (s *Server) handleTokensPost(w http.ResponseWriter, r *http.Request, u auth
 		if id > 0 {
 			if err := s.auth.RevokeToken(u.ID, id); err != nil {
 				s.logf("撤銷 token 失敗：%v", err)
+			} else {
+				s.recordRequestLog(r, u.ID, "token", "token:revoke", "id="+strconv.FormatInt(id, 10), "ok", 0)
 			}
 		}
 		http.Redirect(w, r, "/account/tokens", http.StatusSeeOther)
@@ -515,9 +560,153 @@ func (s *Server) handleRecoveryPost(w http.ResponseWriter, r *http.Request, u au
 		s.renderPage(w, r, http.StatusInternalServerError, tmplMessage, pageData{Title: "產生失敗", User: &u, Message: "無法產生恢復碼，請稍後再試。"})
 		return
 	}
+	s.recordRequestLog(r, u.ID, "account", "recovery:regen", "重新產生恢復碼", "ok", 0)
 	d := pageData{Title: "恢復碼", User: &u, Section: "recovery", Codes: codes}
 	s.populateAccountStats(u, &d)
 	s.renderPage(w, r, http.StatusOK, tmplCodes, d)
+}
+
+func (s *Server) handleLogs(w http.ResponseWriter, r *http.Request, u auth.User, _ string) {
+	s.usage.Flush()
+	kind := normalizeLogKind(r.URL.Query().Get("kind"))
+	daily, _ := s.db.ListUsageDaily(u.ID, 14)
+	logs, _ := s.db.ListUserLogs(u.ID, kind, 100)
+	sessions, _ := s.auth.ListSessions(u.ID)
+	d := pageData{
+		Title:    "使用紀錄與日誌",
+		User:     &u,
+		Section:  "logs",
+		LogKind:  kind,
+		Daily:    daily,
+		Logs:     buildLogViews(logs),
+		Sessions: buildSessionViews(sessions),
+	}
+	s.populateAccountStats(u, &d)
+	s.renderPage(w, r, http.StatusOK, tmplLogs, d)
+}
+
+func (s *Server) handleAdminLogs(w http.ResponseWriter, r *http.Request, u auth.User, _ string) {
+	if u.Role != "admin" {
+		s.renderPage(w, r, http.StatusForbidden, tmplMessage, pageData{Title: "權限不足", User: &u, Error: "此頁面僅限伺服器管理員檢視。"})
+		return
+	}
+	s.usage.Flush()
+	kind := normalizeLogKind(r.URL.Query().Get("kind"))
+	filterUser, _ := strconv.ParseInt(strings.TrimSpace(r.URL.Query().Get("user")), 10, 64)
+	if filterUser < 0 {
+		filterUser = 0
+	}
+	day := s.now().In(sgt).Format("2006-01-02")
+	users, _ := s.db.AdminUserSummaries(day)
+	logs, _ := s.db.ListUserLogs(filterUser, kind, 150)
+	d := pageData{
+		Title:        "管理員全站日誌",
+		User:         &u,
+		Section:      "admin",
+		LogKind:      kind,
+		FilterUserID: filterUser,
+		AdminUsers:   buildAdminUserViews(users),
+		Logs:         buildLogViews(logs),
+	}
+	s.populateAccountStats(u, &d)
+	s.renderPage(w, r, http.StatusOK, tmplAdmin, d)
+}
+
+func normalizeLogKind(raw string) string {
+	switch strings.TrimSpace(raw) {
+	case "mcp", "auth", "passkey", "token", "account":
+		return strings.TrimSpace(raw)
+	default:
+		return "all"
+	}
+}
+
+func shortTimestamp(ts string) string {
+	if t, err := time.Parse(time.RFC3339, ts); err == nil {
+		return t.In(sgt).Format("01-02 15:04:05")
+	}
+	return ts
+}
+
+func buildSessionViews(list []auth.SessionInfo) []auth.SessionInfo {
+	out := make([]auth.SessionInfo, 0, len(list))
+	for _, s := range list {
+		out = append(out, auth.SessionInfo{
+			CreatedAt: shortTimestamp(s.CreatedAt),
+			ExpiresAt: shortTimestamp(s.ExpiresAt),
+			IP:        s.IP,
+			UserAgent: s.UserAgent,
+		})
+	}
+	return out
+}
+
+func buildLogViews(list []db.UserLog) []logView {
+	out := make([]logView, 0, len(list))
+	for _, l := range list {
+		kindLabel := l.Kind
+		switch l.Kind {
+		case "mcp":
+			kindLabel = "MCP"
+		case "auth":
+			kindLabel = "登入"
+		case "passkey":
+			kindLabel = "Passkey"
+		case "token":
+			kindLabel = "Token"
+		case "account":
+			kindLabel = "帳號"
+		}
+		statusLabel, statusClass := "成功", "ok"
+		switch l.Status {
+		case "err":
+			statusLabel, statusClass = "失敗", "warn"
+		case "denied":
+			statusLabel, statusClass = "拒絕", "err"
+		}
+		latency := "—"
+		if l.LatencyMS > 0 {
+			latency = strconv.FormatInt(l.LatencyMS, 10) + " ms"
+		}
+		out = append(out, logView{
+			ID:          l.ID,
+			Username:    l.Username,
+			TimeLabel:   shortTimestamp(l.TS),
+			Kind:        l.Kind,
+			KindLabel:   kindLabel,
+			Action:      l.Action,
+			Detail:      l.Detail,
+			IP:          l.IP,
+			UserAgent:   l.UserAgent,
+			StatusLabel: statusLabel,
+			StatusClass: statusClass,
+			Latency:     latency,
+		})
+	}
+	return out
+}
+
+func buildAdminUserViews(list []db.AdminUserSummary) []adminUserView {
+	out := make([]adminUserView, 0, len(list))
+	for _, u := range list {
+		last := "—"
+		if u.LastActivity != "" {
+			last = shortTimestamp(u.LastActivity)
+		}
+		out = append(out, adminUserView{
+			ID:           u.ID,
+			Username:     u.Username,
+			Role:         u.Role,
+			Status:       u.Status,
+			TodayCalls:   u.TodayCalls,
+			NoteCount:    u.NoteCount,
+			ActiveTokens: u.ActiveTokens,
+			PasskeyCount: u.PasskeyCount,
+			LastActivity: last,
+			LastIP:       u.LastIP,
+		})
+	}
+	return out
 }
 
 func (s *Server) handleResetForm(w http.ResponseWriter, r *http.Request) {
@@ -553,6 +742,9 @@ func (s *Server) handleReset(w http.ResponseWriter, r *http.Request) {
 		renderErr(http.StatusUnauthorized, "使用者名稱或恢復碼錯誤，或恢復碼已使用。")
 		return
 	}
+	if u, err := s.auth.FindUserByLogin(username); err == nil {
+		s.recordRequestLog(r, u.ID, "account", "password:reset", "恢復碼重設密碼", "ok", 0)
+	}
 	s.renderPage(w, r, http.StatusOK, tmplLogin, pageData{Title: "登入", Flash: "密碼已重設，所有舊登入與 token 已失效，請以新密碼登入。"})
 }
 
@@ -563,14 +755,18 @@ func (s *Server) handleExport(w http.ResponseWriter, r *http.Request, u auth.Use
 		writeJSONError(w, http.StatusInternalServerError, "internal", "匯出失敗")
 		return
 	}
+	s.usage.Flush()
 	tokens, _ := s.auth.ListTokens(u.ID)
 	passkeys, _ := s.auth.ListPasskeys(u.ID)
+	logs, _ := s.db.ListUserLogs(u.ID, "all", 500)
+	s.recordRequestLog(r, u.ID, "account", "data:export", "匯出 JSON", "ok", 0)
 	payload := map[string]any{
 		"exported_at": time.Now().UTC().Format(time.RFC3339),
 		"user":        u,
 		"tokens":      tokens,
 		"passkeys":    passkeys,
 		"notes":       notes,
+		"logs":        logs,
 	}
 	name := sanitizeFilename(u.Username)
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
@@ -613,6 +809,10 @@ func (s *Server) handleDelete(w http.ResponseWriter, r *http.Request, u auth.Use
 		s.renderPage(w, r, http.StatusBadRequest, tmplDelete, d)
 		return
 	}
+	// 先把非同步日誌佇列落盤，避免刪帳後背景 writer 仍寫回已刪使用者的日誌列。
+	if s.usage != nil {
+		s.usage.Flush()
+	}
 	if err := s.auth.DeleteAccount(u.ID); err != nil {
 		s.logf("刪除帳號失敗：%v", err)
 		s.renderPage(w, r, http.StatusInternalServerError, tmplMessage, pageData{Title: "刪除失敗", User: &u, Message: "刪除時發生錯誤，請稍後再試或聯絡管理員。"})
@@ -635,6 +835,7 @@ func (s *Server) handlePasswordPost(w http.ResponseWriter, r *http.Request, u au
 	if u.PasswordHash != "" {
 		ok, err := s.auth.CheckPassword(u.ID, r.PostFormValue("current_password"))
 		if err != nil || !ok {
+			s.recordRequestLog(r, u.ID, "account", "password:change", "目前密碼錯誤", "err", 0)
 			renderErr(http.StatusUnauthorized, "目前密碼不正確。")
 			return
 		}
@@ -648,9 +849,16 @@ func (s *Server) handlePasswordPost(w http.ResponseWriter, r *http.Request, u au
 		renderErr(http.StatusBadRequest, "新密碼不符要求（至少 10 字元）。")
 		return
 	}
-	// 輪換目前瀏覽器 session 以確保安全。
+	act := "password:set"
+	if u.PasswordHash != "" {
+		act = "password:change"
+	}
+	s.recordRequestLog(r, u.ID, "account", act, "", "ok", 0)
+	// 改密碼視同憑證輪換：撤銷所有既有 session（含其他裝置），再替目前瀏覽器建立新 session。
+	if err := s.auth.DeleteAllSessions(u.ID); err != nil {
+		s.logf("改密碼後撤銷 sessions 失敗 user=%d：%v", u.ID, err)
+	}
 	if newSess, err := s.auth.CreateSession(u.ID, r.UserAgent(), s.clientIP(r)); err == nil {
-		_ = s.auth.DeleteSession(sessionRaw)
 		s.setSessionCookie(w, newSess)
 	}
 	http.Redirect(w, r, "/account?ok=password", http.StatusSeeOther)
@@ -669,8 +877,10 @@ func (s *Server) handleDiscordUnlink(w http.ResponseWriter, r *http.Request, u a
 	}
 	if err := s.auth.SetDiscordID(u.ID, ""); err != nil {
 		s.logf("解除綁定 Discord 失敗：%v", err)
+		s.recordRequestLog(r, u.ID, "account", "discord:unlink", "失敗", "err", 0)
 		s.renderPage(w, r, http.StatusInternalServerError, tmplMessage, pageData{Title: "操作失敗", User: &u, Message: "無法解除 Discord 綁定，請稍後再試。"})
 		return
 	}
+	s.recordRequestLog(r, u.ID, "account", "discord:unlink", "", "ok", 0)
 	http.Redirect(w, r, "/account?ok=unlinked", http.StatusSeeOther)
 }

@@ -686,7 +686,136 @@ func TestDiscordOAuthRedirectLoginAndCallback(t *testing.T) {
 	if rCB.StatusCode != http.StatusBadRequest || !strings.Contains(cbBody, "Discord 授權未完成") {
 		t.Fatalf("/login callback 處理不符：%d %s", rCB.StatusCode, trunc(cbBody, 200))
 	}
-	if csp := rCB.Header.Get("Content-Security-Policy"); !strings.Contains(csp, "script-src 'sha256-"+accountScriptHash+"'") {
+	csp := rCB.Header.Get("Content-Security-Policy")
+	if !strings.Contains(csp, "script-src 'sha256-"+accountScriptHash+"'") {
 		t.Fatalf("/login callback 缺少 CSP：%q", csp)
+	}
+	if !strings.Contains(csp, "connect-src 'self'") {
+		t.Fatalf("CSP 必須包含 connect-src 'self' 以支援 Passkey fetch：%q", csp)
+	}
+}
+
+// 驗證：使用者使用日誌（含 IP、MCP 工具摘要、session）與管理員全站日誌權限隔離。
+func TestUserLogsAndAdminView(t *testing.T) {
+	e := newTestEnv(t, nil)
+	pwHash, _ := auth.HashPassword("StrongPass#2026")
+	adminUser, err := e.auth.CreateUser(auth.CreateUserParams{
+		Username: "opadmin", Email: "op@example.com", PasswordHash: pwHash, Role: "admin",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	regUser, err := e.auth.CreateUser(auth.CreateUserParams{
+		Username: "bobuser", Email: "bob@example.com", PasswordHash: pwHash, Role: "user",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bobTok, _, err := e.auth.CreateToken(regUser.ID, "bob-cli", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Bob 以特定來源 IP 呼叫 MCP whoami
+	mcpReq, _ := http.NewRequest(http.MethodPost, e.ts.URL+"/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"whoami","arguments":{"query":"蒼壁"}}}`))
+	mcpReq.Header.Set("Authorization", "Bearer "+bobTok)
+	mcpReq.Header.Set("Content-Type", "application/json")
+	mcpReq.Header.Set("X-Forwarded-For", "203.0.113.42")
+	mcpResp, err := http.DefaultClient.Do(mcpReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = bodyOf(t, mcpResp)
+	if mcpResp.StatusCode != http.StatusOK {
+		t.Fatalf("MCP whoami = %d", mcpResp.StatusCode)
+	}
+
+	// Bob 登入網頁並檢視 /account/logs（可看到自己的日誌與 IP，但不可進 /account/admin）
+	_ = bodyOf(t, e.get(t, "/account/login"))
+	_ = bodyOf(t, e.postForm(t, "/account/login", url.Values{
+		"csrf": {e.csrf(t)}, "username": {"bobuser"}, "password": {"StrongPass#2026"},
+	}))
+	logsHTML := bodyOf(t, e.get(t, "/account/logs"))
+	if !strings.Contains(logsHTML, "whoami") || !strings.Contains(logsHTML, "203.0.113.42") || !strings.Contains(logsHTML, "login:password") {
+		t.Fatalf("/account/logs 缺少預期日誌或 IP：\n%s", trunc(logsHTML, 700))
+	}
+	rAdminForbidden := e.get(t, "/account/admin")
+	_ = bodyOf(t, rAdminForbidden)
+	if rAdminForbidden.StatusCode != http.StatusForbidden {
+		t.Fatalf("非管理員存取 /account/admin = %d，期望 403", rAdminForbidden.StatusCode)
+	}
+
+	// 改用 admin 登入 -> /account/admin 可看到全站使用者統計與 Bob 的來源 IP
+	_ = bodyOf(t, e.postForm(t, "/account/logout", url.Values{"csrf": {e.csrf(t)}}))
+	_ = bodyOf(t, e.get(t, "/account/login"))
+	_ = bodyOf(t, e.postForm(t, "/account/login", url.Values{
+		"csrf": {e.csrf(t)}, "username": {adminUser.Username}, "password": {"StrongPass#2026"},
+	}))
+	adminHTML := bodyOf(t, e.get(t, "/account/admin"))
+	if !strings.Contains(adminHTML, "@bobuser") || !strings.Contains(adminHTML, "203.0.113.42") || !strings.Contains(adminHTML, "whoami") {
+		t.Fatalf("/account/admin 未顯示使用者活動與 IP：\n%s", trunc(adminHTML, 800))
+	}
+
+	// 匯出 JSON 應包含 logs
+	expBody := bodyOf(t, e.get(t, "/account/export"))
+	if !strings.Contains(expBody, `"logs"`) {
+		t.Fatalf("/account/export 缺少 logs 欄位")
+	}
+}
+
+// 驗證：改密碼會撤銷所有其他 session（含目前這顆，再輪換成新的）；登出必須帶 CSRF。
+func TestPasswordChangeRevokesAllSessionsAndLogoutCSRF(t *testing.T) {
+	e := newTestEnv(t, nil)
+	hash, err := auth.HashPassword("correct-password-123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, err := e.auth.CreateUser(auth.CreateUserParams{
+		Username: "pwuser", Email: "pwuser@example.com", PasswordHash: hash, Role: "user",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sessA, err := e.auth.CreateSession(u.ID, "ua-a", "127.0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sessB, err := e.auth.CreateSession(u.ID, "ua-b", "127.0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	uURL, _ := url.Parse(e.ts.URL + "/")
+	e.client.Jar.SetCookies(uURL, []*http.Cookie{{Name: sessCookie, Value: sessA, Path: "/"}})
+	_ = bodyOf(t, e.get(t, "/account")) // 取得 CSRF cookie
+
+	// 沒有 CSRF token 的登出必須被拒。
+	resp := e.postForm(t, "/account/logout", url.Values{})
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("無 CSRF 登出 = %d，期望 400", resp.StatusCode)
+	}
+	_ = bodyOf(t, resp)
+
+	// 修改密碼（需帶目前密碼）。
+	resp = e.postForm(t, "/account/password", url.Values{
+		"csrf": {e.csrf(t)}, "current_password": {"correct-password-123"},
+		"password": {"NewStrongPass#2026"}, "password2": {"NewStrongPass#2026"},
+	})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("修改密碼 = %d，期望 200（跟隨轉址後的 /account）", resp.StatusCode)
+	}
+	_ = bodyOf(t, resp)
+
+	// 另一個裝置的 session 必須失效。
+	if _, err := e.auth.ResolveSession(sessB); err == nil {
+		t.Fatal("改密碼後其他裝置的 session 仍有效")
+	}
+	// 目前這顆舊 session 也應失效（已輪換）。
+	if _, err := e.auth.ResolveSession(sessA); err == nil {
+		t.Fatal("改密碼後舊 session 仍有效")
+	}
+	// 瀏覽器已換上新的 session cookie，改完仍可正常存取。
+	me := bodyOf(t, e.get(t, "/account"))
+	if !strings.Contains(me, "@pwuser") {
+		t.Fatalf("改密碼後新 session 應可存取 /account：\n%s", trunc(me, 400))
 	}
 }

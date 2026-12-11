@@ -78,6 +78,29 @@ func cmdServe(args []string) error {
 	})
 	defer srv.Close()
 
+	// 每日修剪：user_logs 與用量統計保留 30 天（設計規範 §9）。啟動先跑一次，之後每 24h。
+	pruneDone := make(chan struct{})
+	defer close(pruneDone)
+	prune := func() {
+		cutoff := time.Now().AddDate(0, 0, -30).Format("2006-01-02")
+		if err := d.PruneUsageBefore(cutoff); err != nil {
+			fmt.Fprintf(os.Stderr, "修剪用量與使用者日誌失敗：%v\n", err)
+		}
+	}
+	prune()
+	go func() {
+		t := time.NewTicker(24 * time.Hour)
+		defer t.Stop()
+		for {
+			select {
+			case <-t.C:
+				prune()
+			case <-pruneDone:
+				return
+			}
+		}
+	}()
+
 	hs := &http.Server{
 		Addr:              *addr,
 		Handler:           srv.Handler(),

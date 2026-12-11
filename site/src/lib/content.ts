@@ -80,15 +80,20 @@ export const links = {
   repo: 'https://github.com/Miku0139oao/tos-auto',
   issues: 'https://github.com/Miku0139oao/tos-auto/issues',
   installGuide: 'https://github.com/Miku0139oao/tos-auto#建置',
-  license: 'https://github.com/Miku0139oao/tos-auto/blob/master/LICENSE'
+  license: 'https://github.com/Miku0139oao/tos-auto/blob/master/LICENSE',
+  mcpEndpoint: 'https://tos-ai.app/mcp',
+  account: 'https://tos-ai.app/account',
+  login: 'https://tos-ai.app/login',
+  register: 'https://tos-ai.app/account/register'
 };
 
 export const nav = {
   links: [
     { label: '功能', href: '#features' },
     { label: '展示', href: '#showcase' },
-    { label: '安裝', href: '#install' },
-    { label: '常見問題', href: '#faq' }
+    { label: '線上 MCP / 安裝', href: '#install' },
+    { label: '常見問題', href: '#faq' },
+    { label: '帳號中心', href: links.account }
   ] satisfies NavLink[],
   cta: { label: '取得專案', href: links.repo } satisfies NavLink
 };
@@ -96,8 +101,8 @@ export const nav = {
 export const hero = {
   titleLead: '給 AI 的',
   titleMain: '神魔之塔攻略資料庫',
-  description: `轉珠前先問 AI：這關的盾怎麼解、這隊帶誰。${fmt(stats.cards)} 張卡片與 ${fmt(stats.stages)} 個關卡收進本機 SQLite 單庫，透過 MCP 接上就能離線查詢與生成圖卡。`,
-  proof: `純 Go 雙執行檔（無 CGO） · 本機 SQLite 單庫 · 22 個 MCP 工具 · MIT 授權`,
+  description: `轉珠前先問 AI：這關的盾怎麼解、這隊帶誰。${fmt(stats.cards)} 張卡片與 ${fmt(stats.stages)} 個關卡每週更新——可直接連線託管遠端 MCP 服務（tos-ai.app/mcp）免建庫開問，或編譯純 Go 執行檔本機離線查詢與輸出圖卡。`,
+  proof: `託管遠端 MCP（tos-ai.app/mcp） · 本機 SQLite 單庫（22 工具） · 純 Go 無 CGO · MIT 授權`,
   attributes: [
     { name: '水', color: '#38bdf8' },
     { name: '火', color: '#fb923c' },
@@ -272,12 +277,28 @@ export const showcase: ShowcaseTab[] = [
 export const showcaseNote = `以上資料與圖卡皆離線完成；資料庫 schema ${stats.schemaVersion}，全量快照 ${snapshotDate}。`;
 
 export const installSection = {
-  title: '三步建置與掛載',
+  title: '線上託管 MCP 或本機自建',
   description:
-    '需要 Go 1.27+，不需 Node 或 Docker。兩個執行檔各司其職：建庫用爬蟲、查詢與 MCP 用主程式。',
+    '想要零建置立刻使用可直接申請帳號接入遠端 MCP（https://tos-ai.app/mcp）；想完全離線或輸出圖卡／背包健檢，也可編譯純 Go 單檔在本機執行。',
+  hosted: {
+    badge: 'Streamable HTTP · 每週自動同步',
+    title: '遠端託管 MCP 服務（免建庫・立即可用）',
+    subtitle:
+      '提供 15 個線上查詢與個人筆記工具（私人筆記依帳號完全隔離，共用知識層唯讀）；支援 Passkey 無密碼、Discord OAuth 與密碼登入，並附 14 日用量統計與來源 IP 活動日誌。',
+    endpointLabel: 'MCP 端點 URL（Authorization: Bearer tos_…）',
+    endpoint: links.mcpEndpoint,
+    steps: [
+      '憑邀請碼（或搭配 Discord）至帳號註冊頁完成建帳並保存恢復碼。',
+      '在帳號中心建立具名 API Token（預設 90 天或可選 30／365 天與永久有效）。',
+      '依照帳號中心內建的 5 家 Client 範本（Claude Code / Codex / Cursor / Antigravity / oh-my-pi）貼上端點與 Token。'
+    ],
+    primaryCta: { label: '開啟帳號中心 / 管理 Token', href: links.account },
+    secondaryCta: { label: '登入（Passkey / Discord）', href: links.login },
+    note: '註：SVG/PNG 圖卡生成（tos_render_image）與個人健檢（checkup）因需本機憑證與瀏覽器渲染，僅於本機 CLI / stdio MCP 提供。'
+  },
   roles: [
     { name: 'tos-scraper', role: '維基爬蟲，建立與更新 data/tos.db' },
-    { name: 'tos-tool', role: '離線 CLI 查詢、SVG 生圖與 MCP server' },
+    { name: 'tos-tool', role: '離線 CLI 查詢、SVG 生圖、stdio MCP 與遠端 HTTP server（serve）' },
     { name: 'tos-copilot', role: '掛載在 AI Client 裡的 MCP 伺服器名稱' }
   ],
   steps: [
@@ -325,9 +346,14 @@ export const installSection = {
 
 export const faqs: FaqItem[] = [
   {
-    question: '需要連網才能用嗎？',
+    question: '有提供免自己建庫的遠端 MCP 服務嗎？',
     answer:
-      '查詢與生圖不需要。只有首次執行 tos-scraper --full 建庫（約 10–20 分鐘）以及後續想更新維基、巴哈文章或極限通關排行時才需要連網，平常查卡與解盾全在本機 SQLite 離線完成。'
+      '有的，本專案於 https://tos-ai.app/mcp 提供託管 Streamable HTTP MCP 服務（目前採邀請碼註冊，支援 Discord OAuth、Passkey 無密碼登入與密碼＋恢復碼）。登入 https://tos-ai.app/account 建立 API Token 後即可直接連進 Claude Code、Codex CLI、Cursor、Antigravity 與 oh-my-pi，資料庫每週自動同步維基、隊伍技與巴哈攻略，並隔離每位使用者的私人筆記與提供使用／IP 日誌。'
+  },
+  {
+    question: '需要連網才能用嗎？遠端版和本機版差在哪？',
+    answer:
+      '若使用本機編譯版，只有首次 tos-scraper --full 建庫（約 10–20 分鐘）與後續更新資料時需連網，日常查詢與生圖全在本機離線完成，共提供全部 22 個工具（含攻略圖卡渲染與個人健檢中心）。遠端託管版提供 15 個查詢與記憶工具，免建庫即可直接用；為保護帳號驗證碼與運算資源，圖卡渲染與健檢不放上遠端伺服器。'
   },
   {
     question: '資料從哪裡來？會不會抓到重複或過時技能？',
@@ -347,10 +373,11 @@ export const faqs: FaqItem[] = [
 ];
 
 export const cta = {
-  title: '裝起來，開始問。',
-  description: '編譯兩個執行檔、跑完一次建庫、接上 MCP；所有攻略資料與筆記都留在你的機器上。',
-  primary: { label: '取得專案', href: links.repo } satisfies NavLink,
-  secondary: { label: '查看建置文件', href: links.installGuide } satisfies NavLink
+  title: '現在就接入，開始問。',
+  description:
+    '已有邀請碼可直接前往帳號中心取得遠端 MCP Token；或下載純 Go 原始碼，在自己的機器上完整離線建庫與自架服務。',
+  primary: { label: '前往帳號中心（遠端 MCP）', href: links.account } satisfies NavLink,
+  secondary: { label: 'GitHub 原始碼與自建文件', href: links.repo } satisfies NavLink
 };
 
 export const footerMeta = `© 2026 tos-auto · MIT 授權 · 資料庫 schema ${stats.schemaVersion} · 快照 ${snapshotDate}`;

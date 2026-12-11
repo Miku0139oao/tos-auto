@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/Miku0139oao/tos-auto/internal/auth"
+	"github.com/Miku0139oao/tos-auto/internal/db"
 )
 
 type tokenView struct {
@@ -36,10 +37,38 @@ type passkeyView struct {
 	LastUsedAt     string
 }
 
+type logView struct {
+	ID          int64
+	Username    string
+	TimeLabel   string
+	Kind        string
+	KindLabel   string
+	Action      string
+	Detail      string
+	IP          string
+	UserAgent   string
+	StatusLabel string
+	StatusClass string
+	Latency     string
+}
+
+type adminUserView struct {
+	ID           int64
+	Username     string
+	Role         string
+	Status       string
+	TodayCalls   int64
+	NoteCount    int64
+	ActiveTokens int
+	PasskeyCount int
+	LastActivity string
+	LastIP       string
+}
+
 // pageData 是所有頁面共用的樣板資料。
 type pageData struct {
 	Title          string
-	Section        string // overview | tokens | recovery | delete
+	Section        string // overview | logs | tokens | recovery | delete | admin
 	User           *auth.User
 	UserInitial    string
 	CreatedDate    string
@@ -57,6 +86,12 @@ type pageData struct {
 	Tokens         []tokenView
 	Passkeys       []passkeyView
 	PasskeyCount   int
+	LogKind        string
+	FilterUserID   int64
+	Daily          []db.UsageDailyRow
+	Logs           []logView
+	Sessions       []auth.SessionInfo
+	AdminUsers     []adminUserView
 	Codes          []string
 	BaseURL        string
 	Message        string
@@ -216,11 +251,17 @@ const accountScript = `(function(){
         },
         body: JSON.stringify(data || {})
       }).then(function(resp){
-        return resp.json().catch(function(){ return {}; }).then(function(json){
+        return resp.json().catch(function(){ return null; }).then(function(json){
           if (!resp.ok || json.ok === false) {
-            var e = new Error(json.msg || ('請求失敗（' + resp.status + '）'));
+            var e = new Error((json && json.msg) || ('請求失敗（' + resp.status + '）'));
             e.server = true;
             throw e;
+          }
+          if (!json) {
+            // 2xx 卻不是 JSON：多半是 session 失效、被 303 導到登入頁（fetch 跟隨後回 HTML）。
+            var se = new Error('工作階段可能已失效，請重新整理並登入後再試。');
+            se.server = true;
+            throw se;
           }
           return json;
         });
@@ -229,8 +270,9 @@ const accountScript = `(function(){
 
     function pkErrorMsg(err, fallback) {
       if (err && err.server) return err.message;
-      if (err && err.name === 'NotAllowedError') return '已取消 Passkey 操作或逾時，請再試一次。';
+      if (err && err.name === 'NotAllowedError') return '此裝置找不到可用的 Passkey，或操作已取消／逾時。請改用密碼或 Discord 登入；若尚未建立 Passkey，登入後可在帳號中心新增。';
       if (err && err.name === 'InvalidStateError') return '此裝置上的 Passkey 似乎已綁定過。';
+      if (err && err.name === 'NotSupportedError') return '此裝置或瀏覽器不支援此 Passkey 認證方式。';
       if (err && err.name === 'SecurityError') return '網域或安全連線設定不允許使用 Passkey。';
       return fallback;
     }
@@ -341,7 +383,7 @@ var accountScriptHash = func() string {
 	return base64.StdEncoding.EncodeToString(sum[:])
 }()
 
-var accountCSP = "default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-" + accountScriptHash + "'; img-src 'self' data:; form-action 'self'; frame-ancestors 'none'"
+var accountCSP = "default-src 'none'; connect-src 'self'; style-src 'unsafe-inline'; script-src 'sha256-" + accountScriptHash + "'; img-src 'self' data:; form-action 'self'; frame-ancestors 'none'"
 
 var svgIcons = map[string]string{
 	"brand":         `<svg viewBox="0 0 16 16" width="15" height="15" fill="currentColor" aria-hidden="true"><circle cx="4" cy="4" r="1.9"/><circle cx="12" cy="4" r="1.9"/><circle cx="4" cy="12" r="1.9"/><circle cx="12" cy="12" r="1.9"/></svg>`,
@@ -524,6 +566,11 @@ html:not(.dark) .sun-i{display:none}
 .badge.acc{background:var(--acc-tint);border-color:color-mix(in srgb,var(--acc) 35%,transparent);color:var(--acc-text)}
 .badge.ok{background:var(--ok-tint);border-color:color-mix(in srgb,var(--ok) 35%,transparent);color:var(--ok-text)}
 .badge.warn{background:var(--warn-tint);border-color:color-mix(in srgb,var(--warn) 35%,transparent);color:var(--warn-text)}
+.badge.err{background:var(--err-tint);border-color:color-mix(in srgb,var(--err) 35%,transparent);color:var(--err-text)}
+.pills{display:flex;flex-wrap:wrap;gap:.4rem;margin:.6rem 0 .25rem}
+.pill{display:inline-flex;align-items:center;padding:.3rem .68rem;border-radius:999px;border:1px solid var(--line);background:var(--card-2);color:var(--mut);font-size:.8rem;font-weight:500;transition:background .15s,color .15s,border-color .15s}
+.pill:hover{color:var(--fg);border-color:var(--mut)}
+.pill.is-active{background:var(--acc-tint);border-color:color-mix(in srgb,var(--acc) 35%,transparent);color:var(--acc-text)}
 
 /* Quotas */
 .quota-list{display:flex;flex-direction:column;gap:.8rem;margin-top:.25rem}
@@ -568,9 +615,9 @@ pre.code{margin:0;padding:.9rem 1rem;border-radius:10px;border:1px solid var(--l
 .tab[aria-selected="true"]{background:var(--card);color:var(--fg);box-shadow:var(--shadow)}
 
 /* Tables */
-.table-wrap{overflow-x:auto;margin-top:.6rem}
-table.tbl{width:100%;border-collapse:collapse;font-size:.86rem}
-table.tbl th,table.tbl td{padding:.65rem .55rem;border-bottom:1px solid var(--line);text-align:left;vertical-align:middle;white-space:nowrap}
+.table-wrap{overflow-x:auto;margin-top:.6rem;scrollbar-width:thin;scrollbar-color:var(--line) transparent}
+table.tbl{width:100%;border-collapse:collapse;font-size:.82rem}
+table.tbl th,table.tbl td{padding:.55rem .45rem;border-bottom:1px solid var(--line);text-align:left;vertical-align:middle;white-space:nowrap}
 table.tbl th{font-size:.8rem;font-weight:500;color:var(--mut);white-space:nowrap}
 table.tbl tr:last-child td{border-bottom:0}
 
@@ -698,9 +745,13 @@ const appShellStart = `<div class="shell">
 
   <nav class="card rail-nav" aria-label="帳號管理選單">
     <a class="rail-link{{if eq .Section "overview"}} is-active{{end}}" href="/account"{{if eq .Section "overview"}} aria-current="page"{{end}}>{{icon "terminal"}}<span>總覽與連線</span></a>
+    <a class="rail-link{{if eq .Section "logs"}} is-active{{end}}" href="/account/logs"{{if eq .Section "logs"}} aria-current="page"{{end}}>{{icon "activity"}}<span>使用紀錄與日誌</span></a>
     <a class="rail-link{{if eq .Section "tokens"}} is-active{{end}}" href="/account/tokens"{{if eq .Section "tokens"}} aria-current="page"{{end}}>{{icon "key"}}<span>API Token 管理</span></a>
     <a class="rail-link{{if eq .Section "recovery"}} is-active{{end}}" href="/account/recovery"{{if eq .Section "recovery"}} aria-current="page"{{end}}>{{icon "shield"}}<span>恢復碼</span></a>
     <a class="rail-link" href="/account/export">{{icon "download"}}<span>匯出個人筆記 (JSON)</span></a>
+    {{if .IsAdmin}}
+      <a class="rail-link{{if eq .Section "admin"}} is-active{{end}}" href="/account/admin"{{if eq .Section "admin"}} aria-current="page"{{end}}>{{icon "shieldCheck"}}<span>全站使用日誌</span></a>
+    {{end}}
     <a class="rail-link is-danger{{if eq .Section "delete"}} is-active{{end}}" href="/account/delete"{{if eq .Section "delete"}} aria-current="page"{{end}}>{{icon "trash"}}<span>刪除帳號</span></a>
   </nav>
 </aside>
@@ -746,6 +797,7 @@ var (
     </form>
     <div class="or-sep"><span>或無密碼登入</span></div>
     <button type="button" id="pk-login-btn" class="btn ghost" style="width:100%">{{icon "passkey"}}<span data-pk-label>使用 Passkey 登入</span></button>
+    <p class="mut" style="margin:.5rem 0 0;font-size:.82rem">尚未建立 Passkey？請先以密碼或 Discord 登入，於帳號中心「Passkey 無密碼登入」新增。</p>
     <div id="pk-login-msg" class="alert err" role="alert" style="margin-top:.75rem;margin-bottom:0" hidden><span class="alert-ic">{{icon "alertCircle"}}</span><span data-pk-text></span></div>
     {{if .Discord}}
       <a class="btn discord" href="/oauth/discord/start?purpose=login" style="width:100%;margin-top:.6rem">{{icon "discord"}}<span>以 Discord 登入</span></a>
@@ -1171,6 +1223,173 @@ bearer_token_env_var = "TOS_MCP_TOKEN"</pre>
       <a class="btn ghost" href="/account">返回總覽</a>
     </div>
   </form>
+</div>`)
+
+	tmplLogs = mustAppPage(`
+<div class="card">
+  <div class="card-hd">
+    <h1 class="card-title">{{icon "activity"}}<span>近 14 日 MCP 呼叫量</span></h1>
+    <span class="badge tnum">今日 {{fmtInt .TodayCalls}} / {{fmtInt .DailyLimit}}</span>
+  </div>
+  <p class="card-sub">以 UTC+8 日界統計你的 API token 每日總呼叫數（含錯誤與限流檢查後之請求）。</p>
+  {{if .Daily}}
+    <div class="quota-list" style="margin-top:.9rem">
+      {{range .Daily}}
+        <div class="quota-row">
+          <div class="quota-hd">
+            <span class="mono tnum">{{.Day}}</span>
+            <span class="mono tnum small">{{fmtInt .Calls}} / {{fmtInt $.DailyLimit}}</span>
+          </div>
+          <progress class="meter" value="{{clampMax .Calls $.DailyLimit}}" max="{{$.DailyLimit}}" aria-label="{{.Day}} MCP 呼叫量"></progress>
+        </div>
+      {{end}}
+    </div>
+  {{else}}
+    <div class="empty-box">{{icon "activity"}}<span>尚無 MCP 呼叫紀錄；連線至 MCP 端點後會於此顯示每日用量。</span></div>
+  {{end}}
+</div>
+
+<div class="card">
+  <div class="card-hd">
+    <h2 class="card-title">{{icon "shield"}}<span>作用中登入工作階段</span></h2>
+    <span class="badge tnum">{{len .Sessions}} 個</span>
+  </div>
+  <p class="card-sub">目前尚未過期的網頁 session（含來源 IP 與瀏覽器 User-Agent；修改或重設密碼時會自動全部撤銷）。</p>
+  {{if .Sessions}}
+    <div class="table-wrap">
+      <table class="tbl">
+        <thead>
+          <tr><th>建立 (UTC+8)</th><th>到期 (UTC+8)</th><th>來源 IP</th><th>裝置 / User-Agent</th></tr>
+        </thead>
+        <tbody>
+          {{range .Sessions}}
+            <tr>
+              <td class="mono tnum mut">{{.CreatedAt}}</td>
+              <td class="mono tnum mut">{{.ExpiresAt}}</td>
+              <td class="mono">{{if .IP}}{{.IP}}{{else}}—{{end}}</td>
+              <td class="small mut" style="max-width:280px;overflow:hidden;text-overflow:ellipsis">{{if .UserAgent}}{{.UserAgent}}{{else}}—{{end}}</td>
+            </tr>
+          {{end}}
+        </tbody>
+      </table>
+    </div>
+  {{else}}
+    <div class="empty-box">{{icon "shield"}}<span>目前查無作用中工作階段。</span></div>
+  {{end}}
+</div>
+
+<div class="card">
+  <div class="card-hd">
+    <h2 class="card-title">{{icon "terminal"}}<span>操作與呼叫日誌</span></h2>
+    <span class="badge tnum">顯示最新 {{len .Logs}} 筆</span>
+  </div>
+  <p class="card-sub">記錄帳號登入、Passkey、Token 變更、Discord 綁定與 MCP 工具呼叫來源 IP（保留近 30 天）。</p>
+  <div class="pills" role="navigation" aria-label="篩選紀錄類型">
+    <a class="pill{{if eq .LogKind "all"}} is-active{{end}}" href="/account/logs">全部</a>
+    <a class="pill{{if eq .LogKind "mcp"}} is-active{{end}}" href="/account/logs?kind=mcp">MCP 呼叫</a>
+    <a class="pill{{if eq .LogKind "auth"}} is-active{{end}}" href="/account/logs?kind=auth">登入／註冊</a>
+    <a class="pill{{if eq .LogKind "passkey"}} is-active{{end}}" href="/account/logs?kind=passkey">Passkey</a>
+    <a class="pill{{if eq .LogKind "token"}} is-active{{end}}" href="/account/logs?kind=token">Token</a>
+    <a class="pill{{if eq .LogKind "account"}} is-active{{end}}" href="/account/logs?kind=account">帳號設定</a>
+  </div>
+  {{if .Logs}}
+    <div class="table-wrap">
+      <table class="tbl">
+        <thead>
+          <tr><th>時間 (UTC+8)</th><th>類別</th><th>動作 / 工具</th><th>摘要</th><th>來源 IP</th><th>耗時</th><th>狀態</th></tr>
+        </thead>
+        <tbody>
+          {{range .Logs}}
+            <tr>
+              <td class="mono tnum mut">{{.TimeLabel}}</td>
+              <td><span class="badge">{{.KindLabel}}</span></td>
+              <td class="mono">{{.Action}}</td>
+              <td class="small mut" style="max-width:260px;overflow:hidden;text-overflow:ellipsis">{{if .Detail}}{{.Detail}}{{else}}—{{end}}</td>
+              <td class="mono">{{if .IP}}{{.IP}}{{else}}—{{end}}</td>
+              <td class="mono tnum mut">{{.Latency}}</td>
+              <td><span class="badge {{.StatusClass}}">{{.StatusLabel}}</span></td>
+            </tr>
+          {{end}}
+        </tbody>
+      </table>
+    </div>
+  {{else}}
+    <div class="empty-box">{{icon "terminal"}}<span>此分類尚無使用日誌。</span></div>
+  {{end}}
+</div>`)
+
+	tmplAdmin = mustAppPage(`
+<div class="card">
+  <div class="card-hd">
+    <h1 class="card-title">{{icon "shieldCheck"}}<span>全站帳號概況（管理員）</span></h1>
+    <span class="badge tnum">共 {{len .AdminUsers}} 位使用者</span>
+  </div>
+  <p class="card-sub">檢視每位使用者的今日 MCP 用量、私人筆記數、有效 Token／Passkey 與最近來源 IP；點選帳號可篩選下方日誌。</p>
+  <div class="table-wrap">
+    <table class="tbl">
+      <thead>
+        <tr><th>帳號</th><th>角色</th><th>狀態</th><th>今日呼叫</th><th>私人筆記</th><th>Token</th><th>Passkey</th><th>最近活動</th><th>最近來源 IP</th></tr>
+      </thead>
+      <tbody>
+        {{range .AdminUsers}}
+          <tr>
+            <td><a href="/account/admin?user={{.ID}}{{if ne $.LogKind "all"}}&kind={{$.LogKind}}{{end}}" style="color:var(--acc-text);font-weight:600">@{{.Username}}</a></td>
+            <td>{{if eq .Role "admin"}}<span class="badge acc">admin</span>{{else}}<span class="badge">user</span>{{end}}</td>
+            <td>{{if eq .Status "active"}}<span class="badge ok">啟用</span>{{else}}<span class="badge err">停用</span>{{end}}</td>
+            <td class="mono tnum">{{fmtInt .TodayCalls}}</td>
+            <td class="mono tnum">{{fmtInt .NoteCount}}</td>
+            <td class="mono tnum">{{.ActiveTokens}}</td>
+            <td class="mono tnum">{{.PasskeyCount}}</td>
+            <td class="mono tnum mut">{{.LastActivity}}</td>
+            <td class="mono">{{if .LastIP}}{{.LastIP}}{{else}}—{{end}}</td>
+          </tr>
+        {{end}}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-hd">
+    <h2 class="card-title">{{icon "activity"}}<span>全站活動與 IP 稽核日誌</span></h2>
+    <span class="badge tnum">最新 {{len .Logs}} 筆</span>
+  </div>
+  <div class="pills" role="navigation" aria-label="篩選全站日誌">
+    <a class="pill{{if eq .LogKind "all"}} is-active{{end}}" href="/account/admin{{if gt .FilterUserID 0}}?user={{.FilterUserID}}{{end}}">全部</a>
+    <a class="pill{{if eq .LogKind "mcp"}} is-active{{end}}" href="/account/admin?kind=mcp{{if gt .FilterUserID 0}}&user={{.FilterUserID}}{{end}}">MCP</a>
+    <a class="pill{{if eq .LogKind "auth"}} is-active{{end}}" href="/account/admin?kind=auth{{if gt .FilterUserID 0}}&user={{.FilterUserID}}{{end}}">登入／註冊</a>
+    <a class="pill{{if eq .LogKind "passkey"}} is-active{{end}}" href="/account/admin?kind=passkey{{if gt .FilterUserID 0}}&user={{.FilterUserID}}{{end}}">Passkey</a>
+    <a class="pill{{if eq .LogKind "token"}} is-active{{end}}" href="/account/admin?kind=token{{if gt .FilterUserID 0}}&user={{.FilterUserID}}{{end}}">Token</a>
+    <a class="pill{{if eq .LogKind "account"}} is-active{{end}}" href="/account/admin?kind=account{{if gt .FilterUserID 0}}&user={{.FilterUserID}}{{end}}">帳號設定</a>
+    {{if gt .FilterUserID 0}}
+      <a class="pill" href="/account/admin{{if ne .LogKind "all"}}?kind={{.LogKind}}{{end}}">清除使用者篩選</a>
+    {{end}}
+  </div>
+  {{if .Logs}}
+    <div class="table-wrap">
+      <table class="tbl">
+        <thead>
+          <tr><th>時間 (UTC+8)</th><th>使用者</th><th>類別</th><th>動作 / 工具</th><th>摘要</th><th>來源 IP</th><th>耗時</th><th>狀態</th></tr>
+        </thead>
+        <tbody>
+          {{range .Logs}}
+            <tr>
+              <td class="mono tnum mut">{{.TimeLabel}}</td>
+              <td><span style="font-weight:500">@{{.Username}}</span></td>
+              <td><span class="badge">{{.KindLabel}}</span></td>
+              <td class="mono">{{.Action}}</td>
+              <td class="small mut" style="max-width:150px;overflow:hidden;text-overflow:ellipsis">{{if .Detail}}{{.Detail}}{{else}}—{{end}}</td>
+              <td class="mono">{{if .IP}}{{.IP}}{{else}}—{{end}}</td>
+              <td class="mono tnum mut">{{.Latency}}</td>
+              <td><span class="badge {{.StatusClass}}">{{.StatusLabel}}</span></td>
+            </tr>
+          {{end}}
+        </tbody>
+      </table>
+    </div>
+  {{else}}
+    <div class="empty-box">{{icon "activity"}}<span>尚無符合條件的全站日誌。</span></div>
+  {{end}}
 </div>`)
 
 	tmplReset = mustPage(`

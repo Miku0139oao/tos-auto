@@ -176,6 +176,7 @@ func (m *Manager) DeleteAccount(userID int64) error {
 			`DELETE FROM sessions WHERE user_id = ?`,
 			`DELETE FROM api_tokens WHERE user_id = ?`,
 			`DELETE FROM passkeys WHERE user_id = ?`,
+			`DELETE FROM user_logs WHERE user_id = ?`,
 			`DELETE FROM recovery_codes WHERE user_id = ?`,
 			`DELETE FROM usage_daily WHERE user_id = ?`,
 			`DELETE FROM agent_notes WHERE user_id = ?`,

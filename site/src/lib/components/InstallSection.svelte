@@ -1,9 +1,12 @@
 <script lang="ts">
+  import ArrowRight from 'lucide-svelte/icons/arrow-right';
   import Check from 'lucide-svelte/icons/check';
   import Copy from 'lucide-svelte/icons/copy';
+  import Globe from 'lucide-svelte/icons/globe';
+  import KeyRound from 'lucide-svelte/icons/key-round';
   import Terminal from 'lucide-svelte/icons/terminal';
   import { Badge } from '#lib/components/ui/badge/index.js';
-  import { Button } from '#lib/components/ui/button/index.js';
+  import { Button, buttonVariants } from '#lib/components/ui/button/index.js';
   import { Tabs, TabsContent, TabsList, TabsTrigger } from '#lib/components/ui/tabs/index.js';
   import { installSection } from '#lib/content.js';
 
@@ -36,7 +39,90 @@
       </p>
     </div>
 
-    <dl class="mt-6 grid gap-4 sm:grid-cols-3">
+    <div class="mt-8 rounded-2xl border border-primary/30 bg-background p-5 sm:p-6">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div class="flex items-center gap-2.5">
+          <span
+            class="inline-flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/15 text-primary-text"
+          >
+            <Globe class="size-4" aria-hidden="true" />
+          </span>
+          <h3 class="text-lg font-semibold tracking-tight">{installSection.hosted.title}</h3>
+        </div>
+        <Badge variant="secondary" class="font-mono text-xs">{installSection.hosted.badge}</Badge>
+      </div>
+
+      <p class="mt-3 max-w-prose text-sm leading-relaxed text-muted-foreground">
+        {installSection.hosted.subtitle}
+      </p>
+
+      <div
+        class="mt-4 flex min-w-0 items-center justify-between gap-2 rounded-xl border border-border bg-card px-3.5 py-2.5"
+      >
+        <div class="min-w-0 flex-1">
+          <div class="text-xs text-muted-foreground">{installSection.hosted.endpointLabel}</div>
+          <code class="block break-all font-mono text-sm text-foreground"
+            >{installSection.hosted.endpoint}</code
+          >
+        </div>
+        <Button
+          variant="ghost"
+          size="sm"
+          class="min-h-11 min-w-11 shrink-0 gap-1.5 px-2.5 text-xs"
+          onclick={() => copyText('hosted-endpoint', installSection.hosted.endpoint)}
+          aria-label="複製遠端 MCP 端點網址"
+        >
+          {#if copiedId === 'hosted-endpoint'}
+            <Check class="size-3.5 text-primary-text" aria-hidden="true" />
+            <span class="text-primary-text">已複製</span>
+          {:else}
+            <Copy class="size-3.5" aria-hidden="true" />
+            <span class="hidden sm:inline">複製端點</span>
+          {/if}
+        </Button>
+      </div>
+
+      <ol class="mt-4 grid gap-2.5 text-sm text-muted-foreground md:grid-cols-3">
+        {#each installSection.hosted.steps as stepText, idx (idx)}
+          <li class="flex items-start gap-2.5 rounded-xl border border-border/70 bg-card/60 p-3">
+            <span
+              class="inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-primary/15 font-mono text-xs font-semibold text-primary-text tabular-nums"
+            >
+              {idx + 1}
+            </span>
+            <span class="leading-relaxed">{stepText}</span>
+          </li>
+        {/each}
+      </ol>
+
+      <div class="mt-5 flex flex-wrap items-center gap-3">
+        <a
+          href={installSection.hosted.primaryCta.href}
+          class={buttonVariants({ size: 'lg', class: 'min-h-11 gap-2 px-5' })}
+        >
+          <KeyRound class="size-4" aria-hidden="true" />
+          <span>{installSection.hosted.primaryCta.label}</span>
+        </a>
+        <a
+          href={installSection.hosted.secondaryCta.href}
+          class={buttonVariants({
+            variant: 'outline',
+            size: 'lg',
+            class: 'min-h-11 gap-2 bg-card px-5'
+          })}
+        >
+          <span>{installSection.hosted.secondaryCta.label}</span>
+          <ArrowRight class="size-4" aria-hidden="true" />
+        </a>
+      </div>
+      <p class="mt-3 text-xs text-muted-foreground">{installSection.hosted.note}</p>
+    </div>
+
+    <div class="mt-10">
+      <h3 class="text-lg font-semibold tracking-tight">本機建置與離線自架</h3>
+    </div>
+
+    <dl class="mt-4 grid gap-4 sm:grid-cols-3">
       {#each installSection.roles as item (item.name)}
         <div class="flex flex-col gap-1.5 border-t border-border/70 pt-3">
           <dt>

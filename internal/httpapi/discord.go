@@ -328,9 +328,11 @@ func (s *Server) discordBind(w http.ResponseWriter, r *http.Request, du discordU
 		return
 	}
 	if err := s.auth.SetDiscordID(u.ID, du.ID); err != nil {
+		s.recordRequestLog(r, u.ID, "account", "discord:bind", "綁定失敗", "err", 0)
 		s.renderPage(w, r, http.StatusConflict, tmplMessage, pageData{Title: "綁定失敗", User: &u, Error: "此 Discord 帳號可能已綁定其他使用者。"})
 		return
 	}
+	s.recordRequestLog(r, u.ID, "account", "discord:bind", "Discord ID "+du.ID, "ok", 0)
 	s.renderPage(w, r, http.StatusOK, tmplMessage, pageData{Title: "已綁定 Discord", User: &u, Message: "之後可以直接用 Discord 登入這個帳號。"})
 }
 
@@ -343,6 +345,11 @@ func (s *Server) loginAndRedirect(w http.ResponseWriter, r *http.Request, u auth
 		return
 	}
 	s.setSessionCookie(w, raw)
+	detail := ""
+	if u.DiscordID != "" {
+		detail = "Discord ID " + u.DiscordID
+	}
+	s.recordRequestLog(r, u.ID, "auth", "login:discord", detail, "ok", 0)
 	http.Redirect(w, r, "/account", http.StatusSeeOther)
 }
 

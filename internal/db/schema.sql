@@ -444,4 +444,19 @@ CREATE TABLE IF NOT EXISTS passkeys (
 );
 
 CREATE INDEX IF NOT EXISTS idx_passkeys_user ON passkeys(user_id);
+
+CREATE TABLE IF NOT EXISTS user_logs (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  ts         TEXT NOT NULL,                    -- RFC3339 UTC
+  kind       TEXT NOT NULL,                    -- mcp | auth | passkey | token | account
+  action     TEXT NOT NULL,                    -- 工具名或操作名
+  detail     TEXT NOT NULL DEFAULT '',
+  ip         TEXT NOT NULL DEFAULT '',
+  user_agent TEXT NOT NULL DEFAULT '',
+  status     TEXT NOT NULL DEFAULT 'ok',       -- ok | err | denied
+  latency_ms INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_user_logs_user_id ON user_logs(user_id, id DESC);
+CREATE INDEX IF NOT EXISTS idx_user_logs_id ON user_logs(id DESC);
 -- idx_agent_notes_user 於 migrate() 建立：舊庫需先補 user_id 欄位。

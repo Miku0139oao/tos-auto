@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/Miku0139oao/tos-auto/internal/auth"
+	"github.com/Miku0139oao/tos-auto/internal/db"
 	"github.com/Miku0139oao/tos-auto/internal/mcp"
 	"github.com/Miku0139oao/tos-auto/internal/toolapi"
 )
@@ -93,6 +94,7 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 	}
 	// 每日配額：3000/user + 5000/IP（Asia/Singapore 日界）。
 	if !s.usage.Allow(u.ID, s.cfg.UserDaily, s.ipHash(ip), s.cfg.IPDaily) {
+		// 設計規範 §9：超限只計數、不逐筆寫日誌，避免被拒絕的請求把 user_logs 灌爆。
 		w.Header().Set("Retry-After", "3600")
 		writeJSONError(w, http.StatusTooManyRequests, "quota_exhausted", "已達今日呼叫上限，請明日再試")
 		return
@@ -126,6 +128,9 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 		Tools:        tools,
 	}
 
+	logAction, logDetail, trackMCP := summarizeMCPRequest(trimmed)
+	start := s.now()
+
 	ctx, cancel := context.WithTimeout(r.Context(), mcpToolTimeout)
 	defer cancel()
 
@@ -135,12 +140,38 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 		done <- mcpResult{out: out, replied: replied, err: herr}
 	}()
 
+	logResult := func(res mcpResult, timedOut bool) {
+		if !trackMCP {
+			return
+		}
+		status := "ok"
+		if timedOut || res.err != nil || mcpResultHasError(res.out) {
+			status = "err"
+		}
+		ms := s.now().Sub(start).Milliseconds()
+		if ms < 0 {
+			ms = 0
+		}
+		s.usage.RecordLog(db.UserLog{
+			UserID:    u.ID,
+			Kind:      "mcp",
+			Action:    logAction,
+			Detail:    logDetail,
+			IP:        ip,
+			UserAgent: r.UserAgent(),
+			Status:    status,
+			LatencyMS: ms,
+		})
+	}
+
 	acceptsSSE := strings.Contains(r.Header.Get("Accept"), "text/event-stream")
 	if !acceptsSSE {
 		select {
 		case res := <-done:
+			logResult(res, false)
 			s.finishMCPJSON(w, res)
 		case <-ctx.Done():
+			logResult(mcpResult{}, true)
 			writeJSONError(w, http.StatusGatewayTimeout, "timeout", "工具執行逾時（90 秒）")
 		}
 		return
@@ -149,10 +180,12 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 	// 快路徑：2 秒內完成就直接回 JSON。
 	select {
 	case res := <-done:
+		logResult(res, false)
 		s.finishMCPJSON(w, res)
 		return
 	case <-time.After(sseFastPath):
 	case <-ctx.Done():
+		logResult(mcpResult{}, true)
 		writeJSONError(w, http.StatusGatewayTimeout, "timeout", "工具執行逾時（90 秒）")
 		return
 	}
@@ -160,6 +193,7 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 	flusher, ok := w.(http.Flusher)
 	if !ok {
 		res := <-done
+		logResult(res, false)
 		s.finishMCPJSON(w, res)
 		return
 	}
@@ -177,6 +211,7 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 	for {
 		select {
 		case res := <-done:
+			logResult(res, false)
 			payload := res.out
 			if res.err != nil {
 				payload, _ = json.Marshal(map[string]any{
@@ -193,11 +228,73 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 			fmt.Fprint(w, ": ping\n\n")
 			flusher.Flush()
 		case <-ctx.Done():
+			logResult(mcpResult{}, true)
 			fmt.Fprint(w, "event: error\ndata: {\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32000,\"message\":\"timeout\"}}\n\n")
 			flusher.Flush()
 			return
 		}
 	}
+}
+
+func summarizeMCPRequest(raw []byte) (action, detail string, track bool) {
+	var msg struct {
+		Method string `json:"method"`
+		Params struct {
+			Name       string         `json:"name"`
+			Arguments  map[string]any `json:"arguments"`
+			ClientInfo struct {
+				Name string `json:"name"`
+			} `json:"clientInfo"`
+		} `json:"params"`
+	}
+	if err := json.Unmarshal(raw, &msg); err != nil || msg.Method == "" {
+		return "", "", false
+	}
+	switch msg.Method {
+	case "initialize":
+		return "initialize", msg.Params.ClientInfo.Name, true
+	case "tools/list":
+		return "tools/list", "", true
+	case "tools/call":
+		act := msg.Params.Name
+		if act == "" {
+			act = "tools/call"
+		}
+		var parts []string
+		for _, k := range []string{"query", "q", "card", "stage", "name", "skill", "tag", "key", "kind", "id", "thread", "shared"} {
+			if v, ok := msg.Params.Arguments[k]; ok && v != nil {
+				s := fmt.Sprint(v)
+				if s != "" {
+					parts = append(parts, k+"="+s)
+				}
+				if len(parts) >= 2 {
+					break
+				}
+			}
+		}
+		return act, strings.Join(parts, " "), true
+	default:
+		if strings.HasPrefix(msg.Method, "notifications/") || msg.Method == "ping" {
+			return "", "", false
+		}
+		return msg.Method, "", true
+	}
+}
+
+func mcpResultHasError(out []byte) bool {
+	if len(out) == 0 {
+		return false
+	}
+	var res struct {
+		Error  any `json:"error"`
+		Result *struct {
+			IsError bool `json:"isError"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(out, &res); err != nil {
+		return false
+	}
+	return res.Error != nil || (res.Result != nil && res.Result.IsError)
 }
 
 // finishMCPJSON 以 application/json 回覆（通知 → 202 無 body）。

@@ -37,7 +37,7 @@ type Config struct {
 	DiscordRedirectURL  string // 選填；留空預設 BaseURL + "/login"
 
 	StateKey  []byte // 32B：OAuth state／CSRF 的 HMAC 金鑰
-	IPHashKey []byte // 32B：IP 雜湊金鑰（DB 不存明文 IP）
+	IPHashKey []byte // 32B：IP 雜湊金鑰（配額與限流用；usage 表只存 HMAC，user_logs 依功能需求存明文來源 IP）
 
 	MCPName         string
 	MCPVersion      string
@@ -148,6 +148,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /account/tokens", s.requireSession(s.handleTokensPost))
 	mux.HandleFunc("GET /account/recovery", s.requireSession(s.handleRecovery))
 	mux.HandleFunc("POST /account/recovery", s.requireSession(s.handleRecoveryPost))
+	mux.HandleFunc("GET /account/logs", s.requireSession(s.handleLogs))
+	mux.HandleFunc("GET /account/admin", s.requireSession(s.handleAdminLogs))
 	mux.HandleFunc("GET /account/reset", s.handleResetForm)
 	mux.HandleFunc("POST /account/reset", s.handleReset)
 	mux.HandleFunc("GET /account/export", s.requireSession(s.handleExport))

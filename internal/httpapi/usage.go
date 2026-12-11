@@ -10,7 +10,7 @@ import (
 // sgt 是每日配額的日界時區（Asia/Singapore，UTC+8，無日光節約）。
 var sgt = time.FixedZone("SGT", 8*3600)
 
-// Usage 追蹤每日 MCP 呼叫配額：記憶體計數即時判斷，DB 寫入走背景佇列（best-effort）。
+// Usage 追蹤每日 MCP 呼叫配額與活動日誌：記憶體計數即時判斷，DB 寫入走單執行緒背景佇列。
 type Usage struct {
 	db   *db.DB
 	now  func() time.Time
@@ -28,17 +28,19 @@ type Usage struct {
 }
 
 type usageOp struct {
-	kind   string // user | ip
+	kind   string // user | ip | log | sync
 	userID int64
 	ipHash string
 	day    string
+	log    *db.UserLog
+	ack    chan struct{}
 }
 
 func newUsage(d *db.DB, now func() time.Time, logf func(string, ...any)) *Usage {
 	u := &Usage{
 		db: d, now: now, logf: logf,
 		users: map[int64]int64{}, ips: map[string]int64{},
-		ch:   make(chan usageOp, 1024),
+		ch:   make(chan usageOp, 2048),
 		stop: make(chan struct{}),
 		done: make(chan struct{}),
 	}
@@ -46,7 +48,7 @@ func newUsage(d *db.DB, now func() time.Time, logf func(string, ...any)) *Usage 
 	return u
 }
 
-// Close 停止背景寫入器（盡量把佇列剩餘的計數寫完）；可重複呼叫。
+// Close 停止背景寫入器（盡量把佇列剩餘的計數與日誌寫完）；可重複呼叫。
 func (u *Usage) Close() {
 	u.closeOnce.Do(func() {
 		close(u.stop)
@@ -80,6 +82,15 @@ func (u *Usage) write(op usageOp) {
 		err = u.db.BumpUsageDaily(op.userID, op.day)
 	case "ip":
 		err = u.db.BumpUsageIPDaily(op.ipHash, op.day)
+	case "log":
+		if op.log != nil {
+			err = u.db.AddUserLog(*op.log)
+		}
+	case "sync":
+		if op.ack != nil {
+			close(op.ack)
+		}
+		return
 	}
 	if err != nil && u.logf != nil {
 		u.logf("usage 寫入失敗：%v", err)
@@ -139,6 +150,42 @@ func (u *Usage) Allow(userID, userLimit int64, ipHash string, ipLimit int64) boo
 	default:
 	}
 	return true
+}
+
+// RecordLog 非同步送出使用者活動或 MCP 呼叫日誌。
+func (u *Usage) RecordLog(entry db.UserLog) {
+	if entry.UserID <= 0 {
+		return
+	}
+	if entry.TS == "" {
+		entry.TS = u.now().UTC().Format(time.RFC3339)
+	}
+	select {
+	case <-u.stop:
+		_ = u.db.AddUserLog(entry)
+	default:
+		select {
+		case u.ch <- usageOp{kind: "log", log: &entry}:
+		default:
+		}
+	}
+}
+
+// Flush 等待先前已排隊的計數與日誌都寫入資料庫（最多等 500ms）。
+func (u *Usage) Flush() {
+	ack := make(chan struct{})
+	select {
+	case <-u.stop:
+		return
+	case u.ch <- usageOp{kind: "sync", ack: ack}:
+	default:
+		return
+	}
+	select {
+	case <-ack:
+	case <-u.done:
+	case <-time.After(500 * time.Millisecond):
+	}
 }
 
 // TodayCount 回傳該使用者今日（Asia/Singapore）累計 MCP 呼叫次數。

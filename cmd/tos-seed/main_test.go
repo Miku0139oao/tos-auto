@@ -112,8 +112,8 @@ func TestSeedCopiesContentOnly(t *testing.T) {
 	if !errors.Is(err, sql.ErrNoRows) {
 		t.Errorf("meta.scrape_full_at 不應被複製（err=%v, value=%q）", err, v)
 	}
-	if err := q.SQL().QueryRow(`SELECT value FROM meta WHERE key = 'schema_version'`).Scan(&v); err != nil || v != "12" {
-		t.Errorf("schema_version = %q（err=%v），want 12", v, err)
+	if err := q.SQL().QueryRow(`SELECT value FROM meta WHERE key = 'schema_version'`).Scan(&v); err != nil || v != "13" {
+		t.Errorf("schema_version = %q（err=%v），want 13", v, err)
 	}
 
 	// 重複執行 idempotent。

@@ -26,7 +26,6 @@ const (
 	pkCookiePath     = "/account/passkey"
 )
 
-var errPasskeyBusy = errors.New("passkey challenge store is full")
 
 type passkeyEntry struct {
 	kind    string // "register" | "login"
@@ -66,8 +65,17 @@ func (p *passkeyStore) put(e passkeyEntry) (string, error) {
 			delete(p.items, k)
 		}
 	}
-	if len(p.items) >= pkMaxPending {
-		return "", errPasskeyBusy
+	// 容量上限採「淘汰最舊」而非拒絕：避免匿名流量把全域 store 灌滿後，
+	// 讓所有使用者的 Passkey 登入／註冊持續拿到 429（DoS）。
+	for len(p.items) >= pkMaxPending {
+		var oldest string
+		var oldestExp time.Time
+		for k, v := range p.items {
+			if oldest == "" || v.expires.Before(oldestExp) {
+				oldest, oldestExp = k, v.expires
+			}
+		}
+		delete(p.items, oldest)
 	}
 	p.items[sid] = e
 	return sid, nil
@@ -172,6 +180,10 @@ func (s *Server) handlePasskeyRegisterBegin(w http.ResponseWriter, r *http.Reque
 		writePasskeyError(w, http.StatusForbidden, "csrf", "安全驗證失敗，請重新整理頁面後再試。")
 		return
 	}
+	if !s.limiter.Allow("pk-ip:"+s.clientIP(r), s.cfg.IPRPS, s.cfg.IPBurst) {
+		writePasskeyError(w, http.StatusTooManyRequests, "rate_limit", "嘗試過於頻繁，請稍後再試。")
+		return
+	}
 	if s.webauthn == nil {
 		writePasskeyError(w, http.StatusServiceUnavailable, "unavailable", "此伺服器尚未啟用 Passkey。")
 		return
@@ -226,10 +238,6 @@ func (s *Server) handlePasskeyRegisterBegin(w http.ResponseWriter, r *http.Reque
 		session: *sess,
 	})
 	if err != nil {
-		if errors.Is(err, errPasskeyBusy) {
-			writePasskeyError(w, http.StatusTooManyRequests, "rate_limit", "系統忙碌中，請稍後再試。")
-			return
-		}
 		writePasskeyError(w, http.StatusInternalServerError, "internal", "無法建立註冊階段。")
 		return
 	}
@@ -239,8 +247,7 @@ func (s *Server) handlePasskeyRegisterBegin(w http.ResponseWriter, r *http.Reque
 }
 
 func (s *Server) handlePasskeyRegisterFinish(w http.ResponseWriter, r *http.Request, u auth.User, _ string) {
-	defer s.clearPasskeyCookie(w)
-
+	// 一次性 challenge cookie 在讀取後立即清除（必須早於 WriteHeader，故不能 defer）。
 	if !s.checkCSRFHeader(r) {
 		writePasskeyError(w, http.StatusForbidden, "csrf", "安全驗證失敗，請重新整理頁面後再試。")
 		return
@@ -255,6 +262,7 @@ func (s *Server) handlePasskeyRegisterFinish(w http.ResponseWriter, r *http.Requ
 		writePasskeyError(w, http.StatusBadRequest, "session", "Passkey 建立階段已逾期，請重試。")
 		return
 	}
+	s.clearPasskeyCookie(w)
 	entry, ok := s.passkeys.take(c.Value, "register", u.ID)
 	if !ok {
 		writePasskeyError(w, http.StatusBadRequest, "session", "Passkey 建立階段無效或已逾期，請重試。")
@@ -294,6 +302,7 @@ func (s *Server) handlePasskeyRegisterFinish(w http.ResponseWriter, r *http.Requ
 		"id":       id,
 		"redirect": "/account?ok=pk_added#passkeys",
 	})
+	s.recordRequestLog(r, u.ID, "passkey", "passkey:add", entry.name, "ok", 0)
 }
 
 func (s *Server) handlePasskeyLoginBegin(w http.ResponseWriter, r *http.Request) {
@@ -326,10 +335,6 @@ func (s *Server) handlePasskeyLoginBegin(w http.ResponseWriter, r *http.Request)
 		session: *sess,
 	})
 	if err != nil {
-		if errors.Is(err, errPasskeyBusy) {
-			writePasskeyError(w, http.StatusTooManyRequests, "rate_limit", "系統忙碌中，請稍後再試。")
-			return
-		}
 		writePasskeyError(w, http.StatusInternalServerError, "internal", "無法建立登入挑戰。")
 		return
 	}
@@ -339,8 +344,7 @@ func (s *Server) handlePasskeyLoginBegin(w http.ResponseWriter, r *http.Request)
 }
 
 func (s *Server) handlePasskeyLoginFinish(w http.ResponseWriter, r *http.Request) {
-	defer s.clearPasskeyCookie(w)
-
+	// 一次性 challenge cookie 在讀取後立即清除（必須早於 WriteHeader，故不能 defer）。
 	if !s.checkCSRFHeader(r) {
 		writePasskeyError(w, http.StatusForbidden, "csrf", "安全驗證失敗，請重新整理頁面後再試。")
 		return
@@ -362,6 +366,7 @@ func (s *Server) handlePasskeyLoginFinish(w http.ResponseWriter, r *http.Request
 		writePasskeyError(w, http.StatusBadRequest, "session", "Passkey 登入階段已逾期，請重試。")
 		return
 	}
+	s.clearPasskeyCookie(w)
 	entry, ok := s.passkeys.take(c.Value, "login", 0)
 	if !ok {
 		s.fails.Note(ipKey)
@@ -405,6 +410,7 @@ func (s *Server) handlePasskeyLoginFinish(w http.ResponseWriter, r *http.Request
 		return
 	}
 	s.setSessionCookie(w, raw)
+	s.recordRequestLog(r, u.ID, "passkey", "login:passkey", "", "ok", 0)
 
 	writePasskeyJSON(w, http.StatusOK, map[string]any{
 		"ok":       true,
@@ -418,8 +424,18 @@ func (s *Server) handlePasskeyDelete(w http.ResponseWriter, r *http.Request, u a
 		return
 	}
 	id, err := strconv.ParseInt(r.PostFormValue("passkey_id"), 10, 64)
+	ok := false
 	if err == nil && id > 0 {
-		_ = s.auth.DeletePasskey(u.ID, id)
+		if derr := s.auth.DeletePasskey(u.ID, id); derr == nil {
+			ok = true
+			s.recordRequestLog(r, u.ID, "passkey", "passkey:delete", strconv.FormatInt(id, 10), "ok", 0)
+		} else if !errors.Is(derr, auth.ErrNotFound) {
+			s.logf("DeletePasskey user=%d id=%d 失敗：%v", u.ID, id, derr)
+		}
+	}
+	if !ok {
+		http.Redirect(w, r, "/account?err=pk_del#passkeys", http.StatusSeeOther)
+		return
 	}
 	http.Redirect(w, r, "/account?ok=pk_del#passkeys", http.StatusSeeOther)
 }

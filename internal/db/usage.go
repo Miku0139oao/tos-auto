@@ -1,22 +1,98 @@
 package db
 
-import "database/sql"
+import (
+	"database/sql"
+	"strings"
+	"time"
+	"unicode/utf8"
+)
 
-// 每日用量統計（usage_daily／usage_ip_daily）：per-user 與 per-IP 的 MCP 呼叫配額。
-// IP 只存 HMAC 雜湊，不存明文；day 為 Asia/Singapore 的 YYYY-MM-DD。
+// 每日用量統計與使用者活動日誌：
+//   - usage_daily／usage_ip_daily：per-user 與 per-IP 的 MCP 呼叫配額（IP 只存 HMAC 雜湊）。
+//   - user_logs：帳號安全事件、Passkey／Token 管理與 MCP 工具呼叫日誌（含 client IP 與 UA）。
+
+// UsageDailyRow 表示單日 MCP 呼叫計數。
+type UsageDailyRow struct {
+	Day   string `json:"day"`
+	Calls int64  `json:"calls"`
+}
+
+// UserLog 表示一筆使用者活動或 MCP 呼叫紀錄。
+type UserLog struct {
+	ID        int64  `json:"id"`
+	UserID    int64  `json:"user_id"`
+	Username  string `json:"username,omitempty"`
+	TS        string `json:"ts"`
+	Kind      string `json:"kind"` // mcp | auth | passkey | token | account
+	Action    string `json:"action"`
+	Detail    string `json:"detail,omitempty"`
+	IP        string `json:"ip,omitempty"`
+	UserAgent string `json:"user_agent,omitempty"`
+	Status    string `json:"status"` // ok | err | denied
+	LatencyMS int64  `json:"latency_ms,omitempty"`
+}
+
+// AdminUserSummary 供管理員總覽每位使用者的配額、資產與最後來源 IP。
+type AdminUserSummary struct {
+	ID            int64
+	Username      string
+	Email         string
+	Role          string
+	Status        string
+	CreatedAt     string
+	DiscordLinked bool
+	TodayCalls    int64
+	NoteCount     int64
+	ActiveTokens  int
+	PasskeyCount  int
+	LastActivity  string
+	LastIP        string
+}
+
+func isBusyErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	s := strings.ToLower(err.Error())
+	return strings.Contains(s, "sqlite_busy") || strings.Contains(s, "database is locked")
+}
+
+func execWithBusyRetry(d *DB, query string, args ...any) error {
+	var err error
+	for i := 0; i < 6; i++ {
+		if _, err = d.sql.Exec(query, args...); err == nil || !isBusyErr(err) {
+			return err
+		}
+		time.Sleep(time.Duration(25*(i+1)) * time.Millisecond)
+	}
+	return err
+}
+
+func clampRunes(s string, max int) string {
+	s = strings.TrimSpace(s)
+	if s == "" || max <= 0 {
+		return ""
+	}
+	if utf8.RuneCountInString(s) <= max {
+		return s
+	}
+	runes := []rune(s)
+	if max > 1 {
+		return string(runes[:max-1]) + "…"
+	}
+	return string(runes[:max])
+}
 
 // BumpUsageDaily 累加某使用者當日 MCP 呼叫次數。
 func (d *DB) BumpUsageDaily(userID int64, day string) error {
-	_, err := d.sql.Exec(`INSERT INTO usage_daily(user_id, day, mcp_calls) VALUES(?, ?, 1)
+	return execWithBusyRetry(d, `INSERT INTO usage_daily(user_id, day, mcp_calls) VALUES(?, ?, 1)
 		ON CONFLICT(user_id, day) DO UPDATE SET mcp_calls = mcp_calls + 1`, userID, day)
-	return err
 }
 
 // BumpUsageIPDaily 累加某 IP 雜湊當日 MCP 呼叫次數。
 func (d *DB) BumpUsageIPDaily(ipHash, day string) error {
-	_, err := d.sql.Exec(`INSERT INTO usage_ip_daily(ip_hash, day, calls) VALUES(?, ?, 1)
+	return execWithBusyRetry(d, `INSERT INTO usage_ip_daily(ip_hash, day, calls) VALUES(?, ?, 1)
 		ON CONFLICT(ip_hash, day) DO UPDATE SET calls = calls + 1`, ipHash, day)
-	return err
 }
 
 // UsageDailyCount 讀取某使用者當日累計（無資料回 0）。
@@ -32,6 +108,29 @@ func (d *DB) UsageDailyCount(userID int64, day string) (int64, error) {
 	return n, nil
 }
 
+// ListUsageDaily 列出使用者最近 N 天的每日 MCP 呼叫量（最新日期在前）。
+func (d *DB) ListUsageDaily(userID int64, limit int) ([]UsageDailyRow, error) {
+	if limit <= 0 || limit > 90 {
+		limit = 14
+	}
+	rows, err := d.sql.Query(
+		`SELECT day, mcp_calls FROM usage_daily WHERE user_id = ? ORDER BY day DESC LIMIT ?`,
+		userID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []UsageDailyRow
+	for rows.Next() {
+		var r UsageDailyRow
+		if err := rows.Scan(&r.Day, &r.Calls); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
 // UsageIPCount 讀取某 IP 雜湊當日累計（無資料回 0）。
 func (d *DB) UsageIPCount(ipHash, day string) (int64, error) {
 	var n int64
@@ -45,11 +144,118 @@ func (d *DB) UsageIPCount(ipHash, day string) (int64, error) {
 	return n, nil
 }
 
-// PruneUsageBefore 清除早於指定日期（YYYY-MM-DD）的每日用量列（cron 維護用）。
+// AddUserLog 寫入一筆使用紀錄（自動截短長字串與重試 SQLITE_BUSY）。
+func (d *DB) AddUserLog(e UserLog) error {
+	if e.UserID <= 0 {
+		return nil
+	}
+	ts := strings.TrimSpace(e.TS)
+	if ts == "" {
+		ts = time.Now().UTC().Format(time.RFC3339)
+	}
+	status := e.Status
+	if status != "ok" && status != "err" && status != "denied" {
+		status = "ok"
+	}
+	if e.LatencyMS < 0 {
+		e.LatencyMS = 0
+	}
+	return execWithBusyRetry(d,
+		`INSERT INTO user_logs(user_id, ts, kind, action, detail, ip, user_agent, status, latency_ms)
+		 SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?
+		 WHERE EXISTS(SELECT 1 FROM users WHERE id = ?)`,
+		e.UserID, ts, clampRunes(e.Kind, 24), clampRunes(e.Action, 64),
+		clampRunes(e.Detail, 180), clampRunes(e.IP, 64), clampRunes(e.UserAgent, 120),
+		status, e.LatencyMS, e.UserID)
+}
+
+// ListUserLogs 查詢使用紀錄；userID==0 表示全部使用者（管理員視角），kind 可篩選分類。
+func (d *DB) ListUserLogs(userID int64, kind string, limit int) ([]UserLog, error) {
+	if limit <= 0 || limit > 500 {
+		limit = 100
+	}
+	var conds []string
+	var args []any
+	// 保留期 30 天：即使修剪 job 尚未執行，查詢也不回傳更舊的紀錄（/account/logs 的承諾）。
+	conds = append(conds, "l.ts >= ?")
+	args = append(args, time.Now().UTC().AddDate(0, 0, -30).Format(time.RFC3339))
+	if userID > 0 {
+		conds = append(conds, "l.user_id = ?")
+		args = append(args, userID)
+	}
+	kind = strings.TrimSpace(kind)
+	if kind != "" && kind != "all" {
+		conds = append(conds, "l.kind = ?")
+		args = append(args, kind)
+	}
+	where := ""
+	if len(conds) > 0 {
+		where = "WHERE " + strings.Join(conds, " AND ")
+	}
+	args = append(args, limit)
+	q := `SELECT l.id, l.user_id, COALESCE(u.username, ''), l.ts, l.kind, l.action, l.detail, l.ip, l.user_agent, l.status, l.latency_ms
+	      FROM user_logs l LEFT JOIN users u ON u.id = l.user_id ` + where + ` ORDER BY l.id DESC LIMIT ?`
+	rows, err := d.sql.Query(q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []UserLog
+	for rows.Next() {
+		var r UserLog
+		if err := rows.Scan(&r.ID, &r.UserID, &r.Username, &r.TS, &r.Kind, &r.Action, &r.Detail, &r.IP, &r.UserAgent, &r.Status, &r.LatencyMS); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// AdminUserSummaries 查詢全部使用者的當日呼叫量、筆記數、憑證數與最近活動／IP。
+func (d *DB) AdminUserSummaries(day string) ([]AdminUserSummary, error) {
+	rows, err := d.sql.Query(`
+		SELECT
+			u.id, u.username, u.email, u.role, u.status, u.created_at,
+			COALESCE(u.discord_id, '') != '',
+			COALESCE((SELECT ud.mcp_calls FROM usage_daily ud WHERE ud.user_id = u.id AND ud.day = ?), 0),
+			(SELECT COUNT(*) FROM agent_notes n WHERE n.user_id = u.id),
+			(SELECT COUNT(*) FROM api_tokens t WHERE t.user_id = u.id AND t.revoked_at IS NULL
+			   AND (t.expires_at IS NULL OR t.expires_at = '' OR t.expires_at > ?)),
+			(SELECT COUNT(*) FROM passkeys p WHERE p.user_id = u.id),
+			COALESCE((SELECT l.ts FROM user_logs l WHERE l.user_id = u.id ORDER BY l.id DESC LIMIT 1), ''),
+			COALESCE((SELECT l.ip FROM user_logs l WHERE l.user_id = u.id AND l.ip != '' ORDER BY l.id DESC LIMIT 1),
+			         COALESCE((SELECT s.ip FROM sessions s WHERE s.user_id = u.id AND s.ip != '' ORDER BY s.created_at DESC LIMIT 1), ''))
+		FROM users u
+		ORDER BY u.id`, day, time.Now().UTC().Format(time.RFC3339))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []AdminUserSummary
+	for rows.Next() {
+		var r AdminUserSummary
+		if err := rows.Scan(&r.ID, &r.Username, &r.Email, &r.Role, &r.Status, &r.CreatedAt,
+			&r.DiscordLinked, &r.TodayCalls, &r.NoteCount, &r.ActiveTokens, &r.PasskeyCount,
+			&r.LastActivity, &r.LastIP); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// PruneUserLogsBefore 清除早於指定 RFC3339 時間戳的使用者日誌。
+func (d *DB) PruneUserLogsBefore(cutoffTS string) error {
+	return execWithBusyRetry(d, `DELETE FROM user_logs WHERE ts < ?`, cutoffTS)
+}
+
+// PruneUsageBefore 清除早於指定日期（YYYY-MM-DD）的每日用量與超過 30 天之日誌。
 func (d *DB) PruneUsageBefore(day string) error {
-	if _, err := d.sql.Exec(`DELETE FROM usage_daily WHERE day < ?`, day); err != nil {
+	if err := execWithBusyRetry(d, `DELETE FROM usage_daily WHERE day < ?`, day); err != nil {
 		return err
 	}
-	_, err := d.sql.Exec(`DELETE FROM usage_ip_daily WHERE day < ?`, day)
-	return err
+	if err := execWithBusyRetry(d, `DELETE FROM usage_ip_daily WHERE day < ?`, day); err != nil {
+		return err
+	}
+	return execWithBusyRetry(d, `DELETE FROM user_logs WHERE ts < ?`, day+"T00:00:00Z")
 }

@@ -1,5 +1,6 @@
 <script lang="ts">
   import ArrowRight from 'lucide-svelte/icons/arrow-right';
+  import KeyRound from 'lucide-svelte/icons/key-round';
   import { buttonVariants } from '#lib/components/ui/button/index.js';
   import { hero, links } from '#lib/content.js';
   import GithubIcon from './icons/GithubIcon.svelte';
@@ -19,14 +20,11 @@
 
         <div class="mt-7 flex w-full flex-col items-stretch gap-3 sm:w-auto sm:flex-row sm:items-center">
           <a
-            href={links.repo}
-            target="_blank"
-            rel="noopener noreferrer"
+            href={links.account}
             class={buttonVariants({ size: 'lg', class: 'min-h-11 w-full gap-2 px-5 sm:w-auto' })}
           >
-            <GithubIcon class="size-4" aria-hidden="true" />
-            <span>取得專案</span>
-            <span class="sr-only">（於新分頁開啟）</span>
+            <KeyRound class="size-4" aria-hidden="true" />
+            <span>帳號中心 / 遠端 MCP</span>
           </a>
           <a
             href="#install"
@@ -36,8 +34,22 @@
               class: 'min-h-11 w-full gap-2 bg-card px-5 sm:w-auto'
             })}
           >
-            <span>三步建置</span>
+            <span>自架與三步建置</span>
             <ArrowRight class="size-4" aria-hidden="true" />
+          </a>
+          <a
+            href={links.repo}
+            target="_blank"
+            rel="noopener noreferrer"
+            class={buttonVariants({
+              variant: 'ghost',
+              size: 'lg',
+              class: 'min-h-11 w-full gap-2 px-4 sm:w-auto'
+            })}
+          >
+            <GithubIcon class="size-4" aria-hidden="true" />
+            <span>GitHub</span>
+            <span class="sr-only">（於新分頁開啟）</span>
           </a>
         </div>
 

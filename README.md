@@ -4,38 +4,64 @@
 
 [![CI](https://github.com/Miku0139oao/tos-auto/actions/workflows/ci.yml/badge.svg)](https://github.com/Miku0139oao/tos-auto/actions/workflows/ci.yml)
 
-以「**現行 LLM ＋ Agent Skill（`SKILL.md`）＋ 本地結構化檢索工具（CLI / MCP）**」組成的《神魔之塔》攻略助手。
-不做模型微調：知識放在每週可增量更新的 SQLite 資料庫，判斷框架放在 Agent Skill，查詢由單一 Go 二進位提供。
+以「**現行 LLM ＋ Agent Skill（`SKILL.md`）＋ 結構化檢索工具（遠端 HTTP MCP / 本機 CLI & stdio MCP）**」組成的《神魔之塔》攻略助手。
+不做模型微調：知識放在每週自動更新的 SQLite 資料庫，判斷框架放在 Agent Skill，查詢由單一 Go 二進位提供——可直接使用託管於 [`https://tos-ai.app/mcp`](https://tos-ai.app/) 的多租戶遠端 MCP 服務（免建庫），亦可編譯後在本機離線執行。
 
 ```
 ┌──────────────────────┐     MediaWiki API      ┌────────────────────────────┐
-│ 繁中維基 tos.fandom.com │ ─────────────────────▶ │ cmd/scraper（每週增量）      │
+│ 繁中維基 tos.fandom.com │ ─────────────────────▶ │ cmd/scraper / tos-tool cron│
 └──────────────────────┘                        └──────────────┬─────────────┘
                                                                ▼
                                                   ┌────────────────────────────┐
                                                   │ data/tos.db（SQLite + FTS5） │
-                                                  │ 卡片/技能/敵技/關卡/標籤/別名 │
+                                                  │ 卡片/技能/敵技/關卡/隊伍技/筆記 │
                                                   └──────────────┬─────────────┘
-                                                               ▼
-                              ┌────────────────────────────────┴───────────┐
-                              │ cmd/tos-tool：CLI ＋ MCP stdio server        │
-                              └────────────────────────────────┬───────────┘
-                                                               ▼
-                              ┌────────────────────────────────────────────┐
-                              │ LLM ＋ skills/tos-strategy/SKILL.md 攻略框架 │
-                              └────────────────────────────────────────────┘
+                              ┌──────────────────────────────────┴──────────────────────────────────┐
+                              ▼                                                                     ▼
+┌───────────────────────────────────────────┐         ┌───────────────────────────────────────────────────────────┐
+│ 本機 CLI / stdio MCP（tos-tool mcp）        │         │ 託管遠端 HTTP MCP（https://tos-ai.app/mcp / tos-tool serve）│
+│ 全部 22 工具（含圖卡渲染、個人背包健檢）     │         │ Streamable HTTP・多租戶筆記隔離・Passkey/Discord/API Token │
+└───────────────────────────────────────────┘         └───────────────────────────────────────────────────────────┘
 ```
 
-## 目錄結構
+## 託管遠端 MCP 服務（https://tos-ai.app）
+
+若不想在本機花 10–20 分鐘建立資料庫，可直接連入專案提供的託管多租戶 MCP 服務：
+
+- **介紹頁**：<https://tos-ai.app/>
+- **帳號中心**：<https://tos-ai.app/account>（登入頁：<https://tos-ai.app/login>、註冊頁：<https://tos-ai.app/account/register>）
+- **遠端 MCP 端點**：`https://tos-ai.app/mcp`（Streamable HTTP stateless JSON-RPC + SSE 15 秒心跳）
+
+### 特色與規格
+
+- **多種安全登入方式**：採邀請碼制（支援 Discord OAuth 快速建帳與綁定），登入支援 **Passkey（WebAuthn 無密碼登入）**、Discord OAuth 與帳號密碼（Argon2id＋一次性 12 字元恢復碼）。
+- **API Token 與多用戶隔離**：可建立多組具名 Bearer Token（`tos_…`，效期可選 30 天／90 天／365 天／永久）。私人筆記（`tos_remember`／`tos_recall`）依帳號完全隔離，共用知識層全體唯讀（僅管理員可透過 `shared=true` 或 `tos_note_promote` 發布）。
+- **每週自動更新資料**：後端 `tos-tool cron` 每週自動增量更新維基卡片／關卡、隊伍技與巴哈社群語料，並每日執行健康檢查。
+- **完整自助資料與使用日誌**：`/account/logs` 提供近 14 日每日呼叫量、作用中 session 與操作／MCP 呼叫來源 IP 日誌；亦可隨時在 `/account/export` 匯出 JSON 或於 `/account/delete` 永久刪除全部個人資料。
+- **Client 快速設定（帳號中心內附一鍵複製）**：支援 Claude Code（`claude mcp add --transport http tos-copilot https://tos-ai.app/mcp -H "Authorization: Bearer YOUR_TOKEN"`）、Codex CLI（`bearer_token_env_var`）、Cursor、Antigravity 與 oh-my-pi。
+
+### 遠端版 vs 本機版工具差異
+
+| 模式 | 工具數 | 包含範圍 | 差異說明 |
+|---|---|---|---|
+| **託管遠端 MCP**（`tos-tool serve`） | 15 個（管理員 20 個） | 圖鑑／關卡／敵技／解盾／隊伍技／極限通關／論壇與術語／個人與共用筆記 | 為保護帳號遊戲活動驗證碼與伺服器資源，關閉圖卡渲染（`tos_render_image`）、極限／論壇線上觸發爬蟲與個人背包健檢 |
+| **本機 stdio / CLI**（`tos-tool mcp`） | 22 個 | 全部檢索與記憶＋`tos_render_image`（SVG/PNG）、`tos_extreme_refresh`、`tos_forum_refresh`、`tos_checkup_*` | 資料與健檢 token 全留本機，可離線查卡與產出圖卡 |
+
+### 目錄結構
 
 ```
 cmd/scraper/          維基爬蟲與資料庫匯入（全量 / 增量）
-cmd/tos-tool/         攻略查詢工具（CLI 與 MCP server 兩種模式）
-internal/db/          SQLite schema、upsert、查詢、別名、維護
+cmd/tos-tool/         主程式（CLI、stdio MCP、多租戶 HTTP MCP `serve`、管理 `admin` 與排程 `cron`）
+cmd/tos-seed/         v10→v11+ 資料庫安全淨化種子工具（排除 checkup／租戶私密表）
+internal/auth/        Argon2id 密碼、API token、session、邀請碼、恢復碼與 WebAuthn Passkey
+internal/db/          SQLite schema、upsert、查詢、別名、維護與使用日誌
+internal/httpapi/     Streamable HTTP `/mcp`、帳號中心網頁、Discord OAuth、Passkey 與限流
 internal/parser/      CJK 斷詞（FTS5）、技能文字正規化、功能標籤規則、敵技家族登錄表
+internal/refresh/     每週三階段資料刷新（Wiki → TeamSkill → Forum）與 Canary 檢查
 internal/render/      攻略圖卡 SVG 渲染與 manifest 版本控制
 internal/extreme/     巴哈「通關隊長彙整」與 Google 試算表匯入（極限通關隊伍）
 internal/forum/       巴哈神魔板社群文章爬取（手機版列表／搜尋／文章解析）與匯入
+internal/teamskill/   tos-tools 隊伍技純 Go 下載、解析與匯入
 internal/checkup/     神魔健檢中心 API（背包、常用隊長、建議組合）
 internal/version/     版本常數
 internal/wiki/        MediaWiki API client、wikitext 與實體解析
@@ -235,6 +261,29 @@ claude mcp add --transport stdio tos-copilot -- C:/path/to/bin/tos-tool.exe mcp
 mkdir -p .claude/skills
 cp -r skills/tos-strategy .claude/skills/
 ```
+
+## 自行架設遠端 HTTP MCP 服務（`tos-tool serve`）
+
+若需自架多租戶 HTTP MCP 伺服器，可直接使用內建子命令（建議搭配 TLS 反向代理如 Caddy 與 `127.0.0.1` loopback 綁定）：
+
+```bash
+# 1. 若來自單機版資料庫，先用 tos-seed 複製純遊戲／論壇表（排除個人健檢與舊租戶表）
+go build -o bin/tos-seed ./cmd/tos-seed
+bin/tos-seed --from data/tos.db --to /var/lib/tos-ai/tos.db
+
+# 2. 初始化第一位管理員並接手既有筆記（密碼由 stdin 讀取）
+printf 'YourStrongAdminPassword\n' | bin/tos-tool admin bootstrap --username admin --email admin@example.com --db /var/lib/tos-ai/tos.db
+
+# 3. 產生邀請碼並啟動 HTTP 服務（serve 只負責 HTTP；資料更新另跑 cron）
+bin/tos-tool admin invite create --uses 5 --expires 168h --db /var/lib/tos-ai/tos.db
+TOS_STATE_KEY="$(openssl rand -hex 32)" TOS_IP_HASH_KEY="$(openssl rand -hex 32)" \
+  bin/tos-tool serve --addr 127.0.0.1:18080 --base-url https://your-domain.example --db /var/lib/tos-ai/tos.db
+
+# 4. 另開一個長駐程序跑每週資料刷新與每日 canary（可交給 systemd／tmux 管理）
+bin/tos-tool cron --db /var/lib/tos-ai/tos.db
+```
+
+可選環境變數：`TOS_DISCORD_CLIENT_ID`／`TOS_DISCORD_CLIENT_SECRET`（Discord OAuth，預設回呼 `BaseURL/login`）、`TOS_DISCORD_REDIRECT_URI`、`TOS_DISCORD_WEBHOOK`（供 `tos-tool cron` 每週刷新／每日 canary 失敗告警）。
 
 ## 每週維護
 

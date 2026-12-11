@@ -446,6 +446,35 @@ func (m *Manager) DeleteAllSessions(userID int64) error {
 	return err
 }
 
+// SessionInfo 描述目前仍有效的登入工作階段（不含雜湊 ID）。
+type SessionInfo struct {
+	CreatedAt string `json:"created_at"`
+	ExpiresAt string `json:"expires_at"`
+	UserAgent string `json:"user_agent,omitempty"`
+	IP        string `json:"ip,omitempty"`
+}
+
+// ListSessions 列出使用者未過期的工作階段（最新在前）。
+func (m *Manager) ListSessions(userID int64) ([]SessionInfo, error) {
+	now := stamp()
+	rows, err := m.d.SQL().Query(
+		`SELECT created_at, expires_at, COALESCE(user_agent, ''), COALESCE(ip, '')
+		 FROM sessions WHERE user_id = ? AND expires_at > ? ORDER BY created_at DESC`, userID, now)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []SessionInfo
+	for rows.Next() {
+		var s SessionInfo
+		if err := rows.Scan(&s.CreatedAt, &s.ExpiresAt, &s.UserAgent, &s.IP); err != nil {
+			return nil, err
+		}
+		out = append(out, s)
+	}
+	return out, rows.Err()
+}
+
 // invalidateCredentialsTx 撤銷使用者全部 session 與 token（重設密碼/停用帳號時，
 // 語義見 design-spec §4.4：舊 session 與舊 token 都必須失效）。
 func invalidateCredentialsTx(tx *sql.Tx, userID int64) error {
