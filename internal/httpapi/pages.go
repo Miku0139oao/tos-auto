@@ -155,6 +155,7 @@ type pageData struct {
 	IsAdmin             bool
 	HasPassword         bool
 	DiscordLinked       bool
+	HideDiscordCta      bool // 隱藏註冊頁的 Discord 一鍵按鈕（自動建帳不可能成功時）
 	CSRF                string
 	Error               string
 	Flash               string
@@ -1068,6 +1069,11 @@ var (
     <div id="pk-login-msg" class="alert err" role="alert" style="margin-top:.75rem;margin-bottom:0" hidden><span class="alert-ic">{{icon "alertCircle"}}</span><span data-pk-text></span></div>
     {{if .Discord}}
       <a class="btn discord" href="/oauth/discord/start?purpose=login" style="width:100%;margin-top:.6rem">{{icon "discord"}}<span>以 Discord 登入</span></a>
+      {{if .InviteOnly}}
+      <p class="hint" style="text-align:center;margin-top:.45rem">本服務採邀請制；新使用者需先取得邀請碼才能建立帳號。</p>
+      {{else}}
+      <p class="hint" style="text-align:center;margin-top:.45rem">第一次使用？按一下即可完成登入，系統會自動建立帳號；已用 email 密碼註冊者，請先以密碼登入後再綁定 Discord。</p>
+      {{end}}
     {{end}}
     <div class="auth-foot">
       <a href="/account/reset">以恢復碼重設密碼</a>
@@ -1083,17 +1089,23 @@ var (
       <div class="auth-icon">{{icon "userPlus"}}</div>
       <div>
         <h1>建立帳號</h1>
-        <p class="card-sub">Discord 一鍵註冊，或使用帳號密碼；完成後會顯示 8 組一次性恢復碼</p>
+        <p class="card-sub">以 Discord 或帳號密碼建立帳號；完成後會顯示 8 組一次性恢復碼</p>
       </div>
     </div>
-    {{if .Discord}}
-      <a id="discord-reg-link" class="btn discord" href="/oauth/discord/start?purpose=register{{if .InviteOnly}}&invite={{.Invite}}{{end}}" style="width:100%">{{icon "discord"}}<span>使用 Discord 註冊</span></a>
-      <p class="hint" style="text-align:center;margin-top:.55rem">以 Discord 建立帳號，不需另記密碼；之後可在帳號中心設定密碼或 Passkey</p>
-      <details class="auth-more">
+    {{if and .Discord (not .HideDiscordCta)}}
+      {{if .InviteOnly}}
+      <a id="discord-reg-link" class="btn discord" href="/oauth/discord/start?purpose=register&invite={{.Invite}}" style="width:100%">{{icon "discord"}}<span>使用 Discord 註冊</span></a>
+      <p class="hint" style="text-align:center;margin-top:.55rem">以 Discord 建立帳號，不需另記密碼；請先在下方表單輸入邀請碼（按鈕會自動帶入）。之後可在帳號中心設定密碼或 Passkey。</p>
+      {{else}}
+      <a id="discord-reg-link" class="btn discord" href="/oauth/discord/start?purpose=login" style="width:100%">{{icon "discord"}}<span>以 Discord 登入（首次自動建立帳號）</span></a>
+      <p class="hint" style="text-align:center;margin-top:.55rem">已有 Discord 帳號會直接登入；第一次使用會自動建立帳號，不需另記密碼。若你曾用 email 密碼註冊，請先以密碼登入後再綁定 Discord。之後可在帳號中心設定密碼或 Passkey。</p>
+      {{end}}
+      <details class="auth-more"{{if or .InviteOnly .HideDiscordCta}} open{{end}}>
         <summary>其他方式：使用帳號密碼註冊</summary>
     {{end}}
     <form method="post" action="/account/register">
       <input type="hidden" name="csrf" value="{{.CSRF}}">
+      {{if .HideDiscordCta}}<input type="hidden" name="hide_discord" value="1">{{end}}
       {{if .InviteOnly}}
       <div class="field">
         <label class="lbl" for="reg-invite">邀請碼</label>
@@ -1120,7 +1132,7 @@ var (
         <button class="btn{{if .Discord}} ghost{{end}}" type="submit" style="width:100%">{{icon "userPlus"}}<span>{{if .Discord}}使用帳號密碼建立{{else}}建立帳號{{end}}</span></button>
       </div>
     </form>
-    {{if .Discord}}</details>{{end}}
+    {{if and .Discord (not .HideDiscordCta)}}</details>{{end}}
     <div class="auth-foot">
       <span>已有帳號？<a href="/account/login">前往登入</a></span>
       {{if .InviteOnly}}<span class="mut">本服務採邀請制</span>{{end}}
@@ -1684,7 +1696,7 @@ bearer_token_env_var = "TOS_MCP_TOKEN"</pre>
 	tmplCodes = mustAppPage(`
 <div class="alert warn" role="status">
   <span class="alert-ic">{{icon "alertTriangle"}}</span>
-  <div><strong>請立即保存這 {{len .Codes}} 組恢復碼</strong>：每組僅可使用一次；舊恢復碼已全數作廢，離開後不再顯示。</div>
+  <div><strong>請立即保存這 {{len .Codes}} 組恢復碼</strong>：每組僅可使用一次；舊恢復碼已全數作廢，離開或重新整理後不再顯示。若遺失，登入後可到「帳號中心 → 恢復碼與安全」重新產生。</div>
 </div>
 
 <div class="card">
@@ -2220,6 +2232,7 @@ func (s *Server) renderPage(w http.ResponseWriter, r *http.Request, status int, 
 		data.BaseURL = strings.TrimRight(s.cfg.BaseURL, "/")
 	}
 	data.Discord = s.discordConfigured()
+	data.InviteOnly = s.cfg.InviteOnly
 	data.Script = template.JS(accountScript)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)

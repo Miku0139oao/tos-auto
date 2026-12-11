@@ -669,10 +669,13 @@ func TestDiscordOAuthRedirectLoginAndCallback(t *testing.T) {
 		t.Fatalf("GET /login = %d Location=%q", rPlain.StatusCode, rPlain.Header.Get("Location"))
 	}
 
-	// 2. /account/login 應同時顯示 Passkey 與 Discord 按鈕
+	// 2. /account/login 應同時顯示 Passkey 與 Discord 按鈕（開放註冊時提示首次自動建帳）
 	loginHTML := bodyOf(t, e.get(t, "/account/login"))
 	if !strings.Contains(loginHTML, `/oauth/discord/start?purpose=login`) || !strings.Contains(loginHTML, `id="pk-login-btn"`) {
 		t.Fatalf("/account/login 缺少 Discord 或 Passkey 按鈕")
+	}
+	if !strings.Contains(loginHTML, "系統會自動建立帳號") {
+		t.Fatalf("開放註冊時登入頁應提示首次以 Discord 登入會自動建立帳號")
 	}
 
 	// 3. /oauth/discord/start redirect_uri 應為 https://tos-ai.app/login 且 nonce cookie Path=/

@@ -546,7 +546,9 @@ func validateUsername(name string) error {
 		return errors.New("auth: 使用者名稱最長 32 字元")
 	}
 	for _, r := range name {
-		if unicode.IsControl(r) {
+		// 控制字元與不可見的格式字元（Cf）、行／段分隔字元可用於偽裝他人名稱
+		// （bidi override、零寬字元），一律拒絕。
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || unicode.Is(unicode.Zl, r) || unicode.Is(unicode.Zp, r) {
 			return errors.New("auth: 使用者名稱含非法字元")
 		}
 	}

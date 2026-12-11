@@ -442,7 +442,12 @@ func (s *Server) handleRegisterForm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	invite := strings.ToUpper(strings.TrimSpace(r.URL.Query().Get("invite")))
-	s.renderPage(w, r, http.StatusOK, tmplRegister, pageData{Title: "註冊", Invite: invite, InviteOnly: s.cfg.InviteOnly})
+	d := pageData{Title: "註冊", Invite: invite, InviteOnly: s.cfg.InviteOnly}
+	// 由登入頁的 Discord 登入被導回註冊頁（InviteOnly 模式）：明確說明原因。
+	if s.cfg.InviteOnly && r.URL.Query().Get("discord") == "invite" {
+		d.Error = "這個 Discord 帳號尚未註冊。本服務採邀請制，請輸入邀請碼後，再按「使用 Discord 註冊」。"
+	}
+	s.renderPage(w, r, http.StatusOK, tmplRegister, d)
 }
 
 func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
@@ -461,8 +466,11 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 	email := strings.TrimSpace(r.PostFormValue("email"))
 	password := r.PostFormValue("password")
 	inviteOnly := s.cfg.InviteOnly
+	// 名稱耗盡頁（HideDiscordCta）以隱藏欄位帶回；重繪錯誤時維持隱藏 Discord
+	// 按鈕，否則使用者又會被帶回必定失敗的自動建帳迴圈。
+	hideDiscord := r.PostFormValue("hide_discord") == "1"
 	renderErr := func(status int, msg string) {
-		s.renderPage(w, r, status, tmplRegister, pageData{Title: "註冊", Error: msg, Invite: invite, Username: username, InviteOnly: inviteOnly})
+		s.renderPage(w, r, status, tmplRegister, pageData{Title: "註冊", Error: msg, Invite: invite, Username: username, InviteOnly: inviteOnly, HideDiscordCta: hideDiscord})
 	}
 	if inviteOnly && invite == "" {
 		renderErr(http.StatusBadRequest, "請輸入邀請碼。")
@@ -510,14 +518,16 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	s.finishSignup(w, r, userID, ip)
+	s.finishSignup(w, r, userID, ip, "")
 }
 
 // finishSignup 註冊成功後：產生恢復碼、建立 session、顯示一次性恢復碼頁。
-func (s *Server) finishSignup(w http.ResponseWriter, r *http.Request, userID int64, ip string) {
-	codes, err := s.auth.GenerateRecoveryCodes(userID)
-	if err != nil {
-		s.logf("產生恢復碼失敗：%v", err)
+// action 是使用紀錄的動作名（空字串時依帳號是否有 Discord 綁定推導）；登入頁的
+// 自動建帳以 register:discord:auto 區分，便於稽核與事後清理。
+func (s *Server) finishSignup(w http.ResponseWriter, r *http.Request, userID int64, ip, action string) {
+	codes, codesErr := s.auth.GenerateRecoveryCodes(userID)
+	if codesErr != nil {
+		s.logf("產生恢復碼失敗：%v", codesErr)
 	}
 	raw, err := s.auth.CreateSession(userID, r.UserAgent(), ip)
 	if err != nil {
@@ -527,10 +537,27 @@ func (s *Server) finishSignup(w http.ResponseWriter, r *http.Request, userID int
 	}
 	s.setSessionCookie(w, raw)
 	u, _ := s.auth.FindUserByID(userID)
+	if action == "" {
+		if u.DiscordID != "" {
+			action = "register:discord"
+		} else {
+			action = "register:password"
+		}
+	}
+	detail := ""
 	if u.DiscordID != "" {
-		s.recordRequestLog(r, u.ID, "auth", "register:discord", "Discord ID "+u.DiscordID, "ok", 0)
-	} else {
-		s.recordRequestLog(r, u.ID, "auth", "register:password", "", "ok", 0)
+		detail = "Discord ID " + u.DiscordID
+	}
+	s.recordRequestLog(r, u.ID, "auth", action, detail, "ok", 0)
+	if codesErr != nil {
+		// 不能顯示空白的恢復碼頁假裝成功：明確告知失敗並引導重新產生。
+		s.renderPage(w, r, http.StatusOK, tmplMessage, pageData{
+			Title:   "帳號已建立",
+			User:    &u,
+			Error:   "帳號已建立，但恢復碼暫時無法產生。",
+			Message: "請到「帳號中心 → 恢復碼與安全」重新產生一組恢復碼並立即保存；在那之前請以目前的登入方式（Discord／密碼／Passkey）登入。",
+		})
+		return
 	}
 	d := pageData{Title: "恢復碼", User: &u, Section: "recovery", Codes: codes}
 	s.populateAccountStats(u, &d)
