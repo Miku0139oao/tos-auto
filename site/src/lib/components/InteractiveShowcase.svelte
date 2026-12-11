@@ -13,7 +13,10 @@
     TabsList,
     TabsTrigger
   } from '#lib/components/ui/tabs/index.js';
-  import { showcase, showcaseNote } from '#lib/content.js';
+  import { showcase, showcaseFor, showcaseNote, showcaseNoteFor } from '#lib/content.js';
+  import type { ShowcaseTab } from '#lib/content.js';
+  import { live } from '#lib/live.svelte.js';
+  import type { LiveExtreme } from '#lib/live.svelte.js';
   import { cn } from '#lib/utils.js';
 
   const icons = {
@@ -22,6 +25,28 @@
     rank: Trophy,
     image: ImageIcon
   } as const;
+
+  // 以即時資料覆寫「通關排行」分頁：關卡、隊伍數與前三名隊長都來自 DB。
+  function applyExtreme(tabs: ShowcaseTab[], extreme: LiveExtreme | null): ShowcaseTab[] {
+    if (!extreme || extreme.leaders.length === 0) return tabs;
+    const name = extreme.stage_name || '熱門關卡';
+    return tabs.map((tab) => {
+      if (tab.id !== 'rank') return tab;
+      return {
+        ...tab,
+        question: `「${name}」目前誰通了？`,
+        tool: { ...tab.tool, input: name, meta: `${extreme.teams} 隊通關紀錄` },
+        answerTitle: `${name} · 熱門隊長排行`,
+        rows: extreme.leaders.map((leader, index) => ({
+          label: `#${index + 1} ${leader.name}`,
+          value: `${leader.teams} 隊`
+        }))
+      };
+    });
+  }
+
+  const tabs = $derived(applyExtreme(live.stats ? showcaseFor(live.stats) : showcase, live.extreme));
+  const note = $derived(live.stats ? showcaseNoteFor(live.stats) : showcaseNote);
 
   let active = $state(showcase[0].id);
   let reducedMotion = $state(false);
@@ -42,7 +67,7 @@
 
     <Tabs bind:value={active} class="mt-8 items-center">
       <TabsList aria-label="使用情境" class="h-auto flex-wrap justify-center gap-0.5 sm:gap-1">
-        {#each showcase as tab (tab.id)}
+        {#each tabs as tab (tab.id)}
           {@const Icon = icons[tab.id as keyof typeof icons]}
           <TabsTrigger value={tab.id} class="gap-1.5 px-2.5 text-xs sm:gap-2 sm:px-4 sm:text-sm">
             <Icon class="size-3.5 shrink-0 sm:size-4" aria-hidden="true" />
@@ -148,6 +173,6 @@
       {/each}
     </Tabs>
 
-    <p class="mt-6 text-center font-mono text-xs text-muted-foreground">{showcaseNote}</p>
+    <p class="mt-6 text-center font-mono text-xs text-muted-foreground">{note}</p>
   </div>
 </section>

@@ -8,7 +8,10 @@
   import Sparkles from 'lucide-svelte/icons/sparkles';
   import { Badge } from '#lib/components/ui/badge/index.js';
   import { Card } from '#lib/components/ui/card/index.js';
-  import { features } from '#lib/content.js';
+  import { features, featuresFor } from '#lib/content.js';
+  import { live } from '#lib/live.svelte.js';
+
+  const items = $derived(live.stats ? featuresFor(live.stats) : features);
 
   const icons = {
     sparkles: Sparkles,
@@ -30,7 +33,7 @@
     </div>
 
     <div class="mt-8 grid grid-cols-1 gap-4 md:mt-10 md:grid-cols-2">
-      {#each features as feature (feature.id)}
+      {#each items as feature (feature.id)}
         {@const Icon = icons[feature.icon]}
         <Card
           as="article"

@@ -1,9 +1,12 @@
 <script lang="ts">
   import Bug from 'lucide-svelte/icons/bug';
   import Scale from 'lucide-svelte/icons/scale';
-  import { footerMeta, links, siteName } from '#lib/content.js';
+  import { footerMeta, footerMetaFor, links, siteName } from '#lib/content.js';
+  import { live } from '#lib/live.svelte.js';
   import BrandMark from './BrandMark.svelte';
   import GithubIcon from './icons/GithubIcon.svelte';
+
+  const meta = $derived(live.stats ? footerMetaFor(live.stats) : footerMeta);
 
   const socials = [
     { href: links.repo, label: 'GitHub', icon: GithubIcon },
@@ -20,7 +23,7 @@
       <BrandMark class="size-7" />
       <div class="text-center md:text-left">
         <p class="text-sm font-semibold tracking-tight">{siteName}</p>
-        <p class="mt-1 font-mono text-[11px] text-muted-foreground">{footerMeta}</p>
+        <p class="mt-1 font-mono text-[11px] text-muted-foreground">{meta}</p>
       </div>
     </div>
 

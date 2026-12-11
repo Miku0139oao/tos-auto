@@ -6,8 +6,29 @@
 import stats from './db-stats.json';
 
 const fmt = (n: number) => n.toLocaleString('en-US');
-const snapshotDate = stats.scrapeFullAt.slice(0, 10);
-const dbSizeMb = Math.round(stats.dbSizeBytes / 1e6);
+
+/**
+ * SiteStats 是行銷頁顯示的資料庫統計。建置時取自 db-stats.json；執行時若
+ * /generated/live.json（伺服器固定週期以 tos-tool site-stats 產生）存在且
+ * 較新，元件會改用即時值，其餘情況沿用建置快照。
+ */
+export interface SiteStats {
+  cards: number;
+  skills: number;
+  stages: number;
+  waves: number;
+  aliases: number;
+  teamSkills: number;
+  enemyCoveragePct: number;
+  dbSizeBytes: number;
+  schemaVersion: string;
+  scrapeFullAt: string;
+  forumLastCrawlAt?: string;
+}
+
+export const bakedStats: SiteStats = stats;
+const snapshotDate = (s: SiteStats) => s.scrapeFullAt.slice(0, 10);
+const dbSizeMbOf = (s: SiteStats) => Math.round(s.dbSizeBytes / 1e6);
 
 export interface NavLink {
   label: string;
@@ -99,10 +120,13 @@ export const nav = {
   cta: { label: '取得專案', href: links.repo } satisfies NavLink
 };
 
+export const heroDescription = (s: SiteStats) =>
+  `轉珠前先問 AI：這關的盾怎麼解、這隊帶誰。${fmt(s.cards)} 張卡片與 ${fmt(s.stages)} 個關卡每週更新——可直接連線託管遠端 MCP 服務（tos-ai.app/mcp）免建庫開問，或編譯純 Go 執行檔本機離線查詢與輸出圖卡。`;
+
 export const hero = {
   titleLead: '給 AI 的',
   titleMain: '神魔之塔攻略資料庫',
-  description: `轉珠前先問 AI：這關的盾怎麼解、這隊帶誰。${fmt(stats.cards)} 張卡片與 ${fmt(stats.stages)} 個關卡每週更新——可直接連線託管遠端 MCP 服務（tos-ai.app/mcp）免建庫開問，或編譯純 Go 執行檔本機離線查詢與輸出圖卡。`,
+  description: heroDescription(bakedStats),
   proof: `託管遠端 MCP（tos-ai.app/mcp） · 本機 SQLite 單庫（22 工具） · 純 Go 無 CGO · MIT 授權`,
   attributes: [
     { name: '水', color: '#38bdf8' },
@@ -122,7 +146,7 @@ export const hero = {
   }
 };
 
-export const features: Feature[] = [
+export const featuresFor = (s: SiteStats): Feature[] => [
   {
     id: 'ask',
     icon: 'sparkles',
@@ -189,12 +213,12 @@ export const features: Feature[] = [
     icon: 'database',
     visual: 'stats',
     title: '離線資料庫',
-    description: `${dbSizeMb} MB 本機 SQLite 單庫（schema ${stats.schemaVersion}），查詢時不連任何外部 API。`,
+    description: `${dbSizeMbOf(s)} MB 本機 SQLite 單庫（schema ${s.schemaVersion}），查詢時不連任何外部 API。`,
     rows: [
-      { label: '卡片', value: fmt(stats.cards) },
-      { label: '關卡', value: fmt(stats.stages) },
-      { label: '敵技家族覆蓋', value: `${stats.enemyCoveragePct}%` },
-      { label: '別名辭典', value: fmt(stats.aliases) }
+      { label: '卡片', value: fmt(s.cards) },
+      { label: '關卡', value: fmt(s.stages) },
+      { label: '敵技家族覆蓋', value: `${s.enemyCoveragePct}%` },
+      { label: '別名辭典', value: fmt(s.aliases) }
     ]
   },
   {
@@ -202,7 +226,7 @@ export const features: Feature[] = [
     icon: 'merge',
     visual: 'merge',
     title: '隊伍技去重',
-    description: `${fmt(stats.teamSkills)} 條隊伍技版本化檢索，相同內容只回傳一筆並附帶共用卡片清單（also_on）。`,
+    description: `${fmt(s.teamSkills)} 條隊伍技版本化檢索，相同內容只回傳一筆並附帶共用卡片清單（also_on）。`,
     confirmedLabel: '代表卡 · 大賢者 ‧ 莫莉 #2846',
     confirmedValue: '已合併 10 張共用卡',
     rows: [
@@ -213,7 +237,9 @@ export const features: Feature[] = [
   }
 ];
 
-export const showcase: ShowcaseTab[] = [
+export const features = featuresFor(bakedStats);
+
+export const showcaseFor = (s: SiteStats): ShowcaseTab[] => [
   {
     id: 'card',
     label: '查卡片',
@@ -225,7 +251,7 @@ export const showcase: ShowcaseTab[] = [
       { label: '效果', value: '回復力基值提升，最大 1.5 倍' },
       { label: '同系列卡片', value: '莫莉 #1、肖恩 #5、鄧肯 #9、男爵奈寶尼 #13、暗修導士安多 #17' }
     ],
-    note: `${fmt(stats.aliases)} 筆別名辭典，打角色暱稱或舊名也查得到。`
+    note: `${fmt(s.aliases)} 筆別名辭典，打角色暱稱或舊名也查得到。`
   },
   {
     id: 'counter',
@@ -244,7 +270,7 @@ export const showcase: ShowcaseTab[] = [
         value: '先看清框形與位置再排珠；剋屬或強化拼圖需同時滿足屬性與強化'
       }
     ],
-    note: `敵技家族覆蓋 ${stats.enemyCoveragePct}%，先歸類機制再反查可用標籤。`
+    note: `敵技家族覆蓋 ${s.enemyCoveragePct}%，先歸類機制再反查可用標籤。`
   },
   {
     id: 'rank',
@@ -277,7 +303,12 @@ export const showcase: ShowcaseTab[] = [
   }
 ];
 
-export const showcaseNote = `以上資料與圖卡皆離線完成；資料庫 schema ${stats.schemaVersion}，全量快照 ${snapshotDate}。`;
+export const showcase = showcaseFor(bakedStats);
+
+export const showcaseNoteFor = (s: SiteStats) =>
+  `以上資料與圖卡皆離線完成；資料庫 schema ${s.schemaVersion}，全量快照 ${snapshotDate(s)}。`;
+
+export const showcaseNote = showcaseNoteFor(bakedStats);
 
 export const installSection = {
   title: '線上託管 MCP 或本機自建',
@@ -383,6 +414,9 @@ export const cta = {
   secondary: { label: 'GitHub 原始碼與自建文件', href: links.repo } satisfies NavLink
 };
 
-export const footerMeta = `© 2026 tos-auto · MIT 授權 · 資料庫 schema ${stats.schemaVersion} · 快照 ${snapshotDate}`;
+export const footerMetaFor = (s: SiteStats) =>
+  `© 2026 tos-auto · MIT 授權 · 資料庫 schema ${s.schemaVersion} · 快照 ${snapshotDate(s)}`;
+
+export const footerMeta = footerMetaFor(bakedStats);
 
 export const siteName = 'tos-auto';

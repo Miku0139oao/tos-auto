@@ -47,6 +47,8 @@ func main() {
 		err = cmdCounters(args)
 	case "stats":
 		err = cmdStats(args)
+	case "site-stats":
+		err = cmdSiteStats(args)
 	case "image":
 		err = cmdImage(args)
 	case "extreme":
@@ -104,6 +106,7 @@ func usage() {
   tags                   標籤清單（--kind card|enemy|leader|team）
   counters <敵技關鍵字>  解盾對照查詢（敵技家族 → 可用卡片標籤與策略）
   stats                  資料庫統計與資料新鮮度
+  site-stats             產生行銷站即時資料 JSON（供固定週期更新）
   image card|enemy <名稱> 生成攻略圖卡 SVG（--out-dir DIR、--force、--json）
   image check            檢查已生成圖卡是否與目前資料版本一致
   extreme import         匯入巴哈「通關隊長彙整」與 Google 試算表（--keyword、--max-threads、--thread）

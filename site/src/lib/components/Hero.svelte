@@ -2,8 +2,11 @@
   import ArrowRight from 'lucide-svelte/icons/arrow-right';
   import KeyRound from 'lucide-svelte/icons/key-round';
   import { buttonVariants } from '#lib/components/ui/button/index.js';
-  import { hero, links } from '#lib/content.js';
+  import { hero, heroDescription, links } from '#lib/content.js';
+  import { live } from '#lib/live.svelte.js';
   import GithubIcon from './icons/GithubIcon.svelte';
+
+  const description = $derived(live.stats ? heroDescription(live.stats) : hero.description);
 </script>
 
 <section id="top" class="relative">
@@ -15,7 +18,7 @@
         </h1>
 
         <p class="mt-5 max-w-prose text-base leading-relaxed text-muted-foreground sm:text-lg">
-          {hero.description}
+          {description}
         </p>
 
         <div class="mt-7 flex w-full flex-col items-stretch gap-3 sm:w-auto sm:flex-row sm:items-center">
