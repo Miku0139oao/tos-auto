@@ -6,13 +6,13 @@
   import GithubIcon from './icons/GithubIcon.svelte';
 
   const socials = [
-    { href: links.repo, label: 'GitHub 專案', icon: GithubIcon },
+    { href: links.repo, label: 'GitHub', icon: GithubIcon },
     { href: links.issues, label: '回報問題', icon: Bug },
     { href: links.license, label: 'MIT 授權', icon: Scale }
   ] as const;
 </script>
 
-<footer class="border-t border-border/60">
+<footer class="border-t border-border/70">
   <div
     class="mx-auto flex max-w-6xl flex-col items-center justify-between gap-6 px-4 py-10 sm:px-6 md:flex-row"
   >
@@ -24,18 +24,18 @@
       </div>
     </div>
 
-    <div class="flex items-center gap-1">
+    <div class="flex flex-wrap items-center justify-center gap-1">
       {#each socials as social (social.href)}
         {@const Icon = social.icon}
         <a
           href={social.href}
           target="_blank"
           rel="noopener noreferrer"
-          aria-label={social.label}
-          title={social.label}
-          class="inline-flex size-11 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 md:size-9"
+          class="inline-flex min-h-11 items-center gap-1.5 rounded-md px-3 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
         >
-          <Icon class="size-4" aria-hidden="true" />
+          <Icon class="size-4 shrink-0" aria-hidden="true" />
+          <span>{social.label}</span>
+          <span class="sr-only">（於新分頁開啟）</span>
         </a>
       {/each}
     </div>

@@ -4,18 +4,24 @@
   import { cn } from '#lib/utils.js';
 
   let {
+    as = 'div',
     class: className,
     children,
     ...rest
-  }: HTMLAttributes<HTMLDivElement> & { class?: string; children?: Snippet } = $props();
+  }: HTMLAttributes<HTMLElement> & {
+    as?: 'div' | 'article' | 'section';
+    class?: string;
+    children?: Snippet;
+  } = $props();
 </script>
 
-<div
+<svelte:element
+  this={as}
   class={cn(
-    'rounded-xl border bg-card/80 text-card-foreground shadow-sm shadow-black/5 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]',
+    'rounded-2xl border border-border bg-card text-card-foreground shadow-sm shadow-zinc-950/[0.04] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]',
     className
   )}
   {...rest}
 >
   {@render children?.()}
-</div>
+</svelte:element>

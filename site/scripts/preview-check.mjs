@@ -140,16 +140,27 @@ try {
   await send('Page.navigate', { url });
   await sleep(1800);
 
-  const tabCount = await evaluate("document.querySelectorAll('[role=\"tab\"]').length");
+  const showcaseTabs = await evaluate("document.querySelectorAll('#showcase [role=\"tab\"]').length");
+  const installTabs = await evaluate("document.querySelectorAll('#install [role=\"tab\"]').length");
 
-  // Tabs：點第二個分頁，等轉場後檢查面板內容
-  await evaluate("document.querySelectorAll('[role=\"tab\"]')[1].click()");
+  // Tabs：點第二個 Showcase 分頁，等轉場後檢查面板內容
+  await evaluate("document.querySelectorAll('#showcase [role=\"tab\"]')[1].click()");
   await sleep(400);
   const tabSwitch = await evaluate(`(() => {
-    const panels = [...document.querySelectorAll('[role="tabpanel"]')];
+    const panels = [...document.querySelectorAll('#showcase [role="tabpanel"]')];
     const visible = panels.find((p) => !p.hidden && p.offsetHeight > 0);
     return visible ? visible.textContent.includes('拼圖盾') : false;
   })()`);
+
+  // Tabs：切到第四個 Showcase 分頁（輸出圖卡）確認 SVG 載入
+  await evaluate("document.querySelectorAll('#showcase [role=\"tab\"]')[3].click()");
+  await sleep(400);
+  const imageTabOk = await evaluate(`(() => {
+    const img = document.querySelector('#showcase [role="tabpanel"]:not([hidden]) img');
+    return Boolean(img && img.complete && img.naturalWidth > 0);
+  })()`);
+  await evaluate("document.querySelectorAll('#showcase [role=\"tab\"]')[0].click()");
+  await sleep(250);
 
   // Accordion：點第一個問題，檢查展開
   await evaluate("document.querySelector('#faq button[aria-expanded]').click()");
@@ -192,10 +203,13 @@ try {
     mobile: false
   });
 
-  // 主題切換：切到淺色，確認 html 不再有 .dark
+  // 主題切換：切到淺色，確認 html 不再有 .dark 且 theme-color 同步更新
   await evaluate("document.querySelector('button[aria-label^=\"切換\"]').click()");
   await sleep(300);
-  const lightTheme = await evaluate("!document.documentElement.classList.contains('dark')");
+  const lightTheme = await evaluate(`
+    !document.documentElement.classList.contains('dark') &&
+    document.querySelector('meta[name="theme-color"]')?.getAttribute('content') === '#fafafa'
+  `);
 
   // 淺色模式全頁截圖
   const shot = await send('Page.captureScreenshot', {
@@ -204,17 +218,20 @@ try {
   });
   mkdirSync('shots', { recursive: true });
   writeFileSync(OUT, Buffer.from(shot.result.data, 'base64'));
+  writeFileSync('static/share.jpg', Buffer.from(share.result.data, 'base64'));
 
   console.log(
     JSON.stringify(
       {
-        tabCount,
+        showcaseTabs,
+        installTabs,
         tabSwitch,
+        imageTabOk,
         accordionOpen,
         lightTheme,
         consoleErrors: errors,
         screenshot: OUT,
-        share: 'shots/share.jpg'
+        share: 'static/share.jpg'
       },
       null,
       2
@@ -223,8 +240,10 @@ try {
 
   if (
     !(
-      tabCount === 3 &&
+      showcaseTabs === 4 &&
+      installTabs === 3 &&
       tabSwitch &&
+      imageTabOk &&
       accordionOpen?.ok &&
       lightTheme &&
       errors.length === 0

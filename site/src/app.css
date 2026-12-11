@@ -5,6 +5,7 @@
 /* ── Design tokens ───────────────────────────────────────────────
    深色（預設）與淺色兩套；元件一律透過 var() 取色，切換 <html class="dark"> 即時生效。 */
 :root {
+  color-scheme: light;
   --radius: 0.75rem;
 
   --background: #fafafa;
@@ -25,11 +26,12 @@
   --destructive: #dc2626;
   --destructive-foreground: #fafafa;
   --border: #e4e4e7;
-  --input: #e4e4e7;
+  --input: #d4d4d8;
   --ring: #4f46e5;
 }
 
 .dark {
+  color-scheme: dark;
   --background: #09090b;
   --foreground: #fafafa;
   --card: #18181b;
@@ -74,8 +76,8 @@
   --color-input: var(--input);
   --color-ring: var(--ring);
 
-  --font-sans: 'IBM Plex Sans', ui-sans-serif, system-ui, -apple-system, 'Segoe UI',
-    'PingFang TC', 'Microsoft JhengHei', sans-serif;
+  --font-sans: 'IBM Plex Sans', 'Noto Sans TC', ui-sans-serif, system-ui, -apple-system,
+    'Segoe UI', 'PingFang TC', 'Microsoft JhengHei', sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 
   --radius-sm: calc(var(--radius) - 4px);
@@ -98,12 +100,6 @@
   }
   ::selection {
     background: color-mix(in oklab, var(--primary) 28%, transparent);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  html {
-    scroll-behavior: auto;
   }
 }
 
@@ -132,4 +128,21 @@
 
 .accordion-content[data-state='closed'] {
   animation: accordion-up 150ms ease-in;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+  .accordion-content[data-state='open'],
+  .accordion-content[data-state='closed'] {
+    animation: none !important;
+  }
 }

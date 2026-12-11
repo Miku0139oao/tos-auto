@@ -3,24 +3,34 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="theme-color" content="#09090b" />
 <script>
-  // 預設深色；使用者切換過淺色就在首次繪製前套用，避免閃爍。
+  // 首次繪製前套用使用者選擇或系統偏好的淺/深色模式，避免閃爍並同步 theme-color。
   try {
-    if (localStorage.getItem('theme') === 'light') document.documentElement.classList.remove('dark');
+    var saved = localStorage.getItem('theme');
+    var isLight =
+      saved === 'light' ||
+      (!saved && window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches);
+    document.documentElement.classList.toggle('dark', !isLight);
+    var meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute('content', isLight ? '#fafafa' : '#09090b');
   } catch (e) {}
 </script>
 <title>tos-auto：給 AI 的神魔之塔攻略資料庫</title>
 <meta property="og:type" content="website" />
+<meta property="og:url" content="https://tos-ai.app/" />
 <meta property="og:title" content="tos-auto：給 AI 的神魔之塔攻略資料庫" />
-<meta property="og:description" content="離線 SQLite ＋ 22 個 MCP 工具：查卡、解盾、隊伍技、極限通關。純 Go、MIT 開源。" />
+<meta property="og:description" content="本機離線 SQLite ＋ 22 個 MCP 工具：查卡、解盾、隊伍技去重、極限通關與確定性圖卡輸出。純 Go（無 CGO）、MIT 開源。" />
 <meta property="og:image" content="https://tos-ai.app/share.jpg" />
 <meta name="twitter:card" content="summary_large_image" />
+<meta name="twitter:title" content="tos-auto：給 AI 的神魔之塔攻略資料庫" />
+<meta name="twitter:description" content="本機離線 SQLite ＋ 22 個 MCP 工具：查卡、解盾、隊伍技去重、極限通關與確定性圖卡輸出。純 Go（無 CGO）、MIT 開源。" />
+<meta name="twitter:image" content="https://tos-ai.app/share.jpg" />
 <link rel="icon" href="favicon.svg" type="image/svg+xml" />
-<meta name="theme-color" content="#09090b" />
 
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400..500&display=swap" rel="stylesheet" />
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400..500&family=Noto+Sans+TC:wght@400;500;600;700&display=swap" rel="stylesheet" />
 
 %sveltekit.head%
 </head>

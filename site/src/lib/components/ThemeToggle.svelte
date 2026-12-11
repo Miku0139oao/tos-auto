@@ -3,16 +3,22 @@
   import Moon from 'lucide-svelte/icons/moon';
   import Sun from 'lucide-svelte/icons/sun';
 
-  // 預設深色；app.html 的 inline script 已在首次繪製前套用使用者偏好，這裡只負責同步狀態與切換。
   let dark = $state(true);
+
+  function syncThemeMeta(isDark: boolean) {
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute('content', isDark ? '#09090b' : '#fafafa');
+  }
 
   onMount(() => {
     dark = document.documentElement.classList.contains('dark');
+    syncThemeMeta(dark);
   });
 
   function toggle() {
     dark = !dark;
     document.documentElement.classList.toggle('dark', dark);
+    syncThemeMeta(dark);
     try {
       localStorage.setItem('theme', dark ? 'dark' : 'light');
     } catch {
@@ -24,7 +30,7 @@
 <button
   type="button"
   onclick={toggle}
-  class="inline-flex size-11 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 md:size-9"
+  class="inline-flex size-11 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
   aria-label={dark ? '切換為淺色模式' : '切換為深色模式'}
   title={dark ? '切換為淺色模式' : '切換為深色模式'}
 >

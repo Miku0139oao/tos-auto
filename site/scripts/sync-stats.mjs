@@ -1,7 +1,7 @@
 // 讀取 tos-tool 的 stats --json，更新 src/lib/db-stats.json。
 // 用法（在 site/ 底下）：bun run sync-stats
 import { spawnSync } from 'node:child_process';
-import { existsSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -30,12 +30,35 @@ const raw = JSON.parse(res.stdout);
 const meta = raw.meta ?? {};
 const coverage = raw.enemy_family_coverage ?? {};
 
+const outPath = join(siteDir, 'src', 'lib', 'db-stats.json');
+let existingTeamSkills = 0;
+if (existsSync(outPath)) {
+  try {
+    existingTeamSkills = JSON.parse(readFileSync(outPath, 'utf8')).teamSkills ?? 0;
+  } catch {
+    existingTeamSkills = 0;
+  }
+}
+
+let teamSkills = raw.team_skills ?? existingTeamSkills;
+if (!raw.team_skills && typeof Bun !== 'undefined') {
+  try {
+    const { Database } = await import('bun:sqlite');
+    const sqlite = new Database(dbPath, { readonly: true });
+    teamSkills = sqlite.query('SELECT COUNT(*) AS n FROM team_skills').get()?.n ?? existingTeamSkills;
+    sqlite.close();
+  } catch {
+    // 保留既有的 teamSkills 值
+  }
+}
+
 const stats = {
   cards: raw.cards,
   skills: raw.skills,
   stages: raw.stages,
   waves: raw.waves,
   aliases: raw.aliases,
+  teamSkills,
   enemyCoveragePct: Number(coverage.pct?.toFixed(1) ?? 0),
   dbSizeBytes: raw.db_size_bytes,
   schemaVersion: meta.schema_version,
@@ -43,7 +66,6 @@ const stats = {
   forumLastCrawlAt: meta.forum_last_crawl_at
 };
 
-const outPath = join(siteDir, 'src', 'lib', 'db-stats.json');
 writeFileSync(outPath, JSON.stringify(stats, null, 2) + '\n');
 console.log(`已更新 src/lib/db-stats.json`);
 console.log(

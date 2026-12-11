@@ -1,43 +1,43 @@
 <script lang="ts">
-  import {
-    Blocks,
-    Check,
-    ChevronRight,
-    Database,
-    GitMerge,
-    Sparkles,
-    Terminal
-  } from 'lucide-svelte';
+  import Blocks from 'lucide-svelte/icons/blocks';
+  import Check from 'lucide-svelte/icons/check';
+  import ChevronDown from 'lucide-svelte/icons/chevron-down';
+  import ChevronRight from 'lucide-svelte/icons/chevron-right';
+  import Database from 'lucide-svelte/icons/database';
+  import GitMerge from 'lucide-svelte/icons/git-merge';
+  import Sparkles from 'lucide-svelte/icons/sparkles';
+  import { Badge } from '#lib/components/ui/badge/index.js';
+  import { Card } from '#lib/components/ui/card/index.js';
   import { features } from '#lib/content.js';
-  import { cn } from '#lib/utils.js';
 
   const icons = {
     sparkles: Sparkles,
     blocks: Blocks,
     database: Database,
-    merge: GitMerge,
-    terminal: Terminal
+    merge: GitMerge
   } as const;
 </script>
 
 <section id="features">
-  <div class="mx-auto max-w-6xl px-4 py-16 sm:px-6 md:py-24">
+  <div class="mx-auto max-w-6xl px-4 py-12 sm:px-6 md:py-16">
     <div class="max-w-2xl">
-      <h2 class="text-balance text-3xl font-bold tracking-tight md:text-4xl">一個檔案，五種用法。</h2>
+      <h2 class="text-balance text-3xl font-bold tracking-tight md:text-4xl">
+        一個本機資料庫，四項核心能力。
+      </h2>
+      <p class="mt-3 max-w-prose text-sm leading-relaxed text-muted-foreground sm:text-base">
+        所有卡片、技能、敵技與社群知識都存在單一 SQLite 檔案裡，查卡、解盾、隊伍技去重與生圖都在本地完成。
+      </p>
     </div>
 
-    <div class="mt-10 grid grid-cols-1 gap-4 md:mt-12 md:grid-cols-3">
+    <div class="mt-8 grid grid-cols-1 gap-4 md:mt-10 md:grid-cols-2">
       {#each features as feature (feature.id)}
         {@const Icon = icons[feature.icon]}
-        <article
-          class={cn(
-            'flex flex-col rounded-2xl border border-border bg-card/80 p-6 transition-colors duration-200 hover:border-zinc-300 dark:hover:border-zinc-700 md:p-7',
-            feature.span === 2 && 'md:col-span-2',
-            feature.span === 3 && 'md:col-span-3'
-          )}
+        <Card
+          as="article"
+          class="flex flex-col p-6 transition-colors duration-200 hover:border-zinc-300 dark:hover:border-zinc-700 md:p-7"
         >
           <div class="flex items-center gap-2.5">
-            <Icon class="size-5 shrink-0 text-muted-foreground" aria-hidden="true" />
+            <Icon class="size-5 shrink-0 text-primary-text" aria-hidden="true" />
             <h3 class="text-base font-semibold tracking-tight">{feature.title}</h3>
           </div>
 
@@ -45,84 +45,116 @@
             {feature.description}
           </p>
 
-          <div class="mt-auto pt-6 @container">
+          <div class="mt-5 border-t border-border/70 pt-5 @container">
             {#if feature.visual === 'chat'}
               <div>
                 <p class="flex items-start gap-2 text-sm leading-relaxed">
-                  <span class="shrink-0 pt-px font-mono text-xs text-muted-foreground">你 ›</span>
+                  <span
+                    class="inline-flex shrink-0 items-center gap-0.5 pt-0.5 font-mono text-xs text-muted-foreground"
+                  >
+                    <span>你</span>
+                    <ChevronRight class="size-3.5" aria-hidden="true" />
+                  </span>
                   <span>{feature.prompt}</span>
                 </p>
-                <div class="mt-4 flex flex-wrap items-center gap-x-2 gap-y-1.5">
+                <div class="mt-3.5 flex flex-wrap items-center gap-1.5">
                   {#each feature.chips as chip (chip)}
                     <code
-                      class="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground"
+                      class="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-foreground/90"
                     >
                       {chip}
                     </code>
                   {/each}
-                  <span class="font-mono text-[11px] font-medium text-primary-text">
+                  <Badge variant="primary" class="font-mono text-[11px]">
                     {feature.result}
-                  </span>
+                  </Badge>
                 </div>
-                <p class="mt-4 border-t border-border/60 pt-3 text-sm leading-relaxed text-muted-foreground">
+                <p class="mt-3.5 text-sm leading-relaxed text-muted-foreground">
                   {feature.answer}
                 </p>
               </div>
             {:else if feature.visual === 'tools'}
-              <dl class="divide-y divide-border/60 font-mono text-xs">
-                {#each feature.groups as group (group.label)}
-                  <div class="flex items-center justify-between gap-3 py-2 first:pt-0 last:pb-0">
-                    <dt class="text-muted-foreground">{group.label}</dt>
-                    <dd class="font-medium">{group.tool}</dd>
-                  </div>
-                {/each}
-              </dl>
-            {:else if feature.visual === 'stats'}
-              <dl class="divide-y divide-border/60 font-mono text-xs">
-                {#each feature.rows as row (row.label)}
-                  <div class="flex items-center justify-between gap-3 py-2 first:pt-0 last:pb-0">
-                    <dt class="text-muted-foreground">{row.label}</dt>
-                    <dd class="font-medium">{row.value}</dd>
-                  </div>
-                {/each}
-              </dl>
-            {:else if feature.visual === 'merge'}
-              <ul class="divide-y divide-border/60 font-mono text-xs">
-                {#each feature.rows as row (row.label)}
-                  <li
-                    class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 py-2.5 first:pt-0 last:pb-0"
-                  >
-                    <span class="text-muted-foreground">{row.label}</span>
-                    <span class="flex items-center gap-1.5 font-medium text-foreground">
-                      <Check class="size-3.5 shrink-0 text-primary-text" aria-hidden="true" />
-                      {row.value}
-                    </span>
-                  </li>
-                {/each}
-              </ul>
-            {:else}
-              <div class="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)] lg:items-start">
-                <ol class="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                  {#each feature.steps as step, i (step)}
-                    <li class="rounded-full border border-border/70 px-3 py-1.5">
-                      {step}
-                    </li>
-                    {#if i < feature.steps.length - 1}
-                      <ChevronRight
-                        class="size-3.5 shrink-0 text-muted-foreground/60"
-                        aria-hidden="true"
-                      />
-                    {/if}
+              <div>
+                <dl class="divide-y divide-border/60 font-mono text-xs tabular-nums">
+                  {#each feature.groups as group (group.label)}
+                    <div class="flex items-center justify-between gap-3 py-2 first:pt-0 last:pb-0">
+                      <dt class="flex shrink-0 items-center gap-2 whitespace-nowrap font-sans text-muted-foreground">
+                        <span>{group.label}</span>
+                        <span class="font-mono text-[11px] text-foreground/80">
+                          ({group.count})
+                        </span>
+                      </dt>
+                      <dd class="truncate text-right font-medium text-foreground">
+                        {group.tools[0]} 等
+                      </dd>
+                    </div>
                   {/each}
-                </ol>
-                <div class="min-w-0 font-mono text-xs leading-relaxed">
-                  <p class="truncate text-muted-foreground">$ {feature.command}</p>
-                  <p class="mt-2 text-primary-text">{feature.okLine}</p>
+                </dl>
+
+                <details class="group mt-3 border-t border-border/60 pt-2">
+                  <summary
+                    class="flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 rounded-md px-1 text-xs font-medium text-primary-text outline-none hover:text-primary-text/80 focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                  >
+                    <span>展開全部 22 個 MCP 工具名稱</span>
+                    <ChevronDown
+                      class="size-4 shrink-0 transition-transform duration-200 group-open:rotate-180"
+                      aria-hidden="true"
+                    />
+                  </summary>
+                  <div class="mt-2 space-y-2 pb-1 text-xs">
+                    {#each feature.groups as group (group.label)}
+                      <div>
+                        <p class="text-[11px] font-medium text-muted-foreground">
+                          {group.label}（{group.count}）
+                        </p>
+                        <div class="mt-1 flex flex-wrap gap-1.5">
+                          {#each group.tools as toolName (toolName)}
+                            <code
+                              class="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-foreground/90"
+                            >
+                              {toolName}
+                            </code>
+                          {/each}
+                        </div>
+                      </div>
+                    {/each}
+                  </div>
+                </details>
+              </div>
+            {:else if feature.visual === 'stats'}
+              <dl class="divide-y divide-border/60 font-mono text-xs tabular-nums">
+                {#each feature.rows as row (row.label)}
+                  <div class="flex items-center justify-between gap-3 py-2.5 first:pt-0 last:pb-0">
+                    <dt class="font-sans text-muted-foreground">{row.label}</dt>
+                    <dd class="font-medium text-foreground">{row.value}</dd>
+                  </div>
+                {/each}
+              </dl>
+            {:else}
+              <div class="space-y-2.5 text-xs">
+                <div class="flex flex-wrap items-center justify-between gap-2 pb-1">
+                  <span class="font-medium text-foreground">{feature.confirmedLabel}</span>
+                  <Badge variant="primary" class="gap-1 font-mono text-[11px]">
+                    <Check class="size-3" aria-hidden="true" />
+                    <span>{feature.confirmedValue}</span>
+                  </Badge>
                 </div>
+                <dl class="divide-y divide-border/60">
+                  {#each feature.rows as row (row.label)}
+                    <div
+                      class="flex flex-col gap-0.5 py-2 first:pt-0 last:pb-0 sm:flex-row sm:items-baseline sm:justify-between sm:gap-4"
+                    >
+                      <dt class="shrink-0 text-muted-foreground">{row.label}</dt>
+                      <dd class="font-mono font-medium text-foreground sm:text-right">
+                        {row.value}
+                      </dd>
+                    </div>
+                  {/each}
+                </dl>
               </div>
             {/if}
           </div>
-        </article>
+        </Card>
       {/each}
     </div>
   </div>

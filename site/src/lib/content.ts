@@ -1,24 +1,24 @@
 /**
- * 站台內容集中在這個檔案：換文案、換數字、換連結都只動這裡。
+ * 站台內容集中在這個檔案：文案、統計數字與連結皆由此輸出。
  * 型別即是結構文件；元件只負責呈現。
  */
 
 import stats from './db-stats.json';
 
 const fmt = (n: number) => n.toLocaleString('en-US');
+const snapshotDate = stats.scrapeFullAt.slice(0, 10);
+const dbSizeMb = Math.round(stats.dbSizeBytes / 1e6);
 
 export interface NavLink {
   label: string;
   href: string;
 }
 
-export type FeatureIcon = 'sparkles' | 'blocks' | 'database' | 'merge' | 'terminal';
+export type FeatureIcon = 'sparkles' | 'blocks' | 'database' | 'merge';
 
 type FeatureBase = {
   id: string;
   icon: FeatureIcon;
-  /** md 以上佔幾個欄位（3 欄網格）。 */
-  span: 1 | 2 | 3;
   title: string;
   description: string;
 };
@@ -31,15 +31,34 @@ export type Feature =
       answer: string;
       result: string;
     })
-  | (FeatureBase & { visual: 'tools'; groups: { label: string; tool: string }[] })
-  | (FeatureBase & { visual: 'stats'; rows: { label: string; value: string }[] })
-  | (FeatureBase & { visual: 'merge'; rows: { label: string; value: string }[] })
   | (FeatureBase & {
-      visual: 'install';
-      steps: string[];
-      command: string;
-      okLine: string;
+      visual: 'tools';
+      groups: { label: string; count: number; tools: string[] }[];
+    })
+  | (FeatureBase & {
+      visual: 'stats';
+      rows: { label: string; value: string }[];
+    })
+  | (FeatureBase & {
+      visual: 'merge';
+      confirmedLabel: string;
+      confirmedValue: string;
+      rows: { label: string; value: string }[];
     });
+
+export interface InstallStep {
+  step: number;
+  title: string;
+  hint: string;
+  command: string;
+}
+
+export interface InstallClient {
+  id: string;
+  label: string;
+  hint: string;
+  code: string;
+}
 
 export interface ShowcaseTab {
   id: string;
@@ -48,6 +67,7 @@ export interface ShowcaseTab {
   tool: { name: string; input: string; meta: string };
   answerTitle: string;
   rows: { label: string; value: string }[];
+  image?: { src: string; alt: string; width: number; height: number };
   note: string;
 }
 
@@ -67,6 +87,7 @@ export const nav = {
   links: [
     { label: '功能', href: '#features' },
     { label: '展示', href: '#showcase' },
+    { label: '安裝', href: '#install' },
     { label: '常見問題', href: '#faq' }
   ] satisfies NavLink[],
   cta: { label: '取得專案', href: links.repo } satisfies NavLink
@@ -75,45 +96,93 @@ export const nav = {
 export const hero = {
   titleLead: '給 AI 的',
   titleMain: '神魔之塔攻略資料庫',
-  description: `轉珠前先問 AI：這關的盾怎麼解、這隊帶誰。${fmt(stats.cards)} 張卡收在一個離線檔案，MCP 接上就查得到。`,
-  proof: '純 Go 單檔 · 22 個 MCP 工具 · MIT 授權'
+  description: `轉珠前先問 AI：這關的盾怎麼解、這隊帶誰。${fmt(stats.cards)} 張卡片與 ${fmt(stats.stages)} 個關卡收進本機 SQLite 單庫，透過 MCP 接上就能離線查詢與生成圖卡。`,
+  proof: `純 Go 雙執行檔（無 CGO） · 本機 SQLite 單庫 · 22 個 MCP 工具 · MIT 授權`,
+  attributes: [
+    { name: '水', color: '#38bdf8' },
+    { name: '火', color: '#fb923c' },
+    { name: '木', color: '#4ade80' },
+    { name: '光', color: '#facc15' },
+    { name: '暗', color: '#c084fc' }
+  ],
+  preview: {
+    image: 'generated/card-2770.svg',
+    alt: 'tos-tool image 生成的染香綺狐 ‧ 妲己攻略圖卡（#2770，木屬性妖精類，含三圍、雙主動技與功能標籤）',
+    width: 900,
+    height: 1046,
+    command: 'tos-tool image card 妲己',
+    caption: '確定性離線 SVG：角色圖、三圍與標籤'
+  }
 };
 
 export const features: Feature[] = [
   {
     id: 'ask',
     icon: 'sparkles',
-    span: 2,
     visual: 'chat',
     title: '自然語言查詢',
-    description: '不用記指令。問卡、問敵技、問解卡，AI 自己挑工具。',
-    prompt: '拼圖盾怎麼解？我沒有無視拼圖盾的卡。',
-    chips: ['tos_search', 'tos_counters', 'tos_team_skill'],
-    answer: '沒有硬解卡就先看清框形再排珠，來不及再用無視拼圖盾。',
-    result: '6 張硬解卡'
+    description: '不用背指令或官方用語。問敵技機制、問硬解卡或版面解法，AI 會自己挑選工具交叉查證。',
+    prompt: '五屬盾缺一屬會回血嗎？怎麼解最穩？',
+    chips: ['tos_enemy_skills', 'tos_counters', 'tos_find_cards_by_tag'],
+    answer: '缺任一屬敵人回復 10% HP；可用「五屬心版面」一次湊齊五色，或帶無視多屬盾成員直接擊破。',
+    result: '5 類解盾對策'
   },
   {
     id: 'tools',
     icon: 'blocks',
-    span: 1,
     visual: 'tools',
     title: '22 個 MCP 工具',
-    description: '查詢、攻略、記憶、健檢、排行，一個 server 全包，另有 14 個 CLI 指令。',
+    description: '涵蓋圖鑑、解盾、極限排行、社群語料、健檢與記憶，另有 18 個本機 CLI 指令。',
     groups: [
-      { label: '查詢', tool: 'tos_search' },
-      { label: '攻略', tool: 'tos_counters' },
-      { label: '記憶', tool: 'tos_remember' },
-      { label: '健檢', tool: 'tos_checkup_popular' },
-      { label: '排行', tool: 'tos_extreme_rank' }
+      {
+        label: '圖鑑檢索',
+        count: 6,
+        tools: [
+          'tos_search',
+          'tos_get_card',
+          'tos_get_skill',
+          'tos_get_stage',
+          'tos_list_stages',
+          'tos_enemy_skills'
+        ]
+      },
+      {
+        label: '攻略解盾',
+        count: 4,
+        tools: ['tos_counters', 'tos_find_cards_by_tag', 'tos_team_skill', 'tos_render_image']
+      },
+      {
+        label: '社群排行',
+        count: 6,
+        tools: [
+          'tos_extreme_rank',
+          'tos_extreme_refresh',
+          'tos_forum_search',
+          'tos_forum_get',
+          'tos_forum_refresh',
+          'tos_terms'
+        ]
+      },
+      {
+        label: '健檢記憶',
+        count: 6,
+        tools: [
+          'tos_checkup_profile',
+          'tos_checkup_rank',
+          'tos_checkup_popular',
+          'tos_remember',
+          'tos_recall',
+          'tos_db_stats'
+        ]
+      }
     ]
   },
   {
     id: 'offline',
     icon: 'database',
-    span: 1,
     visual: 'stats',
     title: '離線資料庫',
-    description: `${Math.round(stats.dbSizeBytes / 1e6)} MB 的 SQLite，不連任何外部 API。`,
+    description: `${dbSizeMb} MB 本機 SQLite 單庫（schema ${stats.schemaVersion}），查詢時不連任何外部 API。`,
     rows: [
       { label: '卡片', value: fmt(stats.cards) },
       { label: '關卡', value: fmt(stats.stages) },
@@ -124,26 +193,16 @@ export const features: Feature[] = [
   {
     id: 'merge',
     icon: 'merge',
-    span: 2,
     visual: 'merge',
     title: '隊伍技去重',
-    description: '4,972 條隊伍技版本化檢索，同一條效果只回最新版。',
+    description: `${fmt(stats.teamSkills)} 條隊伍技版本化檢索，相同內容只回傳一筆並附帶共用卡片清單（also_on）。`,
+    confirmedLabel: '代表卡 · 大賢者 ‧ 莫莉 #2846',
+    confirmedValue: '已合併 10 張共用卡',
     rows: [
-      { label: '莫莉 · 隊伍技', value: '已合併至最新版本' },
-      { label: '發動條件', value: '≥ 3 個不同屬性同星主角' },
-      { label: '關聯卡片', value: '肖恩 #5、鄧肯 #9、安多 #17 等 4 張' }
+      { label: '發動條件', value: '≥ 3 個主角煉化或幻化成員' },
+      { label: '隊伍效果', value: '三圍基值 1.5 倍、進場 CD -3' },
+      { label: '共用成員 (also_on)', value: '遺憾奔赴 ‧ 莫莉 #2847、龍焰英雄 ‧ 肖恩 #2848 等 9 張' }
     ]
-  },
-  {
-    id: 'install',
-    icon: 'terminal',
-    span: 3,
-    visual: 'install',
-    title: '三步安裝',
-    description: '下載、建庫、掛 MCP。不用 Node，不用 Docker。',
-    steps: ['取得執行檔', '建立資料庫', '接上 MCP'],
-    command: 'claude mcp add tos-copilot -- tos-tool mcp',
-    okLine: '✓ tos-copilot 已連線 · 22 個工具就緒'
   }
 ];
 
@@ -152,74 +211,148 @@ export const showcase: ShowcaseTab[] = [
     id: 'card',
     label: '查卡片',
     question: '莫莉的隊伍技是什麼？',
-    tool: { name: 'tos_team_skill', input: '莫莉', meta: '命中 1 張卡 · 5 張相關' },
-    answerTitle: '莫莉 · 隊伍技',
+    tool: { name: 'tos_team_skill', input: '莫莉 #1', meta: '命中 1 張卡 · 共 5 張同系列' },
+    answerTitle: '莫莉 #1 · 初代主角隊伍技',
     rows: [
-      { label: '發動條件', value: '≥ 3 個不同屬性的同星主角' },
-      { label: '效果', value: '回復力 1.5 倍' },
-      { label: '相關卡片', value: '肖恩 #5、鄧肯 #9、男爵奈寶尼 #13、暗修導士安多 #17' }
+      { label: '發動條件', value: '≥ 3 個不同屬性、相同星數的「主角」系列角色' },
+      { label: '效果', value: '回復力基值提升，最大 1.5 倍' },
+      { label: '同系列卡片', value: '莫莉 #1、肖恩 #5、鄧肯 #9、男爵奈寶尼 #13、暗修導士安多 #17' }
     ],
-    note: '5,489 筆別名辭典，用暱稱也查得到。'
+    note: `${fmt(stats.aliases)} 筆別名辭典，打角色暱稱或舊名也查得到。`
   },
   {
     id: 'counter',
     label: '找解卡',
     question: '拼圖盾怎麼解？我沒有無視拼圖盾的卡。',
-    tool: { name: 'tos_counters', input: '拼圖盾', meta: '6 張硬解卡' },
-    answerTitle: '拼圖盾 · 硬解',
+    tool: { name: 'tos_counters', input: '拼圖盾', meta: '6 張硬解卡 ＋ 軟解策略' },
+    answerTitle: '拼圖盾（指定形狀盾）· 解盾對策',
     rows: [
-      { label: '硬解卡', value: '#2184、#2425、#2634 等 6 張' },
-      { label: '沒有硬解時', value: '先看清框形與位置再排珠；來不及再用無視拼圖盾收尾' }
+      {
+        label: '硬解代表卡',
+        value: '化戾金仙 ‧ 孫悟空 #2184、天元突破紅蓮螺巖 #2425、炙焰城主 ‧ 龐貝 #2634 等 6 張'
+      },
+      { label: '替代標籤', value: '固定版面配合框形 / 排珠手動拼框 / 延長轉珠時間' },
+      {
+        label: '軟解思路',
+        value: '先看清框形與位置再排珠；剋屬或強化拼圖需同時滿足屬性與強化'
+      }
     ],
-    note: '敵技家族覆蓋 93.8%，先歸類再找解。'
+    note: `敵技家族覆蓋 ${stats.enemyCoveragePct}%，先歸類機制再反查可用標籤。`
   },
   {
     id: 'rank',
-    label: '看通關隊伍',
+    label: '通關排行',
     question: '「為歌姬獻上喝采」目前誰通了？',
     tool: { name: 'tos_extreme_rank', input: '為歌姬獻上喝采', meta: '146 隊通關紀錄' },
-    answerTitle: '為歌姬獻上喝采 · 極限通關',
+    answerTitle: '為歌姬獻上喝采 地獄級 · 熱門隊長排行',
     rows: [
-      { label: '1', value: '碇真嗣與EVA初號機 · 2 隊' },
-      { label: '2', value: '激濤獅心‧奎內塞' },
-      { label: '3', value: '琉彩晶結‧尼祿' }
+      { label: '#1 碇真嗣與EVA初號機', value: '2 隊' },
+      { label: '#2 激濤獅心 ‧ 奎內塞', value: '2 隊' },
+      { label: '#3 琉彩晶結 ‧ 尼祿', value: '2 隊' }
     ],
-    note: '只收真實通關隊伍，不是推薦模板。'
+    note: '直接統計巴哈「通關隊長彙整」真實投稿，不是電腦生成的推薦模板。'
+  },
+  {
+    id: 'image',
+    label: '圖卡輸出',
+    question: '幫我把「拼圖盾」整理成一張可直接貼進攻略的圖卡。',
+    tool: { name: 'tos_render_image', input: 'enemy · 拼圖盾', meta: '確定性 SVG · 900×600' },
+    answerTitle: '拼圖盾 · 敵技攻略圖卡（本機 CLI / MCP 生成）',
+    rows: [],
+    image: {
+      src: 'generated/enemy-1c11aaf6.svg',
+      alt: 'tos-tool image 生成的拼圖盾敵技圖卡，列出效果、詳細說明與硬解/軟解對策',
+      width: 900,
+      height: 600
+    },
+    note: '支援角色、敵技、關卡三種圖卡，可加 --png 轉為點陣圖方便貼上社群或筆記。'
   }
 ];
 
-export const showcaseNote = '全部離線完成；資料庫 schema 10，最後抓取 2026-12-10。';
+export const showcaseNote = `以上資料與圖卡皆離線完成；資料庫 schema ${stats.schemaVersion}，全量快照 ${snapshotDate}。`;
+
+export const installSection = {
+  title: '三步建置與掛載',
+  description:
+    '需要 Go 1.27+，不需 Node 或 Docker。兩個執行檔各司其職：建庫用爬蟲、查詢與 MCP 用主程式。',
+  roles: [
+    { name: 'tos-scraper', role: '維基爬蟲，建立與更新 data/tos.db' },
+    { name: 'tos-tool', role: '離線 CLI 查詢、SVG 生圖與 MCP server' },
+    { name: 'tos-copilot', role: '掛載在 AI Client 裡的 MCP 伺服器名稱' }
+  ],
+  steps: [
+    {
+      step: 1,
+      title: '編譯兩個執行檔',
+      hint: '純 Go（modernc.org/sqlite，無 CGO）；Windows 輸出檔名加上 .exe',
+      command:
+        'go build -o bin/tos-scraper ./cmd/scraper\ngo build -o bin/tos-tool ./cmd/tos-tool'
+    },
+    {
+      step: 2,
+      title: '建立本機資料庫',
+      hint: '首次全量抓取約 10–20 分鐘；日後每週改執行 ./bin/tos-scraper --incremental 即可',
+      command: './bin/tos-scraper --full'
+    }
+  ] satisfies InstallStep[],
+  step3: {
+    step: 3,
+    title: '接上你的 AI Client',
+    hint: '把路徑換成實際專案目錄；Windows 請使用含 .exe 的絕對路徑'
+  },
+  clients: [
+    {
+      id: 'claude',
+      label: 'Claude Code',
+      hint: '在專案目錄執行一次即可註冊 stdio MCP：',
+      code: 'claude mcp add --transport stdio tos-copilot -- /path/to/tos-auto/bin/tos-tool mcp'
+    },
+    {
+      id: 'codex',
+      label: 'Codex',
+      hint: '寫入 ~/.codex/config.toml：',
+      code: `[mcp_servers.tos-copilot]\ncommand = "/path/to/tos-auto/bin/tos-tool"\nargs = ["mcp"]`
+    },
+    {
+      id: 'cursor',
+      label: 'Cursor / 其他',
+      hint: '寫入 .cursor/mcp.json 或 .mcp.json：',
+      code: `{\n  "mcpServers": {\n    "tos-copilot": {\n      "command": "/path/to/tos-auto/bin/tos-tool",\n      "args": ["mcp"]\n    }\n  }\n}`
+    }
+  ] satisfies InstallClient[],
+  okLine: 'tos-copilot 已連線 · 22 個 MCP 工具就緒'
+};
 
 export const faqs: FaqItem[] = [
   {
     question: '需要連網才能用嗎？',
-    answer: '不用。只有第一次用 tos-scraper --full 建庫要連網（約 10–20 分鐘），之後全在本機跑。'
+    answer:
+      '查詢與生圖不需要。只有首次執行 tos-scraper --full 建庫（約 10–20 分鐘）以及後續想更新維基、巴哈文章或極限通關排行時才需要連網，平常查卡與解盾全在本機 SQLite 離線完成。'
   },
   {
-    question: '資料從哪裡來？',
-    answer: '神魔維基、tos-tools、巴哈姆特和健檢中心。清洗後寫進 SQLite，同一條技能只留最新版。'
+    question: '資料從哪裡來？會不會抓到重複或過時技能？',
+    answer:
+      '資料整合自神魔之塔繁體中文維基、tos-tools（蒼曜）、巴哈姆特攻略板與官方健檢中心。入庫前會做 CJK 斷詞與版本化去重，同一條隊伍技只回傳最新版本並標註共用成員。'
   },
   {
-    question: '需要 Node 或 Docker 嗎？',
-    answer: '不用。tos-auto 是純 Go 的單一執行檔，資料庫就是一個檔案，複製就能跑。'
+    question: '需要安裝 Node 或 Docker 嗎？支援哪些 AI 工具？',
+    answer:
+      '不用。編譯後的 tos-scraper 與 tos-tool 都是無外部依賴的 Go 執行檔，搭配單一 data/tos.db 即可運作。任何支援標準 MCP stdio 的工具都能接入，包含 Claude Code、Codex、Cursor、Antigravity 與 VS Code。'
   },
   {
-    question: '支援哪些 Agent？',
-    answer: '支援 MCP 的都能用：Claude Code、Cursor、Codex、VS Code，指令一樣。'
-  },
-  {
-    question: '授權可以商用嗎？',
-    answer: '可以，程式碼 MIT。資料著作權屬各來源網站，照它們的條款走。'
+    question: '程式碼與資料授權可以商用嗎？',
+    answer:
+      '本專案程式碼採 MIT 授權，可自由使用與修改；遊戲資料與社群內容的著作權仍歸神魔維基（CC BY-SA）與各原討論串作者所有，重製或公開散布資料時請遵守各來源授權並註明出處。'
   }
 ];
 
 export const cta = {
   title: '裝起來，開始問。',
-  description: '下載、建庫、掛 MCP；資料留在你自己的機器上。',
+  description: '編譯兩個執行檔、跑完一次建庫、接上 MCP；所有攻略資料與筆記都留在你的機器上。',
   primary: { label: '取得專案', href: links.repo } satisfies NavLink,
-  secondary: { label: '安裝說明', href: links.installGuide } satisfies NavLink
+  secondary: { label: '查看建置文件', href: links.installGuide } satisfies NavLink
 };
 
-export const footerMeta = '© 2026 tos-auto · MIT 授權 · 資料庫 schema 10 · 最後抓取 2026-12-10';
+export const footerMeta = `© 2026 tos-auto · MIT 授權 · 資料庫 schema ${stats.schemaVersion} · 快照 ${snapshotDate}`;
 
 export const siteName = 'tos-auto';

@@ -1,8 +1,12 @@
 <script lang="ts">
+  import { onMount } from 'svelte';
   import { fly } from 'svelte/transition';
+  import ChevronRight from 'lucide-svelte/icons/chevron-right';
+  import ImageIcon from 'lucide-svelte/icons/image';
   import Search from 'lucide-svelte/icons/search';
   import Swords from 'lucide-svelte/icons/swords';
   import Trophy from 'lucide-svelte/icons/trophy';
+  import { Card } from '#lib/components/ui/card/index.js';
   import {
     Tabs,
     TabsContent,
@@ -12,72 +16,121 @@
   import { showcase, showcaseNote } from '#lib/content.js';
   import { cn } from '#lib/utils.js';
 
-  const icons = { card: Search, counter: Swords, rank: Trophy } as const;
+  const icons = {
+    card: Search,
+    counter: Swords,
+    rank: Trophy,
+    image: ImageIcon
+  } as const;
 
   let active = $state(showcase[0].id);
+  let reducedMotion = $state(false);
+
+  onMount(() => {
+    reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  });
 </script>
 
 <section id="showcase">
-  <div class="mx-auto max-w-6xl px-4 py-16 sm:px-6 md:py-24">
+  <div class="mx-auto max-w-6xl px-4 py-12 sm:px-6 md:py-16">
     <div class="mx-auto max-w-2xl text-center">
       <h2 class="text-balance text-3xl font-bold tracking-tight md:text-4xl">看看它怎麼回答</h2>
+      <p class="mt-3 text-sm leading-relaxed text-muted-foreground sm:text-base">
+        從卡片別名、敵技對策、極限通關排行到可直接分享的圖卡，全由真實資料查出。
+      </p>
     </div>
 
-    <Tabs bind:value={active} class="mt-10 items-center">
-      <TabsList aria-label="使用情境">
+    <Tabs bind:value={active} class="mt-8 items-center">
+      <TabsList aria-label="使用情境" class="h-auto flex-wrap justify-center gap-0.5 sm:gap-1">
         {#each showcase as tab (tab.id)}
           {@const Icon = icons[tab.id as keyof typeof icons]}
-          <TabsTrigger value={tab.id} class="gap-2 px-4">
-            <Icon class="hidden size-4 sm:block" aria-hidden="true" />
-            {tab.label}
+          <TabsTrigger value={tab.id} class="gap-1.5 px-2.5 text-xs sm:gap-2 sm:px-4 sm:text-sm">
+            <Icon class="size-3.5 shrink-0 sm:size-4" aria-hidden="true" />
+            <span>{tab.label}</span>
           </TabsTrigger>
         {/each}
       </TabsList>
 
       {#each showcase as tab (tab.id)}
-        <TabsContent value={tab.id} class="w-full">
-          <div in:fly={{ y: 8, duration: 200 }} class="mx-auto w-full max-w-3xl">
-            <article class="rounded-2xl border border-border bg-card/80 p-5 sm:p-6 md:p-8">
-              <p class="text-sm leading-relaxed">
-                <span class="mr-2 font-mono text-xs text-muted-foreground">你 ›</span>
-                {tab.question}
+        <TabsContent value={tab.id} class="mt-4 w-full">
+          <div
+            in:fly={{ y: reducedMotion ? 0 : 8, duration: reducedMotion ? 0 : 180 }}
+            class="mx-auto w-full max-w-3xl"
+          >
+            <Card as="article" class="p-5 sm:p-6 md:p-8">
+              <p class="flex items-start gap-2 text-sm leading-relaxed">
+                <span
+                  class="inline-flex shrink-0 items-center gap-0.5 pt-0.5 font-mono text-xs text-muted-foreground"
+                >
+                  <span>你</span>
+                  <ChevronRight class="size-3.5" aria-hidden="true" />
+                </span>
+                <span>{tab.question}</span>
               </p>
 
               <div
-                class="mt-4 flex flex-wrap items-center gap-x-2 gap-y-1 border-y border-border/60 py-2.5 font-mono text-xs"
+                class="mt-4 flex flex-wrap items-center gap-x-2 gap-y-1 border-y border-border/70 py-2.5 font-mono text-xs"
               >
                 <span class="font-medium text-primary-text">{tab.tool.name}</span>
-                <span class="text-muted-foreground/60" aria-hidden="true">·</span>
+                <span class="text-muted-foreground" aria-hidden="true">·</span>
                 <span class="text-foreground/90">{tab.tool.input}</span>
-                <span class="ms-auto text-muted-foreground">{tab.tool.meta}</span>
+                <span class="ms-auto tabular-nums text-muted-foreground">{tab.tool.meta}</span>
               </div>
 
               <div class="mt-4">
-                <p class="text-sm font-medium">{tab.answerTitle}</p>
-                <dl class="mt-2 divide-y divide-border/60">
-                  {#each tab.rows as row (row.label)}
-                    <div class="flex items-start justify-between gap-4 py-2 text-sm">
-                      <dt
-                        class={cn(
-                          'shrink-0',
-                          tab.id === 'rank' ? 'font-mono text-primary-text' : 'text-muted-foreground'
-                        )}
+                <p class="text-sm font-semibold">{tab.answerTitle}</p>
+
+                {#if tab.rows.length > 0}
+                  <dl class="mt-2 divide-y divide-border/60">
+                    {#each tab.rows as row (row.label)}
+                      <div
+                        class="flex flex-col gap-1 py-2.5 text-sm sm:flex-row sm:items-baseline sm:justify-between sm:gap-6"
                       >
-                        {row.label}
-                      </dt>
-                      <dd class="text-right font-medium">{row.value}</dd>
-                    </div>
-                  {/each}
-                </dl>
+                        <dt
+                          class={cn(
+                            'shrink-0',
+                            tab.id === 'rank'
+                              ? 'font-medium text-foreground'
+                              : 'text-muted-foreground'
+                          )}
+                        >
+                          {row.label}
+                        </dt>
+                        <dd
+                          class={cn(
+                            'font-medium tabular-nums',
+                            tab.id === 'rank'
+                              ? 'font-mono text-primary-text sm:text-right'
+                              : 'text-foreground sm:text-right'
+                          )}
+                        >
+                          {row.value}
+                        </dd>
+                      </div>
+                    {/each}
+                  </dl>
+                {/if}
+
+                {#if tab.image}
+                  <div class="mt-4">
+                    <img
+                      src={tab.image.src}
+                      alt={tab.image.alt}
+                      width={tab.image.width}
+                      height={tab.image.height}
+                      class="h-auto w-full rounded-xl border border-border shadow-md shadow-zinc-950/10 dark:shadow-black/40"
+                    />
+                  </div>
+                {/if}
               </div>
 
-              <p class="mt-4 text-xs text-muted-foreground">{tab.note}</p>
-            </article>
+              <p class="mt-4 text-xs leading-relaxed text-muted-foreground">{tab.note}</p>
+            </Card>
           </div>
         </TabsContent>
       {/each}
     </Tabs>
 
-    <p class="mt-8 text-center font-mono text-xs text-muted-foreground">{showcaseNote}</p>
+    <p class="mt-6 text-center font-mono text-xs text-muted-foreground">{showcaseNote}</p>
   </div>
 </section>
