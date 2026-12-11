@@ -1,0 +1,92 @@
+export interface Meta {
+  allow_anonymous: boolean;
+  allow_anonymous_playground: boolean;
+  logged_in: boolean;
+  login_required: boolean;
+  login_url: string;
+  max_message_chars: number;
+  display_name?: string;
+  auth_error?: string;
+}
+
+export interface ToolInfo {
+  name: string;
+  description: string;
+  read_only: boolean;
+  parameters: unknown;
+}
+
+export interface GeneratedCard {
+  mime: string;
+  name: string;
+  src: string;
+}
+
+export interface AskImage {
+  media_type: 'image/jpeg' | 'image/png';
+  data: string;
+}
+
+export interface Attachment {
+  id: number;
+  name: string;
+  mediaType: 'image/jpeg' | 'image/png';
+  size: number;
+  data: string;
+  preview: string;
+}
+
+export interface ChatMessage {
+  id: number;
+  role: 'user' | 'assistant';
+  text: string;
+  error?: string;
+  stopped?: boolean;
+  images?: string[];
+  /** 伺服器工具產生的圖卡（image 事件；data URL，可直接顯示與下載）。 */
+  cards?: GeneratedCard[];
+  /** Progress label from the server (status events) shown while the turn runs. */
+  status?: string;
+  /** Intermediate delta stream preserved when done.reply supersedes it. */
+  streamTrace?: string;
+  /** Original prompt text for one-click retry on error or aborted turns. */
+  prompt?: string;
+  /** Original outgoing images for retry when a request with attachments fails. */
+  retryImages?: AskImage[];
+}
+
+export interface AskDone {
+  reply: string;
+  conversation_id: string;
+  requests_left_today: number | null;
+  logged_in: boolean;
+}
+
+export interface AskError {
+  code: string;
+  message: string;
+  retry_after?: number;
+}
+
+export interface StarterPrompt {
+  category: string;
+  text: string;
+}
+
+export interface ConversationSummary {
+  id: string;
+  title: string;
+  created_at: string;
+  updated_at: string;
+  archived_at?: string;
+}
+
+export interface ConversationDetailMessage {
+  role: string;
+  content: string;
+  created_at?: string;
+}
+
+export interface ConversationDetail extends ConversationSummary {
+  messages: ConversationDetailMessage[];
+}

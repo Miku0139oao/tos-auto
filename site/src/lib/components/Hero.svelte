@@ -1,7 +1,8 @@
 <script lang="ts">
-  import ArrowRight from 'lucide-svelte/icons/arrow-right';
   import KeyRound from 'lucide-svelte/icons/key-round';
+  import MessageCircle from 'lucide-svelte/icons/message-circle';
   import { buttonVariants } from '#lib/components/ui/button/index.js';
+  import ChatDemo from '#lib/components/ChatDemo.svelte';
   import { hero, heroDescription, links } from '#lib/content.js';
   import { live } from '#lib/live.svelte.js';
   import GithubIcon from './icons/GithubIcon.svelte';
@@ -23,22 +24,22 @@
 
         <div class="mt-7 flex w-full flex-col items-stretch gap-3 sm:w-auto sm:flex-row sm:items-center">
           <a
-            href={links.account}
+            href={links.chat}
             class={buttonVariants({ size: 'lg', class: 'min-h-11 w-full gap-2 px-5 sm:w-auto' })}
           >
-            <KeyRound class="size-4" aria-hidden="true" />
-            <span>帳號中心 / 遠端 MCP</span>
+            <MessageCircle class="size-4" aria-hidden="true" />
+            <span>開始對話</span>
           </a>
           <a
-            href="#install"
+            href={links.account}
             class={buttonVariants({
               variant: 'outline',
               size: 'lg',
               class: 'min-h-11 w-full gap-2 bg-card px-5 sm:w-auto'
             })}
           >
-            <span>自架與三步建置</span>
-            <ArrowRight class="size-4" aria-hidden="true" />
+            <KeyRound class="size-4" aria-hidden="true" />
+            <span>帳號中心 / 遠端 MCP</span>
           </a>
           <a
             href={links.repo}
@@ -77,38 +78,7 @@
         </div>
       </div>
 
-      <figure class="mx-auto w-full max-w-[420px] lg:justify-self-end">
-        {#if hero.preview.lightImage}
-          <img
-            src={hero.preview.lightImage}
-            alt={hero.preview.alt}
-            width={hero.preview.width}
-            height={hero.preview.height}
-            class="block h-auto w-full rounded-2xl border border-border shadow-xl shadow-zinc-950/15 dark:hidden"
-          />
-          <img
-            src={hero.preview.image}
-            alt={hero.preview.alt}
-            width={hero.preview.width}
-            height={hero.preview.height}
-            class="hidden h-auto w-full rounded-2xl border border-border shadow-xl dark:block dark:shadow-black/60"
-          />
-        {:else}
-          <img
-            src={hero.preview.image}
-            alt={hero.preview.alt}
-            width={hero.preview.width}
-            height={hero.preview.height}
-            class="h-auto w-full rounded-2xl border border-border shadow-xl shadow-zinc-950/15 dark:shadow-black/60"
-          />
-        {/if}
-        <figcaption class="mt-3 flex flex-col gap-1 text-xs text-muted-foreground sm:flex-row sm:items-center sm:justify-between">
-          <code class="w-fit rounded bg-muted px-2 py-0.5 font-mono text-foreground">
-            {hero.preview.command}
-          </code>
-          <span>{hero.preview.caption}</span>
-        </figcaption>
-      </figure>
+      <ChatDemo />
     </div>
   </div>
 </section>

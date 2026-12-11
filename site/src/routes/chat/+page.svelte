@@ -1,8 +1,15 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
+  import ArchiveRestore from 'lucide-svelte/icons/archive-restore';
   import ArrowUp from 'lucide-svelte/icons/arrow-up';
+  import Check from 'lucide-svelte/icons/check';
+  import ChevronDown from 'lucide-svelte/icons/chevron-down';
   import CircleAlert from 'lucide-svelte/icons/circle-alert';
+  import Copy from 'lucide-svelte/icons/copy';
+  import Download from 'lucide-svelte/icons/download';
+  import History from 'lucide-svelte/icons/history';
   import ImagePlus from 'lucide-svelte/icons/image-plus';
+  import ListChecks from 'lucide-svelte/icons/list-checks';
   import LoaderCircle from 'lucide-svelte/icons/loader-circle';
   import LogIn from 'lucide-svelte/icons/log-in';
   import MessageSquare from 'lucide-svelte/icons/message-square';
@@ -10,365 +17,529 @@
   import RotateCcw from 'lucide-svelte/icons/rotate-ccw';
   import Sparkles from 'lucide-svelte/icons/sparkles';
   import Square from 'lucide-svelte/icons/square';
-  import Terminal from 'lucide-svelte/icons/terminal';
+  import Trash2 from 'lucide-svelte/icons/trash-2';
   import Wrench from 'lucide-svelte/icons/wrench';
   import X from 'lucide-svelte/icons/x';
-  import BrandMark from '#lib/components/BrandMark.svelte';
   import { buttonVariants } from '#lib/components/ui/button/index.js';
+  import ChatMarkdown from '#lib/chat/ChatMarkdown.svelte';
+  import ConversationHistory from '#lib/chat/ConversationHistory.svelte';
+  import ToolsPlayground from '#lib/chat/ToolsPlayground.svelte';
+  import { mapConversationMessages, normalizeConversations } from '#lib/chat/history.js';
+  import { partitionAssistantContent } from '#lib/chat/markdown.js';
+  import '#lib/chat/chat-scroll.css';
+  import type {
+    AskDone,
+    AskImage,
+    Attachment,
+    ChatMessage,
+    ConversationSummary,
+    GeneratedCard,
+    Meta,
+    StarterPrompt,
+    ToolInfo
+  } from '#lib/chat/types.js';
 
-  interface Meta {
-    allow_anonymous: boolean;
-    allow_anonymous_playground: boolean;
-    logged_in: boolean;
-    login_required: boolean;
-    login_url: string;
-    max_message_chars: number;
-    display_name?: string;
-    auth_error?: string;
-  }
+  const starterPrompts: StarterPrompt[] = [
+    { category: '機制判讀', text: '首消同種盾跟 29+ Combo 要怎麼一起解？' },
+    { category: '關卡敵技', text: '幫我查「為歌姬獻上喝采」每一波的敵技與應對。' },
+    { category: '背包組隊', text: '用我的背包排出可以打這關的隊伍。' },
+    { category: '圖卡生成', text: '幫我生成「尼祿」的攻略圖卡。' }
+  ];
 
-  interface ToolInfo {
-    name: string;
-    description: string;
-    read_only: boolean;
-    parameters: unknown;
-  }
+  const followUpChips = [
+    '幫我查這個關卡的敵技與先攻',
+    '用我的背包調整更穩的替代隊員',
+    '把這套打法生成攻略圖卡',
+    '整理成每層精簡手順表'
+  ];
 
-  interface ChatMessage {
-    id: number;
-    role: 'user' | 'assistant';
-    text: string;
-    error?: string;
-    stopped?: boolean;
-    images?: string[];
-    /** Progress label from the server (status events) shown while the turn runs. */
-    status?: string;
-  }
-
-  interface AskImage {
-    media_type: 'image/jpeg' | 'image/png';
-    data: string;
-  }
-
-  interface Attachment {
-    id: number;
-    name: string;
-    mediaType: 'image/jpeg' | 'image/png';
-    size: number;
-    data: string;
-    preview: string;
-  }
-
-  interface AskDone {
-    reply: string;
-    conversation_id: string;
-    requests_left_today: number | null;
-    logged_in: boolean;
-  }
-
-  interface AskError {
-    code: string;
-    message: string;
-    retry_after?: number;
-  }
-
-  let meta = $state<Meta | null>(null);
-  let metaState = $state<'loading' | 'ready' | 'offline'>('loading');
-  let tab = $state<'chat' | 'tools'>('chat');
-  let messages = $state<ChatMessage[]>([]);
-  let input = $state('');
-  let sending = $state(false);
-  let conversationId = $state<string | null>(null);
-  let requestsLeft = $state<number | null>(null);
-  let scroller: HTMLDivElement | undefined = $state();
-  let composer: HTMLTextAreaElement | undefined = $state();
-  let fileInput: HTMLInputElement | undefined = $state();
-  let nextID = 1;
-  let inFlight: AbortController | null = null;
-
-  // 圖片附件：最多 2 張 JPG／PNG、單張 ≤5 MB（與 go-agent /api/ask 契約一致）。
+  const convStorageKey = 'tosai.chat.conversation';
   const maxImages = 2;
   const maxImageBytes = 5 * 1024 * 1024;
-  let attachments = $state<Attachment[]>([]);
-  let attachError = $state('');
-  let nextAttachmentID = 1;
+  const runeElements = ['水', '火', '木', '光', '暗'] as const;
 
-  // 工具遊樂場
-  let tools = $state<ToolInfo[]>([]);
-  let toolsState = $state<'idle' | 'loading' | 'ready' | 'error'>('idle');
+  let tab: 'chat' | 'tools' = $state('chat');
+  let metaState: 'loading' | 'ready' | 'error' = $state('loading');
+  let metaError = $state('');
+  let meta: Meta | null = $state(null);
+
+  let messages: ChatMessage[] = $state([]);
+  let nextId = 1;
+  let conversationId = $state('');
+  let pendingNewConversation = $state(false);
+  let requestsLeft: number | null = $state(null);
+  let input = $state('');
+  let sending = $state(false);
+  let streamingMessageId: number | null = $state(null);
+  let conversationArchived = $state(false);
+  let attachments: Attachment[] = $state([]);
+  let attachmentError = $state('');
+  let nextAttachmentId = 1;
+  let online = $state(true);
+  let isComposing = $state(false);
+  let copiedMessageId: number | null = $state(null);
+
+  let abortController: AbortController | null = null;
+  let detailAbortController: AbortController | null = null;
+  let messagesViewport: HTMLDivElement | undefined = $state();
+  let composerTextarea: HTMLTextAreaElement | undefined = $state();
+  let fileInput: HTMLInputElement | undefined = $state();
+  let copyTimer: ReturnType<typeof setTimeout> | undefined;
+
+  let historyOpen = $state(false);
+  let historyTab: 'active' | 'archived' = $state('active');
+  let historyState: 'idle' | 'loading' | 'ready' | 'error' = $state('idle');
+  let historyError = $state('');
+  let conversations: ConversationSummary[] = $state([]);
+  let archivedHistoryState: 'idle' | 'loading' | 'ready' | 'error' = $state('idle');
+  let archivedHistoryError = $state('');
+  let archivedConversations: ConversationSummary[] = $state([]);
+  let loadingConversationId = $state('');
+  let mutatingConversationId = $state('');
+  let confirmingBannerDelete = $state(false);
+  let conversationLoadError = $state('');
+  let failedConversationId = $state('');
+  let historyNotice = $state('');
+  let historyActionError = $state('');
+
+  let toolsState: 'idle' | 'loading' | 'ready' | 'error' = $state('idle');
   let toolsError = $state('');
-  let selectedTool = $state<ToolInfo | null>(null);
+  let tools: ToolInfo[] = $state([]);
+  let selectedTool: ToolInfo | null = $state(null);
   let toolArgs = $state('{}');
   let toolOutput = $state('');
   let toolError = $state('');
   let toolRunning = $state(false);
 
-  const loginURL = $derived(meta?.login_url || 'https://tos-ai.app/login');
-  const accountURL = 'https://tos-ai.app/account';
-  const maxChars = $derived(meta?.max_message_chars ?? 4000);
-
-  const suggestions = [
-    '五屬盾缺一屬會回血嗎？該怎麼解最穩？',
-    '幫我查「立志登塔」每一波的敵技與應對。',
-    '用我的背包排出可以打這關的隊伍。'
-  ];
+  const canSend = $derived(
+    metaState === 'ready' &&
+      Boolean(meta?.logged_in || meta?.allow_anonymous) &&
+      !meta?.login_required
+  );
+  const canUseTools = $derived(Boolean(meta?.logged_in || meta?.allow_anonymous_playground));
+  const maxChars = $derived(meta?.max_message_chars || 4000);
+  const charCount = $derived(input.length);
+  const charRatio = $derived(maxChars > 0 ? charCount / maxChars : 0);
+  const hasComposerContent = $derived(Boolean(input.trim()) || attachments.length > 0);
 
   onMount(() => {
+    let restoredId = '';
     try {
-      const saved = localStorage.getItem('tosai.chat.conversation');
-      if (saved) conversationId = saved;
+      const saved = localStorage.getItem(convStorageKey);
+      if (saved) {
+        conversationId = saved;
+        restoredId = saved;
+      }
     } catch {
-      // 無法存取儲存空間時，本次對話仍可進行（不續接）。
+      // Storage unavailable (private mode or sandboxed frame).
     }
-    void loadMeta();
+
+    online = typeof navigator === 'undefined' ? true : navigator.onLine;
+    const onOnline = () => (online = true);
+    const onOffline = () => (online = false);
+    const onWindowKeydown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && historyOpen && window.matchMedia('(max-width: 1023px)').matches) {
+        closeHistory();
+      }
+    };
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    window.addEventListener('keydown', onWindowKeydown);
+
+    loadMeta();
+    void loadConversations();
+    if (restoredId) {
+      void fetchConversationDetail(restoredId, { silentNotFound: true });
+    }
+    return () => {
+      abortController?.abort();
+      detailAbortController?.abort();
+      clearTimeout(copyTimer);
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+      window.removeEventListener('keydown', onWindowKeydown);
+    };
   });
 
-  async function loadMeta() {
-    try {
-      const res = await fetch('/api/meta', { headers: { Accept: 'application/json' } });
-      if (!res.ok) throw new Error(String(res.status));
-      meta = (await res.json()) as Meta;
-      metaState = 'ready';
-    } catch {
-      metaState = 'offline';
-    }
-  }
+  $effect(() => {
+    input;
+    const el = composerTextarea;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, 176)}px`;
+  });
 
-  function rememberConversation(id: string | null) {
-    conversationId = id;
-    try {
-      if (id) localStorage.setItem('tosai.chat.conversation', id);
-      else localStorage.removeItem('tosai.chat.conversation');
-    } catch {
-      // 忽略儲存失敗。
-    }
-  }
-
-  function scrollToBottom() {
-    queueMicrotask(() => {
-      if (scroller) scroller.scrollTop = scroller.scrollHeight;
-    });
-  }
-
-  function pushMessage(role: ChatMessage['role'], text = ''): ChatMessage {
-    const message: ChatMessage = { id: nextID++, role, text };
-    messages.push(message);
-    scrollToBottom();
-    // Return the array element, not the raw object: messages is $state, so
-    // only mutations through its proxy are reactive. Returning `message`
-    // makes every later answer.text/error write invisible to the DOM.
+  function pushMessage(msg: ChatMessage): ChatMessage {
+    messages.push(msg);
     return messages[messages.length - 1];
   }
 
-  function pickImages() {
+  function rememberConversation(id: string) {
+    conversationId = id;
+    try {
+      if (id) localStorage.setItem(convStorageKey, id);
+      else localStorage.removeItem(convStorageKey);
+    } catch {
+      // Ignore storage errors.
+    }
+  }
+
+  async function loadMeta() {
+    metaState = 'loading';
+    metaError = '';
+    try {
+      const res = await fetch('/api/meta', { headers: { Accept: 'application/json' } });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      meta = (await res.json()) as Meta;
+      metaState = 'ready';
+    } catch {
+      metaState = 'error';
+      metaError = '目前無法載入對話服務狀態，請稍後再試。';
+    }
+  }
+
+  function loginHref(): string {
+    const base = meta?.login_url || '/account/login';
+    if (base.includes('next=')) return base;
+    const sep = base.includes('?') ? '&' : '?';
+    return `${base}${sep}next=${encodeURIComponent('/chat')}`;
+  }
+
+  function describeError(code: string, fallback: string, retryAfter?: number): string {
+    switch (code) {
+      case 'login_required':
+        return '這個對話空間需要登入會員帳號才能繼續，請登入後再試。';
+      case 'auth_unavailable':
+        return '帳號驗證服務暫時無法使用，請稍後重試或聯絡管理員。';
+      case 'rate_limited':
+        return retryAfter
+          ? `請求過於頻繁，請於 ${retryAfter} 秒後再試。`
+          : '請求過於頻繁，請稍候再試。';
+      case 'quota_exceeded':
+        return '今日免費詢問額度已用完，請明日再來或使用會員帳號。';
+      case 'busy':
+        return '伺服器目前同時處理較多請求，請稍後再試。';
+      case 'timeout':
+        return '查詢或模型推演逾時，請簡化問題或分次發問後重試。';
+      case 'bad_request':
+        return fallback || '問題內容或格式不符，請檢查後重試。';
+      case 'too_many_images':
+        return '每次最多只能附上 2 張圖片。';
+      case 'image_too_large':
+        return '單張圖片大小不可超過 5 MB。';
+      case 'bad_image_type':
+      case 'bad_image':
+        return '圖片格式僅支援 JPG 或 PNG，請更換檔案後重試。';
+      case 'model_rejected':
+        return fallback || '模型無法處理這段文字或圖片內容，請調整描述後重試。';
+      case 'upstream_error':
+        return fallback || '推論服務暫時回應異常，請稍後重試。';
+      default:
+        return fallback || '發生未預期錯誤，請稍後再試。';
+    }
+  }
+
+  function isViewportNearBottom(): boolean {
+    if (!messagesViewport) return true;
+    const remaining =
+      messagesViewport.scrollHeight - messagesViewport.scrollTop - messagesViewport.clientHeight;
+    return remaining <= 140;
+  }
+
+  function scrollToBottom(behavior: ScrollBehavior = 'instant', force = false) {
+    if (!force && !isViewportNearBottom()) return;
+    void tick().then(() => {
+      if (!messagesViewport) return;
+      messagesViewport.scrollTo({
+        top: messagesViewport.scrollHeight,
+        behavior
+      });
+    });
+  }
+
+  function openPicker() {
+    if (!canSend || sending || attachments.length >= maxImages) return;
     fileInput?.click();
   }
 
-  async function onFilesSelected(event: Event) {
-    const input = event.currentTarget as HTMLInputElement;
-    await addFiles(Array.from(input.files ?? []));
-    input.value = '';
+  function onFilesSelected(e: Event) {
+    const target = e.currentTarget as HTMLInputElement;
+    if (target.files && target.files.length > 0) {
+      void addFiles(target.files);
+      target.value = '';
+    }
   }
 
-  async function onComposerPaste(event: ClipboardEvent) {
-    const files = Array.from(event.clipboardData?.items ?? [])
-      .filter((item) => item.kind === 'file')
-      .map((item) => item.getAsFile())
-      .filter((file): file is File => file !== null);
-    if (!files.length) return;
-    event.preventDefault();
-    await addFiles(files);
+  function onComposerPaste(e: ClipboardEvent) {
+    const items = e.clipboardData?.items;
+    if (!items) return;
+    const files: File[] = [];
+    for (const item of items) {
+      if (item.kind === 'file' && item.type.startsWith('image/')) {
+        const file = item.getAsFile();
+        if (file) files.push(file);
+      }
+    }
+    if (files.length > 0) {
+      e.preventDefault();
+      void addFiles(files);
+    }
   }
 
-  async function addFiles(files: File[]) {
-    attachError = '';
+  async function addFiles(files: FileList | File[]) {
+    attachmentError = '';
     for (const file of files) {
       if (attachments.length >= maxImages) {
-        attachError = `最多只能附 ${maxImages} 張圖片。`;
+        attachmentError = `每次最多附上 ${maxImages} 張圖片。`;
         break;
       }
-      const mediaType = file.type === 'image/jpg' ? 'image/jpeg' : file.type;
-      if (mediaType !== 'image/jpeg' && mediaType !== 'image/png') {
-        attachError = '只支援 JPG／PNG 圖片。';
+      if (file.type !== 'image/jpeg' && file.type !== 'image/png') {
+        attachmentError = '僅支援 JPG 或 PNG 格式圖片。';
         continue;
       }
       if (file.size > maxImageBytes) {
-        attachError = '單張圖片不可超過 5 MB。';
+        attachmentError = '單張圖片不可超過 5 MB。';
         continue;
       }
-      const bytes = new Uint8Array(await file.arrayBuffer());
-      const data = bytesToBase64(bytes);
-      attachments.push({
-        id: nextAttachmentID++,
-        name: file.name || '圖片',
-        mediaType,
-        size: file.size,
-        data,
-        preview: `data:${mediaType};base64,${data}`
-      });
+      try {
+        const dataUrl = await readAsDataURL(file);
+        const comma = dataUrl.indexOf(',');
+        const b64 = comma >= 0 ? dataUrl.slice(comma + 1) : '';
+        if (!b64) {
+          attachmentError = '圖片讀取失敗，請換一張再試。';
+          continue;
+        }
+        attachments.push({
+          id: nextAttachmentId++,
+          name: file.name || 'image',
+          mediaType: file.type,
+          size: file.size,
+          data: b64,
+          preview: dataUrl
+        });
+      } catch {
+        attachmentError = '圖片讀取失敗，請重試。';
+      }
     }
   }
 
-  function bytesToBase64(bytes: Uint8Array): string {
-    const chunk = 0x8000;
-    let binary = '';
-    for (let i = 0; i < bytes.length; i += chunk) {
-      binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
-    }
-    return btoa(binary);
+  function readAsDataURL(file: File): Promise<string> {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ''));
+      reader.onerror = () => reject(reader.error || new Error('read failed'));
+      reader.readAsDataURL(file);
+    });
   }
 
   function removeAttachment(id: number) {
-    attachments = attachments.filter((attachment) => attachment.id !== id);
-    attachError = '';
-  }
-
-  function describeError(code: string, message: string, retryAfter?: number): string {
-    switch (code) {
-      case 'rate_limited':
-        return '請求太頻繁，請稍候再試。';
-      case 'quota_exceeded':
-        return retryAfter
-          ? `今日額度已用完，約 ${Math.ceil(retryAfter / 60)} 分鐘後或明日再試。`
-          : '今日額度已用完，請明日再試或登入取得更多額度。';
-      case 'busy':
-        return '服務忙碌中，請稍後再送出。';
-      case 'timeout':
-        return '這次查詢逾時了，請再試一次或把問題拆小。';
-      case 'login_required':
-        return '此功能需要登入後使用。';
-      case 'auth_unavailable':
-        return '登入狀態暫時無法確認，請重新整理或稍後再試。';
-      case 'bad_request':
-        return message || '送出的內容不完整，請調整後再試。';
-      case 'unsupported_media_type':
-        return '伺服器不接受這種圖片格式。';
-      case 'payload_too_large':
-      case 'request_too_large':
-        return '圖片太大，請縮小或減少張數。';
-      case 'too_many_images':
-        return '最多只能附 2 張圖片。';
-      case 'unsupported_image_type':
-        return '只支援 JPG／PNG 圖片。';
-      case 'image_too_large':
-        return '圖片太大（單張上限 5 MB、合計 10 MB）。';
-      case 'invalid_image':
-        return '圖片格式不正確，請換一張再試。';
-      default:
-        return message || '發生未預期的錯誤，請稍後再試。';
-    }
+    attachments = attachments.filter((item) => item.id !== id);
+    attachmentError = '';
   }
 
   async function sendMessage() {
     const text = input.trim();
     if ((!text && attachments.length === 0) || sending || metaState === 'loading') return;
-    const outgoingImages: AskImage[] = attachments.map((attachment) => ({
-      media_type: attachment.mediaType,
-      data: attachment.data
+    if (!canSend) {
+      pushMessage({
+        id: nextId++,
+        role: 'assistant',
+        text: '',
+        error: describeError('login_required', '')
+      });
+      return;
+    }
+
+    const picked = attachments.slice();
+    const outgoingImages: AskImage[] = picked.map((item) => ({
+      media_type: item.mediaType,
+      data: item.data
     }));
-    const previews = attachments.map((attachment) => attachment.preview);
+    const previewUrls = picked.map((item) => item.preview);
+
+    attachmentError = '';
     input = '';
     attachments = [];
-    attachError = '';
-    sending = true;
-    const userMessage = pushMessage('user', text);
-    if (previews.length) userMessage.images = previews;
-    const answer = pushMessage('assistant');
-    inFlight = new AbortController();
 
+    pushMessage({
+      id: nextId++,
+      role: 'user',
+      text,
+      images: previewUrls.length ? previewUrls : undefined
+    });
+
+    await streamAsk(text, outgoingImages);
+  }
+
+  async function retryMessage(msg: ChatMessage) {
+    if (!msg.prompt && !msg.retryImages?.length) return;
+    if (sending) return;
+    const promptText = msg.prompt ?? '';
+    const retryImgs = msg.retryImages ?? [];
+    const last = messages[messages.length - 1];
+    if (last && last.id === msg.id) {
+      // Reuse the failed assistant slot in place so retries do not stack orphaned assistant turns.
+      await streamAsk(promptText, retryImgs, msg);
+      return;
+    }
+    msg.error = undefined;
+    pushMessage({
+      id: nextId++,
+      role: 'user',
+      text: promptText,
+      images: retryImgs.map((img) => `data:${img.media_type};base64,${img.data}`)
+    });
+    await streamAsk(promptText, retryImgs);
+  }
+
+  async function streamAsk(text: string, outgoingImages: AskImage[], reuseAnswer?: ChatMessage) {
+    sending = true;
+    const wasNewConv = pendingNewConversation;
+    pendingNewConversation = false;
+
+    let answer: ChatMessage;
+    if (reuseAnswer) {
+      reuseAnswer.text = '';
+      reuseAnswer.streamTrace = undefined;
+      reuseAnswer.cards = undefined;
+      reuseAnswer.error = undefined;
+      reuseAnswer.stopped = false;
+      reuseAnswer.status = '連線並確認提問條件…';
+      reuseAnswer.prompt = text;
+      reuseAnswer.retryImages = outgoingImages.length ? outgoingImages : undefined;
+      answer = reuseAnswer;
+    } else {
+      answer = pushMessage({
+        id: nextId++,
+        role: 'assistant',
+        text: '',
+        status: '連線並確認提問條件…',
+        prompt: text,
+        retryImages: outgoingImages.length ? outgoingImages : undefined
+      });
+    }
+    streamingMessageId = answer.id;
+    scrollToBottom('smooth', true);
+
+    abortController = new AbortController();
     try {
       const body: Record<string, unknown> = { message: text };
-      if (conversationId) body.conversation_id = conversationId;
+      if (wasNewConv) {
+        body.new_conversation = true;
+      } else if (conversationId) {
+        body.conversation_id = conversationId;
+      }
       if (outgoingImages.length) body.images = outgoingImages;
+
       const res = await fetch('/api/ask', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'text/event-stream'
+        },
         body: JSON.stringify(body),
-        signal: inFlight.signal
+        signal: abortController.signal
       });
 
-      if (!res.ok) {
-        const err = (await res.json().catch(() => ({}))) as Partial<AskError>;
-        answer.error = describeError(err.code ?? '', err.message ?? '', err.retry_after);
-        return;
-      }
-
-      const contentType = res.headers.get('content-type') ?? '';
+      const contentType = res.headers.get('content-type') || '';
       if (contentType.includes('text/event-stream') && res.body) {
         const completed = await readSSE(res.body, answer);
         if (!completed && !answer.error) {
           answer.error = '連線中斷，沒有收到完整回覆，請重試。';
         }
       } else {
-        const done = (await res.json()) as AskDone;
-        applyDone(answer, done);
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || data.code) {
+          answer.error = describeError(
+            data.code || '',
+            data.message || `HTTP ${res.status}`,
+            data.retry_after
+          );
+          if (data.code === 'login_required' && meta) meta.login_required = true;
+        } else {
+          applyDone(answer, data as AskDone);
+        }
       }
-    } catch (error) {
-      if (error instanceof DOMException && error.name === 'AbortError') {
+    } catch (err) {
+      if ((err as Error).name === 'AbortError') {
         answer.stopped = true;
-        if (!answer.text) answer.text = '已停止。';
+        if (!answer.text.trim()) answer.text = '（已停止產生）';
       } else {
-        answer.error = '無法連線到對話服務，請檢查網路後再試。';
+        answer.error = '網路連線異常，請確認網路狀態後重試。';
       }
     } finally {
-      sending = false;
-      inFlight = null;
       answer.status = undefined;
-      if (!answer.text && !answer.error) answer.text = '（沒有收到回覆）';
-      scrollToBottom();
-      composer?.focus();
+      streamingMessageId = null;
+      sending = false;
+      abortController = null;
+      if (!conversationId && wasNewConv) {
+        // Keep the new-conversation flag intact until the server actually issues a conversation id.
+        pendingNewConversation = true;
+      }
+      scrollToBottom('instant', true);
     }
   }
 
-  async function readSSE(body: ReadableStream<Uint8Array>, answer: ChatMessage): Promise<boolean> {
-    const reader = body.getReader();
+  async function readSSE(stream: ReadableStream<Uint8Array>, answer: ChatMessage): Promise<boolean> {
+    const reader = stream.getReader();
     const decoder = new TextDecoder();
     let buffer = '';
     let completed = false;
-    for (;;) {
-      const { done, value } = await reader.read();
+
+    while (true) {
+      const { value, done } = await reader.read();
       if (done) break;
       buffer += decoder.decode(value, { stream: true });
-      let boundary = buffer.indexOf('\n\n');
-      while (boundary >= 0) {
-        const chunk = buffer.slice(0, boundary);
-        buffer = buffer.slice(boundary + 2);
-        completed = handleEvent(chunk, answer) || completed;
-        boundary = buffer.indexOf('\n\n');
+
+      let sep: number;
+      while ((sep = buffer.indexOf('\n\n')) !== -1) {
+        const frame = buffer.slice(0, sep);
+        buffer = buffer.slice(sep + 2);
+        if (handleFrame(frame, answer)) completed = true;
       }
     }
-    if (buffer.trim()) completed = handleEvent(buffer, answer) || completed;
+    if (buffer.trim() && handleFrame(buffer, answer)) {
+      completed = true;
+    }
     return completed;
   }
 
-  function handleEvent(chunk: string, answer: ChatMessage): boolean {
+  function handleFrame(frame: string, answer: ChatMessage): boolean {
     let event = 'message';
     const dataLines: string[] = [];
-    for (const rawLine of chunk.split('\n')) {
-      const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
-      if (!line || line.startsWith(':')) continue;
+    for (const rawLine of frame.split('\n')) {
+      const line = rawLine.replace(/\r$/, '');
+      if (line.startsWith(':')) continue;
       if (line.startsWith('event:')) event = line.slice(6).trim();
       else if (line.startsWith('data:')) dataLines.push(line.slice(5).trimStart());
     }
-    if (!dataLines.length) return false;
-    let data: Record<string, unknown>;
+    if (dataLines.length === 0) return false;
     try {
-      data = JSON.parse(dataLines.join('\n')) as Record<string, unknown>;
+      const payload = JSON.parse(dataLines.join('\n'));
+      return handleEvent(event, payload, answer);
     } catch {
       return false;
     }
-    if (event === 'delta') {
-      const t = data.t;
-      if (typeof t === 'string' && t) {
-        answer.status = undefined;
-        answer.text += t;
-        scrollToBottom();
-      }
+  }
+
+  function handleEvent(event: string, data: Record<string, unknown>, answer: ChatMessage): boolean {
+    if (event === 'delta' && typeof data.t === 'string') {
+      answer.status = undefined;
+      answer.text += data.t;
+      scrollToBottom();
       return false;
     }
-    if (event === 'status') {
-      const t = data.t;
-      if (typeof t === 'string' && t) answer.status = t;
+    if (event === 'status' && typeof data.t === 'string') {
+      answer.status = data.t;
+      scrollToBottom();
+      return false;
+    }
+    if (event === 'image' && typeof data.data === 'string' && data.data.length > 0) {
+      const mime = typeof data.mime === 'string' && data.mime ? data.mime : 'image/png';
+      const name = typeof data.name === 'string' && data.name ? data.name : 'card.png';
+      const card: GeneratedCard = { mime, name, src: `data:${mime};base64,${data.data}` };
+      answer.cards = answer.cards ? [...answer.cards, card] : [card];
+      scrollToBottom();
       return false;
     }
     if (event === 'done') {
@@ -387,33 +558,349 @@
         typeof data.message === 'string' ? data.message : '',
         typeof data.retry_after === 'number' ? data.retry_after : undefined
       );
+      if (data.code === 'login_required' && meta) meta.login_required = true;
+      return true;
     }
     return false;
   }
 
   function applyDone(answer: ChatMessage, done: AskDone) {
+    answer.status = undefined;
+    const prev = answer.text.trim();
+    const nextReply = (done.reply || '').trim();
+    if (prev && nextReply && prev !== nextReply) {
+      // Preserve intermediate streaming trace if the server replaced it with a curated summary.
+      const prefix = prev.slice(0, Math.min(48, prev.length));
+      if (!nextReply.startsWith(prefix)) {
+        answer.streamTrace = prev;
+      }
+    }
     if (done.reply) answer.text = done.reply;
     if (done.conversation_id) rememberConversation(done.conversation_id);
     if (done.requests_left_today !== null) requestsLeft = done.requests_left_today;
     if (meta && done.logged_in !== meta.logged_in) meta.logged_in = done.logged_in;
+    const wasArchived = conversationArchived;
+    conversationArchived = false;
     scrollToBottom();
+    void loadConversations({ silent: true });
+    if (wasArchived || archivedHistoryState === 'ready' || historyTab === 'archived') {
+      void loadArchivedConversations({ silent: true });
+    }
   }
 
   function stopStreaming() {
-    inFlight?.abort();
+    abortController?.abort();
+  }
+
+  function toggleHistory() {
+    historyOpen = !historyOpen;
+    if (!historyOpen) return;
+    if (historyTab === 'archived') {
+      if (archivedHistoryState === 'idle' || archivedHistoryState === 'error') {
+        void loadArchivedConversations();
+      }
+    } else if (historyState === 'idle' || historyState === 'error') {
+      void loadConversations();
+    }
+  }
+
+  function closeHistory() {
+    historyOpen = false;
+    document.getElementById('history-toggle-btn')?.focus();
+  }
+
+  function switchHistoryTab(nextTab: 'active' | 'archived') {
+    historyTab = nextTab;
+    historyActionError = '';
+    if (nextTab === 'archived') {
+      if (archivedHistoryState === 'idle' || archivedHistoryState === 'error') {
+        void loadArchivedConversations();
+      }
+    } else if (historyState === 'idle' || historyState === 'error') {
+      void loadConversations();
+    }
+  }
+
+  async function loadConversations(opts?: { silent?: boolean }) {
+    const silent = Boolean(opts?.silent);
+    if (!silent) {
+      historyState = 'loading';
+      historyError = '';
+    }
+    try {
+      const res = await fetch('/api/conversations', {
+        headers: { Accept: 'application/json' }
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      conversations = normalizeConversations(data);
+      historyState = 'ready';
+      historyError = '';
+    } catch {
+      if (!silent || historyState !== 'ready') {
+        historyState = 'error';
+        historyError = '無法載入歷史對話清單，請稍後重試。';
+      }
+    }
+  }
+
+  async function loadArchivedConversations(opts?: { silent?: boolean }) {
+    const silent = Boolean(opts?.silent);
+    if (!silent) {
+      archivedHistoryState = 'loading';
+      archivedHistoryError = '';
+    }
+    try {
+      const res = await fetch('/api/conversations?archived=true', {
+        headers: { Accept: 'application/json' }
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      archivedConversations = normalizeConversations(data);
+      archivedHistoryState = 'ready';
+      archivedHistoryError = '';
+    } catch {
+      if (!silent || archivedHistoryState !== 'ready') {
+        archivedHistoryState = 'error';
+        archivedHistoryError = '無法載入已封存對話清單，請稍後重試。';
+      }
+    }
+  }
+
+  async function fetchConversationDetail(id: string, opts?: { silentNotFound?: boolean }) {
+    if (!id) return;
+    abortController?.abort();
+    detailAbortController?.abort();
+    const controller = new AbortController();
+    detailAbortController = controller;
+
+    sending = false;
+    streamingMessageId = null;
+    loadingConversationId = id;
+    conversationLoadError = '';
+    failedConversationId = '';
+    if (!opts?.silentNotFound) historyNotice = '';
+    attachmentError = '';
+    attachments = [];
+
+    try {
+      const res = await fetch(`/api/conversations/${encodeURIComponent(id)}`, {
+        headers: { Accept: 'application/json' },
+        signal: controller.signal
+      });
+      if (res.status === 404) {
+        conversations = conversations.filter((item) => item.id !== id);
+        archivedConversations = archivedConversations.filter((item) => item.id !== id);
+        messages = [];
+        conversationArchived = false;
+        rememberConversation('');
+        if (!opts?.silentNotFound) {
+          pendingNewConversation = true;
+          historyNotice = '該歷史對話已不存在，已為你切換為新對話。';
+          tab = 'chat';
+        }
+        return;
+      }
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      if (detailAbortController !== controller) return;
+
+      const mapped = mapConversationMessages(data?.messages, nextId);
+      messages = mapped.messages;
+      nextId = mapped.nextId;
+      conversationArchived = typeof data?.archived_at === 'string' && data.archived_at.length > 0;
+      confirmingBannerDelete = false;
+      rememberConversation(typeof data?.id === 'string' && data.id ? data.id : id);
+      pendingNewConversation = false;
+      tab = 'chat';
+      scrollToBottom('instant', true);
+    } catch (err) {
+      if ((err as Error).name === 'AbortError') return;
+      if (opts?.silentNotFound) {
+        rememberConversation('');
+      } else {
+        conversationLoadError = '無法載入這筆歷史對話，請重試。';
+        failedConversationId = id;
+      }
+    } finally {
+      if (detailAbortController === controller) {
+        loadingConversationId = '';
+        detailAbortController = null;
+      }
+    }
+  }
+
+  async function selectConversation(id: string) {
+    if (!id) return;
+    if (typeof window !== 'undefined' && window.matchMedia('(max-width: 1023px)').matches) {
+      historyOpen = false;
+    }
+    await fetchConversationDetail(id);
+  }
+
+  function conversationLabel(id: string): string {
+    const found =
+      conversations.find((item) => item.id === id) ||
+      archivedConversations.find((item) => item.id === id);
+    return found?.title || '這筆對話';
+  }
+
+  async function archiveConversation(id: string, archived: boolean) {
+    if (!id || mutatingConversationId) return;
+    mutatingConversationId = id;
+    historyActionError = '';
+    const label = conversationLabel(id);
+    try {
+      const res = await fetch(`/api/conversations/${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json'
+        },
+        body: JSON.stringify({ archived })
+      });
+      if (res.status === 404) {
+        conversations = conversations.filter((item) => item.id !== id);
+        archivedConversations = archivedConversations.filter((item) => item.id !== id);
+        if (conversationId === id) {
+          startNewConversation();
+        }
+        historyNotice = '該歷史對話已不存在，清單已更新。';
+        return;
+      }
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        historyActionError = describeError(data.code || '', data.message || `HTTP ${res.status}`, data.retry_after);
+        return;
+      }
+      if (archived) {
+        conversations = conversations.filter((item) => item.id !== id);
+        if (conversationId === id) {
+          abortController?.abort();
+          sending = false;
+          streamingMessageId = null;
+          messages = [];
+          attachments = [];
+          attachmentError = '';
+          conversationArchived = false;
+          confirmingBannerDelete = false;
+          rememberConversation('');
+          pendingNewConversation = true;
+          historyNotice = `已封存對話「${label}」，可於歷史記錄的「已封存」分頁找回。`;
+        }
+        void loadArchivedConversations({ silent: true });
+      } else {
+        archivedConversations = archivedConversations.filter((item) => item.id !== id);
+        if (conversationId === id) {
+          conversationArchived = false;
+          confirmingBannerDelete = false;
+          historyNotice = `已將對話「${label}」移回使用中清單。`;
+        }
+        void loadConversations({ silent: true });
+      }
+    } catch {
+      historyActionError = '目前無法更新封存狀態，請檢查網路連線後重試。';
+    } finally {
+      mutatingConversationId = '';
+    }
+  }
+
+  async function deleteConversation(id: string) {
+    if (!id || mutatingConversationId) return;
+    mutatingConversationId = id;
+    historyActionError = '';
+    const label = conversationLabel(id);
+    try {
+      const res = await fetch(`/api/conversations/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+        headers: { Accept: 'application/json' }
+      });
+      if (!res.ok && res.status !== 404) {
+        const data = await res.json().catch(() => ({}));
+        historyActionError = describeError(data.code || '', data.message || `HTTP ${res.status}`, data.retry_after);
+        return;
+      }
+      conversations = conversations.filter((item) => item.id !== id);
+      archivedConversations = archivedConversations.filter((item) => item.id !== id);
+      if (conversationId === id) {
+        abortController?.abort();
+        sending = false;
+        streamingMessageId = null;
+        messages = [];
+        attachments = [];
+        attachmentError = '';
+        conversationArchived = false;
+        rememberConversation('');
+        pendingNewConversation = true;
+      }
+      historyNotice = res.status === 404 ? '該歷史對話已不存在，清單已更新。' : `已刪除對話「${label}」。`;
+    } catch {
+      historyActionError = '目前無法刪除對話，請檢查網路連線後重試。';
+    } finally {
+      mutatingConversationId = '';
+    }
   }
 
   function startNewConversation() {
-    if (sending) return;
-    rememberConversation(null);
+    abortController?.abort();
+    detailAbortController?.abort();
+    loadingConversationId = '';
+    conversationLoadError = '';
+    failedConversationId = '';
+    historyNotice = '';
+    historyActionError = '';
+    sending = false;
+    streamingMessageId = null;
+    conversationArchived = false;
+    confirmingBannerDelete = false;
     messages = [];
-    requestsLeft = null;
-    composer?.focus();
+    attachments = [];
+    attachmentError = '';
+    rememberConversation('');
+    pendingNewConversation = true;
+    if (typeof window !== 'undefined' && window.matchMedia('(max-width: 1023px)').matches) {
+      historyOpen = false;
+    }
+    composerTextarea?.focus();
   }
 
   function useSuggestion(text: string) {
+    if (sending) return;
+    tab = 'chat';
     input = text;
-    composer?.focus();
+    if (canSend) {
+      void sendMessage();
+    } else {
+      composerTextarea?.focus();
+    }
+  }
+
+  async function copyReply(msg: ChatMessage) {
+    if (!msg.text) return;
+    try {
+      await navigator.clipboard.writeText(msg.text);
+      copiedMessageId = msg.id;
+      clearTimeout(copyTimer);
+      copyTimer = setTimeout(() => {
+        copiedMessageId = null;
+      }, 1800);
+    } catch {
+      // Clipboard unavailable; reply text stays selectable.
+    }
+  }
+
+  function handleKeydown(e: KeyboardEvent) {
+    if (e.key === 'Enter' && !e.shiftKey && !isComposing && !e.isComposing) {
+      e.preventDefault();
+      void sendMessage();
+    }
+  }
+
+  function selectTool(tool: ToolInfo) {
+    selectedTool = tool;
+    toolOutput = '';
+    toolError = '';
+    toolArgs = '{}';
   }
 
   async function openTools() {
@@ -423,63 +910,54 @@
     toolsError = '';
     try {
       const res = await fetch('/api/tools', { headers: { Accept: 'application/json' } });
-      if (!res.ok) throw new Error(String(res.status));
-      const data = (await res.json()) as { tools: ToolInfo[] };
-      tools = data.tools ?? [];
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      tools = Array.isArray(data.tools) ? data.tools : [];
       toolsState = 'ready';
       if (tools.length && !selectedTool) selectTool(tools[0]);
     } catch {
       toolsState = 'error';
-      toolsError = '工具清單暫時無法載入，請確認服務已啟動後再試。';
+      toolsError = '目前無法載入工具清單，請稍後再試。';
     }
-  }
-
-  function selectTool(tool: ToolInfo) {
-    selectedTool = tool;
-    toolArgs = '{}';
-    toolOutput = '';
-    toolError = '';
   }
 
   async function runTool() {
     if (!selectedTool || toolRunning) return;
     toolError = '';
     toolOutput = '';
-    let parsed: unknown;
+    let parsed: Record<string, unknown>;
     try {
-      parsed = JSON.parse(toolArgs || '{}');
+      parsed = toolArgs.trim() ? JSON.parse(toolArgs) : {};
+      if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+        throw new Error('not object');
+      }
     } catch {
-      toolError = '參數不是合法的 JSON，請修正後再執行。';
+      toolError = '參數必須是合法的 JSON 物件，例如 {"keyword":"巴龍"}。';
       return;
     }
-    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
-      toolError = '參數必須是 JSON 物件（例如 {"stage":"立志登塔"}）。';
-      return;
-    }
+
     toolRunning = true;
     try {
       const res = await fetch('/api/tool', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ name: selectedTool.name, arguments: parsed })
       });
-      const data = (await res.json().catch(() => ({}))) as {
-        ok?: boolean;
-        output?: unknown;
-        error?: string;
-        code?: string;
-        message?: string;
-        retry_after?: number;
-        requests_left_today?: number;
-      };
-      if (typeof data.requests_left_today === 'number') requestsLeft = data.requests_left_today;
-      if (res.ok && data.ok) {
-        toolOutput = typeof data.output === 'string' ? data.output : JSON.stringify(data.output, null, 2);
+      const data = await res.json().catch(() => ({}));
+      if (typeof data.requests_left_today === 'number') {
+        requestsLeft = data.requests_left_today;
+      }
+      if (!res.ok || data.ok === false || data.code) {
+        toolError = describeError(
+          data.code || '',
+          data.error || data.message || `HTTP ${res.status}`,
+          data.retry_after
+        );
       } else {
-        toolError = describeError(data.code ?? 'internal', data.message ?? data.error ?? '', data.retry_after);
+        toolOutput = typeof data.output === 'string' ? data.output : JSON.stringify(data.output, null, 2);
       }
     } catch {
-      toolError = '無法連線到工具服務，請稍後再試。';
+      toolError = '網路連線異常，工具執行失敗。';
     } finally {
       toolRunning = false;
     }
@@ -487,489 +965,879 @@
 </script>
 
 <svelte:head>
-  <title>AI 對話｜tos-ai</title>
-  <meta
-    name="description"
-    content="直接用自然語言問神魔之塔攻略：敵技機制、解盾對策、關卡逐波與背包組隊，背後是 tos-ai 的 MCP 工具與每週更新的資料庫。"
-  />
+  <title>神魔 AI 對話 — tos-ai.app</title>
 </svelte:head>
 
-<main
-  id="main"
-  class="mx-auto flex min-h-[calc(100dvh-4rem)] w-full max-w-6xl flex-col px-4 pb-10 pt-6 sm:px-6"
->
-  <div class="mb-5 flex flex-wrap items-center justify-between gap-3">
-    <div class="flex min-w-0 items-center gap-3">
-      <BrandMark class="size-9" />
-      <div class="min-w-0">
-        <h1 class="text-xl font-semibold tracking-tight">神魔 AI 對話</h1>
-        <p class="mt-0.5 text-sm text-muted-foreground">
-          問敵技、求解盾、看關卡波次，或查你的背包能出什麼隊。
-        </p>
-      </div>
-    </div>
-    <div class="flex items-center gap-2">
-      {#if meta?.logged_in}
-        <a
-          href={accountURL}
-          class="inline-flex min-h-9 items-center rounded-full border border-border px-3 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
-        >
-          @{meta.display_name ?? '已登入'}
-        </a>
-      {:else}
-        <a href={loginURL} class={buttonVariants({ variant: 'outline', size: 'sm', class: 'min-h-9 gap-1.5' })}>
-          <LogIn class="size-3.5" aria-hidden="true" />
-          登入
-        </a>
-      {/if}
-      <button
-        type="button"
-        class={buttonVariants({ variant: 'ghost', size: 'sm', class: 'min-h-9 gap-1.5' })}
-        onclick={startNewConversation}
-        disabled={sending}
-      >
-        <Plus class="size-4" aria-hidden="true" />
-        新對話
-      </button>
-    </div>
-  </div>
-
-  <div
-    class="mb-4 inline-flex items-center gap-1 rounded-full border border-border bg-card p-1"
-    role="tablist"
-    aria-label="對話模式"
-  >
-    <button
-      type="button"
-      role="tab"
-      id="tab-chat"
-      aria-controls="panel-chat"
-      aria-selected={tab === 'chat'}
-      class="inline-flex min-h-9 items-center gap-1.5 rounded-full px-3.5 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 {tab ===
-      'chat'
-        ? 'bg-primary text-primary-foreground'
-        : 'text-muted-foreground hover:bg-accent hover:text-foreground'}"
-      onclick={() => (tab = 'chat')}
-    >
-      <MessageSquare class="size-4" aria-hidden="true" />
-      對話
-    </button>
-    {#if meta?.logged_in || meta?.allow_anonymous_playground}
-      <button
-        type="button"
-        role="tab"
-        id="tab-tools"
-        aria-controls="panel-tools"
-        aria-selected={tab === 'tools'}
-        class="inline-flex min-h-9 items-center gap-1.5 rounded-full px-3.5 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 {tab ===
-        'tools'
-          ? 'bg-primary text-primary-foreground'
-          : 'text-muted-foreground hover:bg-accent hover:text-foreground'}"
-        onclick={openTools}
-      >
-        <Wrench class="size-4" aria-hidden="true" />
-        工具遊樂場
-      </button>
-    {/if}
-  </div>
-
-  {#if metaState === 'offline'}
-    <div
-      class="mb-4 flex items-start gap-2.5 rounded-[10px] border border-warning/40 bg-warning/10 px-3.5 py-3 text-sm text-foreground"
-      role="status"
-    >
-      <CircleAlert class="mt-0.5 size-4 shrink-0 text-warning" aria-hidden="true" />
-      <p>
-        對話服務尚未連線（<span class="font-mono text-xs">/api/*</span>
-        還沒接上）。你仍可以瀏覽介面；服務上線後重新整理即可使用。
-      </p>
-    </div>
-  {/if}
-
-  {#if tab === 'chat'}
-    <div
-      id="panel-chat"
-      role="tabpanel"
-      aria-labelledby="tab-chat"
-      class="flex min-h-[420px] flex-1 flex-col overflow-hidden rounded-xl border border-border bg-card shadow-sm"
-    >
-      <div
-        class="flex items-center justify-between gap-3 border-b border-border px-4 py-2 text-xs text-muted-foreground"
-      >
-        <span class="inline-flex items-center gap-1.5">
-          <Sparkles class="size-3.5 text-primary-text" aria-hidden="true" />
-          {meta?.logged_in ? '會員模式' : '訪客模式'}
-          {#if requestsLeft !== null}
-            <span aria-hidden="true">·</span>
-            <span>今日剩餘 {requestsLeft} 次</span>
+<div id="main" class="chat-shell flex h-[calc(100dvh-4rem)] min-h-[520px] flex-col bg-background text-foreground">
+  <!-- Compact Operate Header (no duplicate BrandMark; global Navbar holds the sole logo) -->
+  <header class="shrink-0 border-b border-border/80 bg-background/88 backdrop-blur-md">
+    <div class="mx-auto flex w-full max-w-[1160px] flex-wrap items-center justify-between gap-2 px-3 py-2 sm:px-5">
+      <div class="flex min-w-0 items-center gap-2.5 sm:gap-3">
+        <div class="flex min-w-0 items-center gap-2">
+          <span
+            class="inline-block size-2 shrink-0 rounded-full transition-colors {metaState === 'error'
+              ? 'bg-destructive'
+              : sending
+                ? 'bg-primary shadow-[0_0_8px_rgba(79,70,229,0.75)] motion-safe:animate-pulse'
+                : 'bg-emerald-500'}"
+            aria-hidden="true"
+          ></span>
+          <h1 class="truncate text-sm font-semibold tracking-tight text-foreground sm:text-base">
+            神魔 AI 對話
+          </h1>
+          {#if metaState === 'ready' && meta}
+            {#if meta.logged_in}
+              <span class="hidden rounded-full border border-emerald-500/25 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300 sm:inline-flex">
+                會員{meta.display_name ? ` · ${meta.display_name}` : ''}
+              </span>
+            {:else if meta.allow_anonymous}
+              <span class="hidden rounded-full border border-border bg-muted/60 px-2 py-0.5 text-[11px] font-medium text-muted-foreground sm:inline-flex">
+                匿名體驗
+              </span>
+            {/if}
           {/if}
-        </span>
-        {#if conversationId}
-          <span class="truncate font-mono text-[0.7rem] opacity-70" title={conversationId}>
-            對話 {conversationId.slice(0, 8)}
+        </div>
+
+        <div
+          role="tablist"
+          aria-label="聊天工作區切換"
+          class="inline-flex items-center rounded-xl border border-border bg-muted/45 p-0.5"
+        >
+          <button
+            type="button"
+            role="tab"
+            id="tab-chat"
+            aria-selected={tab === 'chat'}
+            aria-controls="panel-chat"
+            onclick={() => (tab = 'chat')}
+            class="inline-flex min-h-10 items-center gap-1.5 rounded-[10px] px-3 text-xs font-medium transition-colors sm:text-[13px] {tab === 'chat'
+              ? 'bg-card text-foreground shadow-xs dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]'
+              : 'text-muted-foreground hover:text-foreground'}"
+          >
+            <MessageSquare class="size-3.5 shrink-0" />
+            <span>對話</span>
+          </button>
+
+          {#if canUseTools}
+            <button
+              type="button"
+              role="tab"
+              id="tab-tools"
+              aria-selected={tab === 'tools'}
+              aria-controls="panel-tools"
+              onclick={openTools}
+              class="inline-flex min-h-10 items-center gap-1.5 rounded-[10px] px-3 text-xs font-medium transition-colors sm:text-[13px] {tab === 'tools'
+                ? 'bg-card text-foreground shadow-xs dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]'
+                : 'text-muted-foreground hover:text-foreground'}"
+            >
+              <Wrench class="size-3.5 shrink-0" />
+              <span>工具遊樂場</span>
+            </button>
+          {/if}
+        </div>
+      </div>
+
+      <div class="flex items-center gap-2">
+        {#if requestsLeft !== null}
+          <span
+            class="inline-flex min-h-9 items-center rounded-lg border border-border/80 bg-card/70 px-2.5 text-xs tabular-nums text-muted-foreground"
+            title="今日剩餘可用查詢次數"
+          >
+            今日剩餘 <strong class="mx-1 font-semibold text-foreground">{requestsLeft}</strong> 次
           </span>
         {/if}
-      </div>
 
-      <div
-        class="flex-1 overflow-y-auto px-4 py-5 sm:px-5"
-        bind:this={scroller}
-        role="log"
-        aria-live="polite"
-        aria-label="對話訊息"
-      >
-        {#if messages.length === 0}
-          <div class="mx-auto flex h-full max-w-lg flex-col items-center justify-center text-center">
-            <div class="mb-4 flex size-12 items-center justify-center rounded-xl bg-primary/10">
-              <Sparkles class="size-6 text-primary-text" aria-hidden="true" />
-            </div>
-            <p class="text-base font-semibold">今天想查哪一關？</p>
-            <p class="mt-1 max-w-sm text-sm text-muted-foreground">
-              描述你的問題就好——AI 會自己挑工具查圖鑑、敵技、解盾與你的背包。
-            </p>
-            <div class="mt-5 flex w-full flex-col gap-2">
-              {#each suggestions as suggestion (suggestion)}
-                <button
-                  type="button"
-                  class="rounded-lg border border-border bg-background px-3.5 py-2.5 text-left text-sm text-foreground transition-colors hover:border-primary/40 hover:bg-accent focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
-                  onclick={() => useSuggestion(suggestion)}
-                >
-                  {suggestion}
-                </button>
-              {/each}
-            </div>
-          </div>
-        {:else}
-          <div class="mx-auto flex max-w-3xl flex-col gap-4">
-            {#each messages as message (message.id)}
-              {#if message.role === 'user'}
-                <div class="flex justify-end">
-                  <div
-                    class="max-w-[88%] rounded-2xl rounded-br-md bg-primary px-3.5 py-2.5 text-sm leading-relaxed text-primary-foreground"
-                  >
-                    {#if message.images?.length}
-                      <div class="mb-1.5 flex flex-wrap justify-end gap-1.5">
-                        {#each message.images as src (src)}
-                          <img
-                            {src}
-                            alt="附圖"
-                            class="max-h-44 rounded-lg border border-primary-foreground/25 object-contain"
-                          />
-                        {/each}
-                      </div>
-                    {/if}
-                    <div class="whitespace-pre-wrap break-words">{message.text}</div>
-                  </div>
-                </div>
-              {:else}
-                <div class="flex items-start gap-2.5">
-                  <div class="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-lg bg-primary/10">
-                    <Sparkles class="size-3.5 text-primary-text" aria-hidden="true" />
-                  </div>
-                  <div class="min-w-0 max-w-[88%]">
-                    <div
-                      class="whitespace-pre-wrap break-words rounded-2xl rounded-bl-md border border-border bg-background px-3.5 py-2.5 text-sm leading-relaxed"
-                    >
-                      {#if message.text}<div class="whitespace-pre-wrap break-words">{message.text}</div>{/if}
-                      {#if sending && (message.status || !message.text)}
-                        <div
-                          class="{message.text ? 'mt-1.5 ' : ''}inline-flex items-center gap-1.5 text-xs text-muted-foreground"
-                        >
-                          <LoaderCircle class="size-3.5 animate-spin" aria-hidden="true" />
-                          {message.status ?? '查詢中…'}
-                        </div>
-                      {/if}
-                    </div>
-                    {#if message.stopped}
-                      <p class="mt-1 text-xs text-muted-foreground">已停止產生。</p>
-                    {/if}
-                    {#if message.error}
-                      <div
-                        class="mt-1.5 flex items-start gap-2 rounded-[10px] border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive"
-                        role="alert"
-                      >
-                        <CircleAlert class="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
-                        <span>
-                          {message.error}
-                          {#if message.error.includes('登入')}
-                            <a class="underline underline-offset-2" href={loginURL}>前往登入</a>
-                          {/if}
-                        </span>
-                      </div>
-                    {/if}
-                  </div>
-                </div>
-              {/if}
-            {/each}
-          </div>
+        {#if meta && !meta.logged_in}
+          <a
+            href={loginHref()}
+            class={buttonVariants({
+              variant: 'outline',
+              size: 'sm'
+            }) + ' min-h-11 gap-1.5 px-3 text-xs'}
+          >
+            <LogIn class="size-3.5 shrink-0" />
+            <span>登入</span>
+          </a>
+        {/if}
+
+        {#if tab === 'chat'}
+          <button
+            type="button"
+            id="history-toggle-btn"
+            aria-expanded={historyOpen}
+            aria-controls="history-panel"
+            onclick={toggleHistory}
+            class={buttonVariants({
+              variant: historyOpen ? 'secondary' : 'ghost',
+              size: 'sm'
+            }) + ' min-h-11 gap-1.5 px-3 text-xs focus-visible:ring-2 focus-visible:ring-ring'}
+            title="展開或收合歷史對話"
+          >
+            <History class="size-4 shrink-0" />
+            <span>歷史對話</span>
+          </button>
+
+          <button
+            type="button"
+            onclick={startNewConversation}
+            disabled={messages.length === 0 && !conversationId && attachments.length === 0}
+            class={buttonVariants({
+              variant: 'ghost',
+              size: 'sm'
+            }) + ' min-h-11 gap-1.5 px-3 text-xs text-muted-foreground hover:text-foreground disabled:opacity-40'}
+            title="清空並開始新對話"
+          >
+            <Plus class="size-4 shrink-0" />
+            <span>新對話</span>
+          </button>
         {/if}
       </div>
+    </div>
+  </header>
 
-      <form
-        class="border-t border-border bg-card p-3 sm:p-4"
-        onsubmit={(event) => {
-          event.preventDefault();
-          void sendMessage();
-        }}
+  <!-- Main Operate Content -->
+  <div class="mx-auto flex min-h-0 w-full max-w-[1160px] flex-1 flex-col px-3 py-3 sm:px-5 sm:py-4">
+    <!-- Status Banners -->
+    {#if !online}
+      <div
+        role="status"
+        class="mb-3 flex shrink-0 items-center gap-2.5 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-800 dark:text-amber-200"
       >
-        <div class="mx-auto max-w-3xl">
-          {#if attachments.length || attachError}
-            <div class="mb-2 flex flex-wrap items-center gap-2">
-              {#each attachments as attachment (attachment.id)}
-                <div class="relative">
-                  <img
-                    src={attachment.preview}
-                    alt={attachment.name}
-                    class="size-14 rounded-lg border border-border object-cover"
-                  />
-                  <button
-                    type="button"
-                    class="absolute -right-1.5 -top-1.5 flex size-5 items-center justify-center rounded-full border border-border bg-background text-muted-foreground shadow-sm transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
-                    onclick={() => removeAttachment(attachment.id)}
-                    aria-label="移除 {attachment.name}"
-                  >
-                    <X class="size-3" aria-hidden="true" />
-                  </button>
-                </div>
-              {/each}
-              {#if attachError}
-                <p class="text-xs text-destructive" role="alert">{attachError}</p>
-              {/if}
-            </div>
+        <CircleAlert class="size-4 shrink-0" />
+        <span>目前偵測不到網路連線，訊息暫時無法送出。</span>
+      </div>
+    {/if}
+
+    {#if meta?.auth_error}
+      <div
+        role="alert"
+        class="mb-3 flex shrink-0 items-start gap-2.5 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-800 dark:text-amber-200"
+      >
+        <CircleAlert class="mt-0.5 size-4 shrink-0" />
+        <span>帳號驗證暫時無法確認（{meta.auth_error}），目前以訪客身分瀏覽。</span>
+      </div>
+    {/if}
+
+    {#if metaState === 'error'}
+      <div
+        role="alert"
+        class="mb-3 flex shrink-0 flex-wrap items-center justify-between gap-3 rounded-xl border border-destructive/35 bg-destructive/10 px-4 py-3 text-sm text-destructive"
+      >
+        <span class="flex items-center gap-2">
+          <CircleAlert class="size-4 shrink-0" />
+          <span>{metaError}</span>
+        </span>
+        <button type="button" onclick={loadMeta} class={buttonVariants({ variant: 'outline', size: 'sm' }) + ' min-h-11'}>
+          重試連線
+        </button>
+      </div>
+    {:else if metaState === 'ready' && meta?.login_required}
+      <div
+        class="mb-3 flex shrink-0 flex-wrap items-center justify-between gap-3 rounded-xl border border-primary/30 bg-primary/10 px-4 py-3 text-sm"
+      >
+        <span class="text-foreground">此對話服務需要登入會員帳號才能發問與查詢背包。</span>
+        <a href={loginHref()} class={buttonVariants({ variant: 'default', size: 'sm' }) + ' min-h-11 gap-1.5'}>
+          <LogIn class="size-4" />
+          前往登入
+        </a>
+      </div>
+    {/if}
+
+    {#if historyNotice}
+      <div
+        role="status"
+        class="mb-3 flex shrink-0 items-center justify-between gap-2.5 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-800 dark:text-amber-200"
+      >
+        <span class="flex items-center gap-2">
+          <CircleAlert class="size-4 shrink-0" />
+          <span>{historyNotice}</span>
+        </span>
+        <button
+          type="button"
+          onclick={() => (historyNotice = '')}
+          aria-label="關閉提醒"
+          class="inline-flex size-8 shrink-0 items-center justify-center rounded-lg transition-colors hover:bg-amber-500/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <X class="size-3.5" />
+        </button>
+      </div>
+    {/if}
+
+    {#if conversationLoadError}
+      <div
+        role="alert"
+        class="mb-3 flex shrink-0 flex-wrap items-center justify-between gap-2.5 rounded-xl border border-destructive/35 bg-destructive/10 px-3.5 py-2.5 text-xs text-destructive"
+      >
+        <span class="flex items-center gap-2">
+          <CircleAlert class="size-4 shrink-0" />
+          <span>{conversationLoadError}</span>
+        </span>
+        <div class="flex items-center gap-2">
+          {#if failedConversationId}
+            <button
+              type="button"
+              onclick={() => selectConversation(failedConversationId)}
+              class="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-destructive/40 bg-background/80 px-3 text-xs font-medium text-destructive transition-colors hover:bg-destructive hover:text-destructive-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <RotateCcw class="size-3.5" />
+              <span>重試</span>
+            </button>
           {/if}
+          <button
+            type="button"
+            onclick={() => {
+              conversationLoadError = '';
+              failedConversationId = '';
+            }}
+            aria-label="關閉錯誤提示"
+            class="inline-flex size-9 items-center justify-center rounded-lg hover:bg-destructive/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <X class="size-3.5" />
+          </button>
+        </div>
+      </div>
+    {/if}
+
+    {#if tab === 'chat'}
+      <div class="flex min-h-0 flex-1 gap-4">
+        {#if historyOpen}
+          <!-- Desktop Left History Rail -->
+          <aside
+            id="history-panel"
+            class="hidden w-72 shrink-0 overflow-hidden rounded-2xl border border-border bg-card/85 shadow-sm lg:flex lg:flex-col"
+          >
+            <ConversationHistory
+              conversations={historyTab === 'archived' ? archivedConversations : conversations}
+              state={historyTab === 'archived' ? archivedHistoryState : historyState}
+              error={historyTab === 'archived' ? archivedHistoryError : historyError}
+              activeId={conversationId}
+              {loadingConversationId}
+              tab={historyTab}
+              archivedCount={archivedConversations.length}
+              mutatingId={mutatingConversationId}
+              actionError={historyActionError}
+              onDismissActionError={() => (historyActionError = '')}
+              onTabChange={switchHistoryTab}
+              onSelect={selectConversation}
+              onRetry={() =>
+                historyTab === 'archived' ? loadArchivedConversations() : loadConversations()}
+              onNewConversation={startNewConversation}
+              onArchive={archiveConversation}
+              onDelete={deleteConversation}
+            />
+          </aside>
+
+          <!-- Mobile History Drawer (unmounted when closed so it never covers composer) -->
           <div
-            class="flex items-end gap-2 rounded-xl border border-input bg-background p-1.5 focus-within:border-primary focus-within:ring-3 focus-within:ring-ring/20"
+            class="fixed inset-0 z-50 flex lg:hidden"
+            role="dialog"
+            aria-modal="true"
+            aria-label="歷史對話列表"
           >
             <button
               type="button"
-              class={buttonVariants({
-                size: 'icon',
-                variant: 'ghost',
-                class: 'size-10 rounded-lg text-muted-foreground'
-              })}
-              onclick={pickImages}
-              disabled={sending || metaState === 'offline' || attachments.length >= maxImages}
-              aria-label="附加圖片（最多 2 張 JPG／PNG）"
-              title="附加圖片（最多 2 張 JPG／PNG）"
-            >
-              <ImagePlus class="size-4" aria-hidden="true" />
-            </button>
-            <input
-              bind:this={fileInput}
-              type="file"
-              accept="image/jpeg,image/png,.jpg,.jpeg,.png"
-              multiple
-              class="sr-only"
-              tabindex="-1"
-              aria-hidden="true"
-              onchange={onFilesSelected}
-            />
-            <label class="sr-only" for="chat-input">輸入訊息</label>
-            <textarea
-              id="chat-input"
-              bind:this={composer}
-              bind:value={input}
-              rows="1"
-              maxlength={maxChars}
-              placeholder={metaState === 'offline' ? '對話服務尚未連線' : '問關卡、敵技、解盾或背包組隊…（可貼上 1–2 張圖片）'}
-              class="max-h-40 min-h-10 flex-1 resize-none bg-transparent px-2.5 py-2 text-sm leading-relaxed outline-none placeholder:text-muted-foreground disabled:opacity-60"
-              disabled={metaState === 'offline'}
-              onpaste={onComposerPaste}
-              onkeydown={(event) => {
-                if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
-                  event.preventDefault();
-                  void sendMessage();
-                }
-              }}
-            ></textarea>
-            {#if sending}
-              <button
-                type="button"
-                class={buttonVariants({ size: 'icon', variant: 'secondary', class: 'size-10 rounded-lg' })}
-                onclick={stopStreaming}
-                aria-label="停止產生"
-                title="停止產生"
-              >
-                <Square class="size-4" aria-hidden="true" />
-              </button>
-            {:else}
-              <button
-                type="submit"
-                class={buttonVariants({ size: 'icon', class: 'size-10 rounded-lg' })}
-                disabled={(!input.trim() && attachments.length === 0) || metaState === 'offline'}
-                aria-label="送出訊息"
-                title="送出訊息"
-              >
-                <ArrowUp class="size-4" aria-hidden="true" />
-              </button>
-            {/if}
-          </div>
-          <div class="mt-1.5 flex items-center justify-between px-1 text-[0.7rem] text-muted-foreground">
-            <span>Enter 送出 · Shift+Enter 換行 · 可附 2 張 JPG／PNG（或直接貼上）</span>
-            <span class="tabular-nums">{input.length}/{maxChars}</span>
-          </div>
-        </div>
-      </form>
-    </div>
-  {:else}
-    <div
-      id="panel-tools"
-      role="tabpanel"
-      aria-labelledby="tab-tools"
-      class="overflow-hidden rounded-xl border border-border bg-card shadow-sm"
-    >
-      {#if toolsState === 'loading'}
-        <div class="flex items-center justify-center gap-2 px-6 py-16 text-sm text-muted-foreground">
-          <LoaderCircle class="size-4 animate-spin" aria-hidden="true" />
-          載入工具清單…
-        </div>
-      {:else if toolsState === 'error'}
-        <div class="flex flex-col items-center gap-3 px-6 py-16 text-center">
-          <CircleAlert class="size-5 text-destructive" aria-hidden="true" />
-          <p class="text-sm text-muted-foreground">{toolsError}</p>
-          <button
-            type="button"
-            class={buttonVariants({ variant: 'outline', size: 'sm', class: 'gap-1.5' })}
-            onclick={() => {
-              toolsState = 'idle';
-              void openTools();
-            }}
-          >
-            <RotateCcw class="size-3.5" aria-hidden="true" />
-            重試
-          </button>
-        </div>
-      {:else if tools.length === 0}
-        <div class="flex flex-col items-center gap-2 px-6 py-16 text-center">
-          <Terminal class="size-5 text-muted-foreground" aria-hidden="true" />
-          <p class="text-sm text-muted-foreground">目前沒有可用的工具。</p>
-        </div>
-      {:else}
-        <div class="grid md:grid-cols-[280px_minmax(0,1fr)]">
-          <div class="border-b border-border md:border-b-0 md:border-r">
+              onclick={closeHistory}
+              aria-label="關閉歷史對話"
+              class="fixed inset-0 bg-black/55 backdrop-blur-[1px]"
+            ></button>
             <div
-              class="flex items-center justify-between border-b border-border px-3.5 py-2.5 text-xs text-muted-foreground"
+              class="relative z-10 flex h-full w-[min(86vw,340px)] flex-col border-r border-border bg-card shadow-2xl pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]"
             >
-              <span>工具（{tools.length}）</span>
-              <span class="inline-flex items-center gap-1">
-                <Terminal class="size-3.5" aria-hidden="true" />
-                直接呼叫
-              </span>
+              <ConversationHistory
+                conversations={historyTab === 'archived' ? archivedConversations : conversations}
+                state={historyTab === 'archived' ? archivedHistoryState : historyState}
+                error={historyTab === 'archived' ? archivedHistoryError : historyError}
+                activeId={conversationId}
+                {loadingConversationId}
+                mobile={true}
+                tab={historyTab}
+                archivedCount={archivedConversations.length}
+                mutatingId={mutatingConversationId}
+                actionError={historyActionError}
+                onDismissActionError={() => (historyActionError = '')}
+                onTabChange={switchHistoryTab}
+                onSelect={selectConversation}
+                onRetry={() =>
+                  historyTab === 'archived' ? loadArchivedConversations() : loadConversations()}
+                onNewConversation={startNewConversation}
+                onArchive={archiveConversation}
+                onDelete={deleteConversation}
+                onClose={closeHistory}
+              />
             </div>
-            <ul class="max-h-[300px] overflow-y-auto p-1.5 md:max-h-[560px]" aria-label="可用工具">
-              {#each tools as tool (tool.name)}
-                <li>
+          </div>
+        {/if}
+
+        <div
+          id="panel-chat"
+          role="tabpanel"
+          aria-labelledby="tab-chat"
+          class="flex min-h-0 min-w-0 flex-1 flex-col"
+        >
+          {#if conversationArchived && conversationId && !loadingConversationId}
+            <div
+              role="status"
+              class="mb-2.5 flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-muted/45 px-3.5 py-2 text-xs text-muted-foreground"
+            >
+              <span>此對話目前已封存；直接送出新訊息會自動解除封存並移回「使用中」。</span>
+              <div class="flex flex-wrap items-center gap-1.5">
+                {#if confirmingBannerDelete}
                   <button
                     type="button"
-                    class="w-full rounded-md px-2.5 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 {selectedTool?.name ===
-                    tool.name
-                      ? 'bg-primary/10 text-foreground'
-                      : 'text-muted-foreground hover:bg-accent hover:text-foreground'}"
-                    aria-pressed={selectedTool?.name === tool.name}
-                    onclick={() => selectTool(tool)}
+                    disabled={mutatingConversationId === conversationId}
+                    onclick={() => (confirmingBannerDelete = false)}
+                    class="inline-flex min-h-9 items-center rounded-lg border border-border bg-background px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
                   >
-                    <span class="flex items-center justify-between gap-2">
-                      <span class="truncate font-mono text-xs font-medium">{tool.name}</span>
-                      <span
-                        class="shrink-0 rounded-full border border-border px-1.5 py-0.5 text-[0.65rem] {tool.read_only
-                          ? 'text-emerald-600 dark:text-emerald-400'
-                          : 'text-amber-600 dark:text-amber-400'}"
-                      >
-                        {tool.read_only ? '唯讀' : '寫入'}
-                      </span>
-                    </span>
-                    <span class="mt-0.5 line-clamp-2 block text-xs leading-snug opacity-80"
-                      >{tool.description}</span
-                    >
+                    取消
                   </button>
-                </li>
-              {/each}
-            </ul>
-          </div>
-
-          <div class="min-w-0 p-4 sm:p-5">
-            {#if selectedTool}
-              <div class="flex flex-wrap items-start justify-between gap-2">
-                <div class="min-w-0">
-                  <h2 class="truncate font-mono text-sm font-semibold">{selectedTool.name}</h2>
-                  <p class="mt-1 text-sm text-muted-foreground">{selectedTool.description}</p>
-                </div>
-                <span class="rounded-full border border-border px-2 py-0.5 text-xs text-muted-foreground">
-                  {selectedTool.read_only ? '唯讀' : '會寫入資料'}
-                </span>
-              </div>
-
-              <details class="mt-4 rounded-lg border border-border bg-background">
-                <summary
-                  class="cursor-pointer rounded-lg px-3 py-2 text-xs font-medium text-muted-foreground focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
-                >
-                  參數結構（JSON Schema）
-                </summary>
-                <pre class="max-h-64 overflow-auto border-t border-border px-3 py-2.5 text-xs leading-relaxed">
-{JSON.stringify(selectedTool.parameters ?? {}, null, 2)}</pre>
-              </details>
-
-              <div class="mt-4">
-                <label for="tool-args" class="mb-1.5 block text-xs font-medium text-muted-foreground">
-                  參數（JSON 物件）
-                </label>
-                <textarea
-                  id="tool-args"
-                  bind:value={toolArgs}
-                  rows="5"
-                  spellcheck="false"
-                  class="w-full resize-y rounded-lg border border-input bg-background px-3 py-2 font-mono text-xs leading-relaxed outline-none focus:border-primary focus:ring-3 focus:ring-ring/20"
-                ></textarea>
-              </div>
-
-              <div class="mt-3 flex items-center gap-2">
-                <button
-                  type="button"
-                  class={buttonVariants({ size: 'sm', class: 'gap-1.5' })}
-                  onclick={runTool}
-                  disabled={toolRunning}
-                >
-                  {#if toolRunning}
-                    <LoaderCircle class="size-3.5 animate-spin" aria-hidden="true" />
-                    執行中…
-                  {:else}
-                    <Terminal class="size-3.5" aria-hidden="true" />
-                    執行工具
-                  {/if}
-                </button>
-                {#if requestsLeft !== null}
-                  <span class="text-xs text-muted-foreground">今日剩餘 {requestsLeft} 次</span>
+                  <button
+                    type="button"
+                    disabled={mutatingConversationId === conversationId}
+                    onclick={() => {
+                      confirmingBannerDelete = false;
+                      void deleteConversation(conversationId);
+                    }}
+                    class="inline-flex min-h-9 items-center gap-1.5 rounded-lg bg-destructive px-2.5 text-xs font-medium text-destructive-foreground transition-colors hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+                  >
+                    <Trash2 class="size-3.5" />
+                    <span>確認永久刪除</span>
+                  </button>
+                {:else}
+                  <button
+                    type="button"
+                    disabled={mutatingConversationId === conversationId}
+                    onclick={() => archiveConversation(conversationId, false)}
+                    class="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-border bg-background px-2.5 text-xs font-medium text-foreground transition-colors hover:border-primary/45 hover:text-[var(--primary-text)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+                  >
+                    <ArchiveRestore class="size-3.5" />
+                    <span>取消封存</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={mutatingConversationId === conversationId}
+                    onclick={() => (confirmingBannerDelete = true)}
+                    class="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-destructive/35 bg-destructive/10 px-2.5 text-xs font-medium text-destructive transition-colors hover:bg-destructive hover:text-destructive-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+                  >
+                    <Trash2 class="size-3.5" />
+                    <span>刪除</span>
+                  </button>
                 {/if}
               </div>
-
-              {#if toolError}
-                <div
-                  class="mt-3 flex items-start gap-2 rounded-[10px] border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive"
-                  role="alert"
-                >
-                  <CircleAlert class="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
-                  {toolError}
+            </div>
+          {/if}
+          <!-- Scrollable Message Viewport -->
+          <div
+            bind:this={messagesViewport}
+            role="log"
+            aria-label="對話記錄"
+            aria-live="polite"
+            aria-relevant="additions text"
+            class="chat-scroll min-h-0 flex-1 overflow-y-auto scroll-smooth pr-2 sm:pr-2.5"
+          >
+            {#if loadingConversationId}
+              <div class="mx-auto flex w-full max-w-[74ch] flex-col gap-5 py-4" aria-busy="true" aria-label="載入歷史對話內容">
+                <div class="flex justify-end">
+                  <div class="h-12 w-3/5 rounded-2xl bg-primary/15 motion-safe:animate-pulse"></div>
                 </div>
-              {/if}
+                <div class="space-y-2.5">
+                  <div class="h-4 w-28 rounded bg-muted/70 motion-safe:animate-pulse"></div>
+                  <div class="h-4 w-full rounded bg-muted/55 motion-safe:animate-pulse"></div>
+                  <div class="h-4 w-11/12 rounded bg-muted/55 motion-safe:animate-pulse"></div>
+                  <div class="h-24 w-full rounded-xl bg-muted/40 motion-safe:animate-pulse"></div>
+                </div>
+              </div>
+            {:else if messages.length === 0}
+            <!-- Quiet Operate Empty State -->
+            <div class="mx-auto flex h-full w-full max-w-[74ch] flex-col justify-center py-6 sm:py-10">
+              <div class="mb-6 space-y-2">
+                <div class="inline-flex items-center gap-2 rounded-full border border-primary/25 bg-primary/10 px-3 py-1 text-xs font-medium text-[var(--primary-text)]">
+                  <Sparkles class="size-3.5" />
+                  <span>即時資料檢索 · 背包健檢 · 攻略圖卡</span>
+                </div>
+                <h2 class="text-xl font-semibold tracking-tight text-foreground sm:text-2xl">
+                  今天想解哪一關，或查哪組隊伍？
+                </h2>
+                <p class="max-w-[58ch] text-sm leading-relaxed text-muted-foreground">
+                  可直接輸入關卡名稱、技能機制或貼上 1–2 張背包／敵技截圖。解答會將查證過程與最終打法分層呈現，方便實戰快速對照。
+                </p>
+              </div>
 
-              {#if toolOutput}
-                <div class="mt-4">
-                  <p class="mb-1.5 text-xs font-medium text-muted-foreground">輸出</p>
-                  <pre
-                    class="max-h-80 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-border bg-background px-3 py-2.5 font-mono text-xs leading-relaxed">{toolOutput}</pre
+              <div class="grid gap-2.5 sm:grid-cols-2" role="group" aria-label="起始提示詞">
+                {#each starterPrompts as item (item.text)}
+                  <button
+                    type="button"
+                    onclick={() => useSuggestion(item.text)}
+                    disabled={sending || metaState === 'loading'}
+                    class="group flex min-h-14 flex-col items-start justify-center gap-1 rounded-xl border border-border bg-card/85 px-4 py-3 text-left transition-all hover:border-primary/45 hover:bg-accent/55 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
                   >
-                </div>
-              {/if}
-            {:else}
-              <p class="text-sm text-muted-foreground">從左側選一個工具開始。</p>
-            {/if}
-          </div>
-        </div>
-      {/if}
-    </div>
-  {/if}
+                    <span class="text-[11px] font-medium tracking-wide text-[var(--primary-text)]">
+                      {item.category}
+                    </span>
+                    <span class="text-sm font-medium leading-snug text-foreground">
+                      {item.text}
+                    </span>
+                  </button>
+                {/each}
+              </div>
 
-  <p class="mt-4 text-center text-xs text-muted-foreground">
-    回覆由 AI 依 tos-ai 資料庫與 MCP 工具產生，重要判斷請自行复核。
-  </p>
-</main>
+              {#if metaState === 'ready' && meta?.allow_anonymous && !meta.logged_in}
+                <p class="mt-4 text-xs text-muted-foreground">
+                  提示：目前為匿名體驗模式（每日次數較少）；
+                  <a href={loginHref()} class="underline underline-offset-4 hover:text-foreground">登入會員並匯入背包</a>
+                  後即可依你的牛棚量身配隊。
+                </p>
+              {/if}
+            </div>
+          {:else}
+            <div class="mx-auto flex w-full max-w-[74ch] flex-col gap-6 pb-5 pt-2">
+              {#each messages as message, idx (message.id)}
+                {#if message.role === 'user'}
+                  <article class="flex justify-end">
+                    <div
+                      class="max-w-[88%] rounded-2xl rounded-br-md border border-primary/25 bg-primary/10 px-4 py-2.5 text-sm leading-relaxed text-foreground shadow-xs dark:border-indigo-400/25 dark:bg-indigo-500/15 sm:max-w-[78%]"
+                    >
+                      {#if message.images?.length}
+                        <div class="mb-2 flex flex-wrap gap-2">
+                          {#each message.images as src, imgIdx (imgIdx)}
+                            <img
+                              {src}
+                              alt="使用者上傳圖片"
+                              class="max-h-44 max-w-[210px] rounded-xl border border-border/80 object-cover"
+                            />
+                          {/each}
+                        </div>
+                      {/if}
+                      {#if message.text}
+                        <div class="whitespace-pre-wrap break-words">{message.text}</div>
+                      {/if}
+                    </div>
+                  </article>
+                {:else}
+                  {@const isStreamingTurn = sending && streamingMessageId === message.id}
+                  {@const parts = partitionAssistantContent(message.text)}
+                  {@const combinedProcess = [message.streamTrace?.trim(), parts.processText]
+                    .filter(Boolean)
+                    .join('\n\n')}
+                  {@const hasProcess = Boolean(combinedProcess)}
+                  {@const showPartialPill =
+                    parts.hasPartial && !isStreamingTurn && !parts.answerText.includes('[partial]')}
+                  {@const processStepCount =
+                    parts.processItems ||
+                    (combinedProcess ? combinedProcess.split(/\n+/).filter((l) => l.trim()).length : 0)}
+
+                  <article class="group/turn flex flex-col gap-3 border-b border-border/45 pb-6 last:border-b-0 last:pb-2">
+                    <!-- Assistant Turn Meta Header (no BrandMark icon) -->
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                      <div class="flex flex-wrap items-center gap-2">
+                        <span
+                          class="inline-block size-2 rounded-full {message.error
+                            ? 'bg-destructive'
+                            : isStreamingTurn
+                              ? 'bg-primary motion-safe:animate-pulse'
+                              : 'bg-indigo-500 dark:bg-indigo-400'}"
+                          aria-hidden="true"
+                        ></span>
+                        <span class="text-xs font-semibold tracking-wide text-foreground">神魔 AI</span>
+
+                        {#if isStreamingTurn}
+                          <span class="inline-flex items-center gap-1 rounded-full border border-primary/25 bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-[var(--primary-text)]">
+                            推演中
+                          </span>
+                        {/if}
+
+                        {#if showPartialPill}
+                          <span
+                            class="inline-flex items-center rounded-full border border-amber-500/35 bg-amber-500/10 px-2 py-0.5 text-[11px] font-semibold text-amber-700 dark:text-amber-300"
+                            title="部分步驟仍在待補或待查狀態"
+                          >
+                            含未完成事項
+                          </span>
+                        {/if}
+
+                        {#if message.stopped}
+                          <span class="inline-flex items-center rounded-full border border-border bg-muted/70 px-2 py-0.5 text-[11px] text-muted-foreground">
+                            已停止
+                          </span>
+                        {/if}
+                      </div>
+
+                      {#if message.text && !isStreamingTurn && !message.stopped}
+                        <div class="flex items-center gap-1 opacity-100 transition-opacity sm:opacity-0 sm:group-hover/turn:opacity-100 sm:focus-within:opacity-100">
+                          <button
+                            type="button"
+                            onclick={() => copyReply(message)}
+                            class="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-transparent px-2.5 text-xs text-muted-foreground transition-colors hover:border-border hover:bg-card hover:text-foreground"
+                            aria-label="複製整段回覆"
+                          >
+                            {#if copiedMessageId === message.id}
+                              <Check class="size-3.5 text-emerald-500" />
+                              <span class="text-emerald-600 dark:text-emerald-400">已複製</span>
+                            {:else}
+                              <Copy class="size-3.5" />
+                              <span>複製</span>
+                            {/if}
+                          </button>
+                        </div>
+                      {/if}
+                    </div>
+
+                    <!-- Live Streaming Progress Pill -->
+                    {#if isStreamingTurn && (message.status || (!parts.answerText && !combinedProcess))}
+                      <div
+                        class="flex items-center gap-2.5 rounded-xl border border-primary/25 bg-primary/[0.06] px-3.5 py-2 text-xs text-foreground"
+                        role="status"
+                        aria-live="polite"
+                      >
+                        <LoaderCircle class="size-3.5 shrink-0 text-[var(--primary-text)] motion-safe:animate-spin" />
+                        <span class="min-w-0 flex-1 truncate">
+                          {message.status ?? '正在查詢關卡資料與驗證條件…'}
+                        </span>
+                        <span class="runestone-bar" aria-hidden="true">
+                          {#each runeElements as el, i (el)}
+                            <span class="runestone-dot is-active" style={`--rune-i:${i}`}></span>
+                          {/each}
+                        </span>
+                      </div>
+                    {/if}
+
+                    <!-- Layered Thinking / Process Drawer (Expanded while streaming, auto-collapsed after done) -->
+                    {#if hasProcess}
+                      <details
+                        class="group/think w-full rounded-xl border border-border/80 bg-muted/35 dark:bg-zinc-900/55"
+                        open={isStreamingTurn}
+                      >
+                        <summary
+                          class="flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 px-3.5 py-2 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground [&::-webkit-details-marker]:hidden"
+                        >
+                          <span class="flex min-w-0 items-center gap-2">
+                            <ListChecks class="size-4 shrink-0 text-[var(--primary-text)]" />
+                            <span class="truncate">
+                              {isStreamingTurn ? '即時查證與思考過程' : '查證與過程紀錄'}
+                            </span>
+                            {#if processStepCount > 0}
+                              <span class="rounded-full border border-border bg-background/70 px-2 py-0.5 text-[11px] tabular-nums text-muted-foreground">
+                                {processStepCount} 項
+                              </span>
+                            {/if}
+                            {#if parts.hasPartial && !parts.answerText.includes('[partial]')}
+                              <span class="rounded-full border border-amber-500/35 bg-amber-500/10 px-2 py-0.5 text-[10px] font-semibold text-amber-700 dark:text-amber-300">
+                                含未完成
+                              </span>
+                            {/if}
+                          </span>
+                          <ChevronDown class="size-4 shrink-0 text-muted-foreground transition-transform duration-200 group-open/think:rotate-180" />
+                        </summary>
+                        <div class="border-t border-border/70 px-3.5 py-3">
+                          <ChatMarkdown text={combinedProcess} processMode={true} />
+                        </div>
+                      </details>
+                    {/if}
+
+                    <!-- Main Editorial Answer Surface (68ch prose measure) -->
+                    {#if parts.answerText}
+                      <div class="max-w-[68ch]">
+                        <ChatMarkdown text={parts.answerText} />
+                      </div>
+                    {/if}
+
+                    <!-- Generated Strategy Cards -->
+                    {#if message.cards?.length}
+                      <div class="grid w-full gap-3 {message.cards.length > 1 ? 'sm:grid-cols-2' : 'grid-cols-1'}">
+                        {#each message.cards as card, cardIdx (cardIdx)}
+                          <figure class="overflow-hidden rounded-xl border border-border bg-card shadow-sm">
+                            <img
+                              src={card.src}
+                              alt="攻略圖卡：{card.name}"
+                              class="max-h-[420px] w-full bg-background/60 object-contain"
+                              loading="lazy"
+                            />
+                            <figcaption class="flex items-center justify-between gap-2 border-t border-border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
+                              <span class="truncate font-medium text-foreground">{card.name || '攻略圖卡'}</span>
+                              <a
+                                href={card.src}
+                                download={card.name}
+                                class="inline-flex min-h-9 shrink-0 items-center gap-1 rounded-lg border border-border bg-background px-2.5 text-xs font-medium text-foreground transition-colors hover:border-primary/45 hover:text-[var(--primary-text)]"
+                              >
+                                <Download class="size-3.5" />
+                                <span>下載</span>
+                              </a>
+                            </figcaption>
+                          </figure>
+                        {/each}
+                      </div>
+                    {/if}
+
+                    <!-- Error State + One-Click Retry -->
+                    {#if message.error}
+                      <div
+                        role="alert"
+                        class="flex max-w-[68ch] flex-wrap items-center justify-between gap-2.5 rounded-xl border border-destructive/35 bg-destructive/10 px-3.5 py-2.5 text-xs text-destructive"
+                      >
+                        <span class="flex items-center gap-2">
+                          <CircleAlert class="size-4 shrink-0" />
+                          <span>
+                            {message.error}
+                            {#if message.error.includes('登入')}
+                              <a href={loginHref()} class="ml-1.5 font-medium underline underline-offset-2 hover:opacity-80">前往登入</a>
+                            {/if}
+                          </span>
+                        </span>
+                        {#if (message.prompt || message.retryImages?.length) && !sending}
+                          <button
+                            type="button"
+                            onclick={() => retryMessage(message)}
+                            class="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-destructive/40 bg-background/80 px-3 text-xs font-medium text-destructive transition-colors hover:bg-destructive hover:text-destructive-foreground"
+                          >
+                            <RotateCcw class="size-3.5" />
+                            <span>重新送出</span>
+                          </button>
+                        {/if}
+                      </div>
+                    {:else if message.stopped && (message.prompt || message.retryImages?.length) && !sending}
+                      <div class="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onclick={() => retryMessage(message)}
+                          class="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-border bg-card px-3 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
+                        >
+                          <RotateCcw class="size-3.5" />
+                          <span>重新提問</span>
+                        </button>
+                      </div>
+                    {/if}
+                  </article>
+                {/if}
+              {/each}
+            </div>
+          {/if}
+        </div>
+
+        <!-- Follow-up Quick Prompt Strip -->
+        {#if messages.length > 0 && canSend && !sending}
+          <div role="group" aria-label="後續提示詞" class="mx-auto flex w-full max-w-[74ch] shrink-0 gap-1.5 overflow-x-auto border-t border-border/45 pb-2 pt-2.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            {#each followUpChips as chip (chip)}
+              <button
+                type="button"
+                onclick={() => useSuggestion(chip)}
+                class="inline-flex min-h-9 shrink-0 items-center rounded-full border border-border/80 bg-card/75 px-3 text-xs text-muted-foreground transition-colors hover:border-primary/45 hover:bg-accent/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                {chip}
+              </button>
+            {/each}
+          </div>
+        {/if}
+
+        <!-- Tactical Composer Dock (Signature Element) -->
+        <div class="mx-auto w-full max-w-[74ch] shrink-0 pt-1 pb-[max(0.25rem,env(safe-area-inset-bottom))]">
+          <input
+            bind:this={fileInput}
+            type="file"
+            accept="image/jpeg,image/png,.jpg,.jpeg,.png"
+            multiple
+            class="hidden"
+            onchange={onFilesSelected}
+          />
+
+          {#if attachmentError}
+            <p role="alert" class="mb-1.5 flex items-center gap-1.5 text-xs text-destructive">
+              <CircleAlert class="size-3.5 shrink-0" />
+              <span>{attachmentError}</span>
+            </p>
+          {/if}
+
+          {#if attachments.length > 0}
+            <div class="mb-2 flex flex-wrap gap-2">
+              {#each attachments as item (item.id)}
+                <div class="flex items-center gap-2 rounded-xl border border-border bg-card py-1.5 pl-1.5 pr-1.5 shadow-xs">
+                  <img
+                    src={item.preview}
+                    alt={item.name}
+                    class="size-10 shrink-0 rounded-lg object-cover"
+                  />
+                  <div class="min-w-0 max-w-[140px]">
+                    <p class="truncate text-xs font-medium text-foreground">{item.name}</p>
+                    <p class="text-[11px] tabular-nums text-muted-foreground">
+                      {Math.max(1, Math.round(item.size / 1024))} KB
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onclick={() => removeAttachment(item.id)}
+                    aria-label="移除圖片 {item.name}"
+                    class="inline-flex size-10 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                  >
+                    <X class="size-4" />
+                  </button>
+                </div>
+              {/each}
+            </div>
+          {/if}
+
+          <form
+            onsubmit={(e) => {
+              e.preventDefault();
+              void sendMessage();
+            }}
+            class="rounded-2xl border border-border bg-card shadow-md shadow-zinc-950/[0.04] transition-colors focus-within:border-primary/60 focus-within:ring-2 focus-within:ring-ring/25 dark:shadow-[0_10px_28px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.05)]"
+          >
+            <div class="flex items-end gap-2 px-2.5 pb-2 pt-2.5 sm:px-3">
+              <button
+                type="button"
+                onclick={openPicker}
+                disabled={!canSend || sending || attachments.length >= maxImages}
+                aria-label="上傳圖片（JPG/PNG，最多 2 張）"
+                title="上傳圖片（最多 2 張 JPG/PNG，亦可直接貼上截圖）"
+                class="inline-flex size-11 shrink-0 items-center justify-center rounded-xl border border-border/80 bg-background/70 text-muted-foreground transition-colors hover:border-primary/45 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                <ImagePlus class="size-4" />
+              </button>
+
+              <label for="chat-input" class="sr-only">輸入神魔問題或貼上截圖</label>
+              <textarea
+                bind:this={composerTextarea}
+                id="chat-input"
+                bind:value={input}
+                rows="1"
+                maxlength={maxChars}
+                disabled={!canSend && metaState === 'ready'}
+                onkeydown={handleKeydown}
+                onpaste={onComposerPaste}
+                oncompositionstart={() => (isComposing = true)}
+                oncompositionend={() => (isComposing = false)}
+                placeholder={meta?.login_required
+                  ? '請先登入帳號後開始發問…'
+                  : '輸入關卡、隊長或敵技問題…'}
+                class="max-h-44 min-h-11 flex-1 resize-none bg-transparent py-2.5 text-sm leading-relaxed text-foreground placeholder:text-muted-foreground focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
+              ></textarea>
+
+              {#if sending}
+                <button
+                  type="button"
+                  onclick={stopStreaming}
+                  aria-label="停止產生"
+                  title="停止產生"
+                  class="inline-flex size-11 shrink-0 items-center justify-center rounded-xl border border-destructive/40 bg-destructive/15 text-destructive transition-colors hover:bg-destructive hover:text-destructive-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  <Square class="size-4 fill-current" />
+                </button>
+              {:else}
+                <button
+                  type="submit"
+                  disabled={!hasComposerContent || !canSend || !online}
+                  aria-label="送出訊息"
+                  title="送出訊息（Enter）"
+                  class="inline-flex size-11 shrink-0 items-center justify-center rounded-xl bg-primary text-primary-foreground shadow-sm transition-all hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:bg-muted disabled:text-muted-foreground disabled:shadow-none"
+                >
+                  <ArrowUp class="size-4" />
+                </button>
+              {/if}
+            </div>
+
+            <!-- Composer Telemetry Footer (5-Runestone Bar + Counter) -->
+            <div class="flex items-center justify-between gap-2 border-t border-border/60 px-3.5 py-1.5 text-[11px] text-muted-foreground">
+              <span class="truncate">
+                <span class="hidden sm:inline">Enter 送出 · Shift+Enter 換行 · </span>圖片上限 2 張（5 MB）
+              </span>
+              <div class="flex items-center gap-3">
+                <span class="runestone-bar" title={sending ? 'AI 推演執行中' : '待機就緒'} aria-hidden="true">
+                  {#each runeElements as el, i (el)}
+                    <span class="runestone-dot {sending ? 'is-active' : ''}" style={`--rune-i:${i}`}></span>
+                  {/each}
+                </span>
+                <span
+                  class="tabular-nums {charRatio >= 0.9
+                    ? 'font-medium text-amber-600 dark:text-amber-400'
+                    : ''}"
+                >
+                  {charCount}/{maxChars}
+                </span>
+              </div>
+            </div>
+          </form>
+
+          <p class="mt-1.5 px-1 text-center text-[11px] text-muted-foreground">
+            回答與配隊建議由 AI 結合資料庫產生，實戰前請覆核關鍵敵技與回合數。
+          </p>
+        </div>
+        </div>
+      </div>
+    {:else}
+      <ToolsPlayground
+        {tools}
+        {toolsState}
+        {toolsError}
+        {selectedTool}
+        bind:toolArgs
+        {toolOutput}
+        {toolError}
+        {toolRunning}
+        {requestsLeft}
+        onRetryLoad={openTools}
+        onSelectTool={selectTool}
+        onRunTool={runTool}
+      />
+    {/if}
+  </div>
+</div>
+
+<style>
+  .runestone-bar {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+
+  .runestone-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 999px;
+    opacity: 0.38;
+    transition: opacity 200ms ease, transform 200ms ease;
+  }
+
+  .runestone-dot:nth-child(1) {
+    background: #38bdf8;
+  }
+
+  .runestone-dot:nth-child(2) {
+    background: #fb7185;
+  }
+
+  .runestone-dot:nth-child(3) {
+    background: #4ade80;
+  }
+
+  .runestone-dot:nth-child(4) {
+    background: #facc15;
+  }
+
+  .runestone-dot:nth-child(5) {
+    background: #a78bfa;
+  }
+
+  .runestone-dot.is-active {
+    opacity: 0.95;
+    animation: runePulse 1.15s ease-in-out infinite;
+    animation-delay: calc(var(--rune-i, 0) * 140ms);
+  }
+
+  @keyframes runePulse {
+    0%,
+    100% {
+      opacity: 0.35;
+      transform: scale(0.88);
+    }
+    50% {
+      opacity: 1;
+      transform: scale(1.22);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .runestone-dot.is-active {
+      animation: none;
+      opacity: 0.85;
+      transform: none;
+    }
+  }
+</style>

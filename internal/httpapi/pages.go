@@ -691,7 +691,7 @@ button,input,select{font:inherit;color:inherit}
 
 /* Top Navbar */
 .topbar{position:sticky;top:0;z-index:40;height:64px;border-bottom:1px solid var(--line);background:color-mix(in srgb,var(--bg) 82%,transparent);backdrop-filter:blur(10px)}
-.topbar-in{max-width:1120px;height:100%;margin:0 auto;padding:0 1.25rem;display:flex;align-items:center;justify-content:space-between;gap:1rem}
+.topbar-in{max-width:1160px;height:100%;margin:0 auto;padding:0 1.25rem;display:flex;align-items:center;justify-content:space-between;gap:1rem}
 .brand-group{display:flex;align-items:center;gap:.85rem}
 .brand{display:inline-flex;align-items:center;gap:.6rem;font-weight:600;font-size:.95rem;letter-spacing:-.01em;border-radius:8px;padding:.2rem .3rem}
 .brand-mark{display:grid;place-items:center;width:30px;height:30px;border-radius:8px;overflow:hidden;box-shadow:var(--shadow)}
@@ -706,10 +706,10 @@ html.dark .moon-i{display:none}
 html:not(.dark) .sun-i{display:none}
 
 /* Buttons & Controls */
-.btn{display:inline-flex;align-items:center;justify-content:center;gap:.45rem;min-height:38px;padding:.45rem .95rem;border-radius:8px;border:1px solid var(--acc);background:var(--acc);color:var(--acc-fg);font-size:.88rem;font-weight:500;cursor:pointer;transition:background .15s,border-color .15s,color .15s,transform .1s;text-decoration:none;white-space:nowrap}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:.45rem;min-height:38px;padding:.45rem .95rem;border-radius:8px;border:1px solid var(--acc);background:var(--acc);color:var(--acc-fg);font-size:.86rem;font-weight:500;cursor:pointer;transition:background .15s,border-color .15s,color .15s,transform .1s;text-decoration:none;white-space:nowrap}
 .btn:hover{background:var(--acc-hover);border-color:var(--acc-hover)}
 .btn:active{transform:translateY(1px)}
-.btn.sm{min-height:32px;padding:.3rem .7rem;font-size:.8rem}
+.btn.sm{min-height:32px;padding:.3rem .72rem;font-size:.8rem}
 .btn.ghost{background:transparent;color:var(--fg);border-color:var(--line)}
 .btn.ghost:hover{background:var(--card-2);border-color:var(--mut)}
 .btn.discord{background:#5865F2;border-color:#5865F2;color:#fff}
@@ -725,24 +725,29 @@ html:not(.dark) .sun-i{display:none}
 .copy-btn.is-copied .chk-i{display:inline-flex}
 
 /* Alerts */
-.alert{display:flex;align-items:flex-start;gap:.65rem;padding:.8rem 1rem;border-radius:10px;border:1px solid var(--line);margin-bottom:1.1rem;font-size:.86rem}
+.alert{display:flex;align-items:flex-start;gap:.65rem;padding:.8rem 1rem;border-radius:10px;border:1px solid var(--line);margin-bottom:1rem;font-size:.86rem;line-height:1.55}
 .alert-ic{flex-shrink:0;margin-top:.15rem}
 .alert.err{background:var(--err-tint);border-color:color-mix(in srgb,var(--err) 40%,transparent);color:var(--err-text)}
 .alert.ok{background:var(--ok-tint);border-color:color-mix(in srgb,var(--ok) 40%,transparent);color:var(--ok-text)}
 .alert.warn{background:var(--warn-tint);border-color:color-mix(in srgb,var(--warn) 42%,transparent);color:var(--warn-text)}
 .alert[hidden]{display:none}
-.empty-box{display:flex;align-items:center;gap:.65rem;margin-top:.85rem;padding:.85rem 1rem;border-radius:10px;border:1px dashed var(--line);background:var(--card-2);color:var(--mut);font-size:.86rem}
+.empty-box{display:flex;align-items:center;gap:.65rem;margin-top:.85rem;padding:.9rem 1rem;border-radius:10px;border:1px dashed var(--line);background:var(--card-2);color:var(--mut);font-size:.85rem;line-height:1.55}
 .empty-box svg{color:var(--acc-text);flex-shrink:0}
-.onboard .steps{list-style:none;margin:.9rem 0 0;padding:0;display:flex;flex-direction:column;gap:.65rem}
-.steps li{display:flex;gap:.7rem;align-items:flex-start;padding:.65rem .8rem;border:1px solid var(--line);border-radius:10px;background:var(--card)}
-.steps li.is-done{background:var(--card-2)}
-.step-ic{flex-shrink:0;display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;border-radius:999px;border:1px solid var(--line);font-size:.78rem;color:var(--mut);background:var(--card-2)}
+.onboard{background:color-mix(in srgb,var(--card) 55%,var(--card-2))}
+.onboard .steps{list-style:none;margin:.75rem 0 0;padding:0;display:flex;flex-direction:column;gap:.5rem}
+.steps li{display:flex;gap:.75rem;align-items:flex-start;padding:.62rem .85rem;border:1px solid var(--line);border-radius:10px;background:var(--card)}
+.steps li.is-done{background:var(--card-2);border-color:color-mix(in srgb,var(--line) 80%,transparent)}
+.step-ic{flex-shrink:0;display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;margin-top:.05rem;border-radius:999px;border:1px solid var(--line);font-size:.76rem;font-weight:600;color:var(--mut);background:var(--card-2)}
 .steps li.is-done .step-ic{background:var(--ok-tint);border-color:color-mix(in srgb,var(--ok) 35%,transparent);color:var(--ok-text)}
 .steps p{margin:.15rem 0 0}
 .steps a{color:var(--acc-text);text-decoration:underline;text-underline-offset:3px}
 .stat-chips{display:flex;flex-wrap:wrap;gap:.5rem;margin-top:.85rem}
-.chip{display:inline-flex;align-items:center;gap:.4rem;padding:.35rem .7rem;border:1px solid var(--line);border-radius:999px;background:var(--card-2);font-size:.82rem;color:var(--mut)}
+.chip{display:inline-flex;align-items:center;gap:.4rem;padding:.35rem .72rem;border:1px solid var(--line);border-radius:999px;background:var(--card-2);font-size:.81rem;color:var(--mut)}
 .chip strong{color:var(--fg);font-weight:600}
+.stat-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(112px,1fr));gap:.55rem;margin-top:.75rem}
+.stat-cell{display:flex;flex-direction:column;gap:.18rem;padding:.58rem .75rem;border-radius:10px;border:1px solid var(--line);background:var(--card-2)}
+.stat-k{font-size:.74rem;color:var(--mut)}
+.stat-v{font-size:.9rem;font-weight:600;color:var(--fg)}
 .rank-list{display:flex;flex-direction:column;gap:.55rem;margin-top:.95rem}
 .rank-row{display:grid;grid-template-columns:minmax(6.5rem,12rem) minmax(0,1fr) 3.4em;align-items:center;gap:.8rem;font-size:.84rem}
 .rank-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -750,67 +755,75 @@ html:not(.dark) .sun-i{display:none}
 .rank-fill{display:block;height:100%;border-radius:999px;background:var(--acc);opacity:.9}
 .rank-count{color:var(--mut);text-align:right}
 .note-search{display:flex;gap:.5rem;margin-top:.9rem;flex-wrap:wrap}
-.note-search .ctrl{flex:1 1 16rem;min-height:38px}
+.note-search .ctrl{flex:1 1 16rem;min-height:40px}
 .note-list{display:flex;flex-direction:column;gap:.75rem;margin-top:1rem}
-.note-item{border:1px solid var(--line);border-radius:10px;padding:.85rem 1rem;background:var(--card)}
+.note-item{border:1px solid var(--line);border-radius:10px;padding:.9rem 1.05rem;background:var(--card-2)}
 .note-hd{display:flex;align-items:center;gap:.55rem;flex-wrap:wrap}
 .note-kind{font-weight:600;font-size:.86rem}
 .note-meta{margin-left:auto}
-.note-text{margin:.55rem 0 0;font-size:.9rem;line-height:1.65;white-space:pre-wrap;overflow-wrap:anywhere}
+.note-text{margin:.55rem 0 0;font-size:.89rem;line-height:1.65;white-space:pre-wrap;overflow-wrap:anywhere}
 .note-text.clamp3{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 .pager{display:flex;align-items:center;justify-content:space-between;gap:.75rem;margin-top:1rem}
-.note-ft{display:flex;align-items:center;gap:.75rem;flex-wrap:wrap;margin-top:.6rem}
+.note-ft{display:flex;align-items:center;gap:.75rem;flex-wrap:wrap;margin-top:.65rem}
 .note-ft form{margin-left:auto}
 @media(max-width:640px){.rank-row{grid-template-columns:minmax(5rem,8rem) minmax(0,1fr) 3em}.note-meta{margin-left:0;width:100%}}
 .form-row .btn{min-height:40px;width:100%}
 
 /* Main Containers */
-.page{max-width:1120px;margin:0 auto;padding:1.75rem 1.25rem 3.5rem}
-[id]{scroll-margin-top:84px}
-.shell{display:grid;grid-template-columns:300px minmax(0,1fr);gap:1.5rem;align-items:start}
-.rail{position:sticky;top:84px;display:flex;flex-direction:column;gap:1rem}
-.work{display:flex;flex-direction:column;gap:1.25rem;min-width:0}
-.auth-wrap{max-width:460px;margin:1.75rem auto 0}
+.page{max-width:1160px;margin:0 auto;padding:1.5rem 1.25rem 3.5rem}
+[id]{scroll-margin-top:80px}
+.shell{display:grid;grid-template-columns:268px minmax(0,1fr);gap:1.5rem;align-items:start}
+.rail{position:sticky;top:80px;display:flex;flex-direction:column;gap:.85rem;min-width:0}
+.work{display:flex;flex-direction:column;gap:1.15rem;min-width:0}
+.auth-wrap{max-width:440px;margin:2rem auto 0}
 
 /* Cards */
-.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:1.25rem 1.35rem;box-shadow:var(--shadow)}
-.card-hd{display:flex;align-items:flex-start;justify-content:space-between;gap:.75rem;margin-bottom:.85rem;flex-wrap:wrap}
-.card-title{display:flex;align-items:center;gap:.55rem;margin:0;font-size:1.05rem;font-weight:600;letter-spacing:-.01em}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:1.3rem 1.45rem;box-shadow:var(--shadow);min-width:0}
+html.dark .card{box-shadow:var(--shadow),inset 0 1px 0 rgba(255,255,255,.035)}
+.card-hd{display:flex;align-items:center;justify-content:space-between;gap:.75rem;margin-bottom:.7rem;flex-wrap:wrap}
+.card-title{display:flex;align-items:center;gap:.55rem;margin:0;font-size:1.02rem;font-weight:600;letter-spacing:-.012em;line-height:1.35}
+h1.card-title{font-size:1.14rem;font-weight:650}
 .card-title svg{color:var(--acc-text);flex-shrink:0}
-.card-sub{margin:.2rem 0 0;color:var(--mut);font-size:.88rem}
-.card-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1.25rem}
-.divider{border:0;border-top:1px solid var(--line);margin:1.1rem 0}
-.or-sep{display:flex;align-items:center;gap:.75rem;margin:1rem 0;color:var(--mut);font-size:.8rem}
-.auth-more{margin-top:1.1rem;border-top:1px solid var(--line);padding-top:.9rem}
+.card-sub{margin:.2rem 0 0;color:var(--mut);font-size:.87rem;line-height:1.58;max-width:72ch;text-wrap:pretty}
+.card-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1.15rem;align-items:stretch}
+.card-grid>.card{display:flex;flex-direction:column}
+.card-grid>.card>.row:last-child{margin-top:auto;padding-top:1rem}
+.divider{border:0;border-top:1px solid var(--line);margin:.85rem 0}
+.or-sep{display:flex;align-items:center;gap:.75rem;margin:1rem 0;color:var(--mut);font-size:.78rem}
+.auth-more{margin-top:1rem;border-top:1px solid var(--line);padding-top:.85rem}
 .auth-more>summary{cursor:pointer;color:var(--acc-text);font-size:.85rem;font-weight:500;list-style:none;display:flex;align-items:center;gap:.4rem}
 .auth-more>summary::-webkit-details-marker{display:none}
 .auth-more>summary::before{content:"+";font-family:var(--mono,monospace);font-weight:600}
 .auth-more[open]>summary::before{content:"−"}
-.auth-more[open]>summary{margin-bottom:.9rem}
+.auth-more[open]>summary{margin-bottom:.85rem}
 .or-sep::before,.or-sep::after{content:"";flex:1;height:1px;background:var(--line)}
 
 /* Identity Rail */
-.id-top{display:flex;align-items:center;gap:.85rem}
-.avatar{display:grid;place-items:center;width:44px;height:44px;border-radius:10px;background:var(--acc-tint);border:1px solid color-mix(in srgb,var(--acc) 35%,transparent);color:var(--acc-text);font-weight:700;font-size:1.05rem;flex-shrink:0}
-.id-name{margin:0;font-size:1.05rem;font-weight:600;line-height:1.25;word-break:break-word}
-.id-mail{margin:.15rem 0 0;font-size:.82rem;color:var(--mut);word-break:break-all}
-.badges{display:flex;flex-wrap:wrap;gap:.45rem;margin-top:.85rem}
-.badge{display:inline-flex;align-items:center;gap:.35rem;padding:.2rem .55rem;border-radius:999px;font-size:.8rem;font-weight:500;border:1px solid var(--line);background:var(--card-2);color:var(--mut);white-space:nowrap;flex-shrink:0}
+.rail-profile{padding:1.05rem 1.1rem}
+.id-top{display:flex;align-items:center;gap:.72rem}
+.avatar{display:grid;place-items:center;width:40px;height:40px;border-radius:10px;background:var(--acc-tint);border:1px solid color-mix(in srgb,var(--acc) 35%,transparent);color:var(--acc-text);font-weight:700;font-size:1rem;flex-shrink:0}
+.id-name{margin:0;font-size:.98rem;font-weight:600;line-height:1.25;word-break:break-word}
+.id-mail{margin:.1rem 0 0;font-size:.78rem;color:var(--mut);word-break:break-all}
+.badges{display:flex;flex-wrap:wrap;gap:.38rem;margin-top:.68rem}
+.badge{display:inline-flex;align-items:center;gap:.32rem;padding:.18rem .52rem;border-radius:999px;font-size:.76rem;font-weight:500;border:1px solid var(--line);background:var(--card-2);color:var(--mut);white-space:nowrap;flex-shrink:0}
 .badge.acc{background:var(--acc-tint);border-color:color-mix(in srgb,var(--acc) 35%,transparent);color:var(--acc-text)}
 .badge.ok{background:var(--ok-tint);border-color:color-mix(in srgb,var(--ok) 35%,transparent);color:var(--ok-text)}
 .badge.warn{background:var(--warn-tint);border-color:color-mix(in srgb,var(--warn) 35%,transparent);color:var(--warn-text)}
 .badge.err{background:var(--err-tint);border-color:color-mix(in srgb,var(--err) 35%,transparent);color:var(--err-text)}
 .pills{display:flex;flex-wrap:wrap;gap:.4rem;margin:.6rem 0 .25rem}
-.pill{display:inline-flex;align-items:center;padding:.3rem .68rem;border-radius:999px;border:1px solid var(--line);background:var(--card-2);color:var(--mut);font-size:.8rem;font-weight:500;transition:background .15s,color .15s,border-color .15s}
+.pill{display:inline-flex;align-items:center;gap:.35rem;padding:.32rem .7rem;border-radius:999px;border:1px solid var(--line);background:var(--card-2);color:var(--mut);font-size:.8rem;font-weight:500;transition:background .15s,color .15s,border-color .15s}
 .pill:hover{color:var(--fg);border-color:var(--mut)}
 .pill.is-active{background:var(--acc-tint);border-color:color-mix(in srgb,var(--acc) 35%,transparent);color:var(--acc-text)}
+.pills.subnav{display:inline-flex;width:fit-content;max-width:100%;padding:.25rem;border-radius:10px;border:1px solid var(--line);background:var(--card);gap:.25rem;margin:0}
+.pills.subnav .pill{border:0;border-radius:7px;background:transparent;padding:.4rem .88rem;font-size:.83rem}
+.pills.subnav .pill.is-active{background:var(--acc-tint);color:var(--acc-text)}
 
 /* Quotas */
-.quota-list{display:flex;flex-direction:column;gap:.8rem;margin-top:.25rem}
-.quota-row{display:flex;flex-direction:column;gap:.3rem}
-.quota-hd{display:flex;align-items:center;justify-content:space-between;font-size:.82rem}
-.quota-lbl{display:inline-flex;align-items:center;gap:.38rem;color:var(--mut)}
-progress.meter{width:100%;height:6px;border:0;border-radius:999px;overflow:hidden;background:var(--line);appearance:none}
+.quota-list{display:flex;flex-direction:column;gap:.62rem;margin-top:.1rem}
+.quota-row{display:flex;flex-direction:column;gap:.26rem}
+.quota-hd{display:flex;align-items:center;justify-content:space-between;gap:.4rem;font-size:.79rem}
+.quota-lbl{display:inline-flex;align-items:center;gap:.35rem;color:var(--mut);white-space:nowrap}
+progress.meter{width:100%;height:5px;border:0;border-radius:999px;overflow:hidden;background:var(--line);appearance:none}
 progress.meter::-webkit-progress-bar{background:var(--line);border-radius:999px}
 progress.meter::-webkit-progress-value{background:var(--acc);border-radius:999px}
 progress.meter::-moz-progress-bar{background:var(--acc);border-radius:999px}
@@ -818,85 +831,107 @@ progress.meter.warn::-webkit-progress-value{background:var(--warn)}
 progress.meter.warn::-moz-progress-bar{background:var(--warn)}
 progress.meter.err::-webkit-progress-value{background:var(--err)}
 progress.meter.err::-moz-progress-bar{background:var(--err)}
-.quota-val{display:inline-flex;align-items:baseline;gap:.45rem}
-.quota-val .pct{color:var(--mut);min-width:3.4em;text-align:right}
-.quota-note{margin:.7rem 0 0}
-.tok-actions{display:flex;flex-direction:column;gap:.35rem;align-items:flex-end}
+.quota-val{display:inline-flex;align-items:baseline;gap:.32rem;font-size:.77rem;white-space:nowrap}
+.quota-val .pct{color:var(--mut);min-width:2.6em;text-align:right;font-size:.73rem}
+.rail-kpis{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.45rem;margin-top:.75rem}
+.rail-kpi{display:flex;flex-direction:column;gap:.14rem;padding:.48rem .62rem;border-radius:9px;border:1px solid var(--line);background:var(--card-2);transition:border-color .15s,background .15s}
+.rail-kpi:hover{border-color:color-mix(in srgb,var(--mut) 55%,var(--line))}
+.rail-kpi-lbl{display:inline-flex;align-items:center;gap:.3rem;font-size:.73rem;color:var(--mut)}
+.rail-kpi-val{font-family:var(--mono);font-variant-numeric:tabular-nums;font-size:.88rem;font-weight:600;color:var(--fg)}
+.quota-note{margin:.6rem 0 0;font-size:.74rem}
+.tok-actions{display:flex;flex-direction:row;flex-wrap:nowrap;gap:.38rem;align-items:center;justify-content:flex-end}
 .tok-actions form{display:flex;gap:.35rem;align-items:center;margin:0}
 .admin-ops{display:inline-block;text-align:left}
-.admin-ops>summary{cursor:pointer;font-size:.8rem;color:var(--acc-text);list-style:none}
+.admin-ops>summary{cursor:pointer;list-style:none}
 .admin-ops>summary::-webkit-details-marker{display:none}
 .admin-ops form{display:flex;gap:.35rem;align-items:center;margin:.4rem 0 0}
-.tok-rename{width:9rem;min-height:32px;padding:.3rem .5rem;font-size:.8rem}
+.tok-rename{width:9.5rem;min-height:32px;padding:.28rem .5rem;font-size:.78rem}
 
 /* Rail Nav */
-.rail-nav{display:flex;flex-direction:column;gap:.25rem;padding:.5rem}
-.rail-group{display:flex;flex-direction:column;gap:.15rem}
-.rail-group+.rail-group{margin-top:.3rem;border-top:1px solid var(--line);padding-top:.3rem}
-.rail-label{font-size:.68rem;letter-spacing:.09em;color:var(--mut);padding:.45rem .65rem .15rem}
-.rail-link{display:flex;align-items:center;gap:.6rem;padding:.58rem .75rem;border-radius:8px;font-size:.86rem;color:var(--mut);transition:background .15s,color .15s}
+.rail-nav{display:flex;flex-direction:column;gap:.16rem;padding:.45rem;min-width:0;max-width:100%}
+.rail-group{display:flex;flex-direction:column;gap:2px}
+.rail-group+.rail-group{margin-top:.22rem;border-top:1px solid var(--line);padding-top:.22rem}
+.rail-label{font-size:.68rem;font-weight:500;letter-spacing:.06em;color:var(--mut);padding:.3rem .62rem .1rem}
+.rail-link{display:flex;align-items:center;gap:.55rem;padding:.46rem .66rem;border-radius:8px;font-size:.84rem;color:var(--mut);transition:background .15s,color .15s;white-space:nowrap}
 .rail-link:hover{background:var(--card-2);color:var(--fg)}
-.rail-link.is-active{background:var(--acc-tint);color:var(--acc-text);font-weight:500}
+.rail-link.is-active{background:var(--acc-tint);color:var(--acc-text);font-weight:500;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--acc) 30%,transparent)}
 .rail-link.is-danger:hover{background:var(--err-tint);color:var(--err-text)}
-.rail-link.is-danger.is-active{background:var(--err-tint);color:var(--err-text)}
+.rail-link.is-danger.is-active{background:var(--err-tint);color:var(--err-text);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--err) 35%,transparent)}
 
 /* Forms */
 .field{margin-top:.85rem}
 .field:first-child{margin-top:0}
-label.lbl{display:block;margin-bottom:.35rem;font-size:.86rem;font-weight:500;color:var(--fg)}
-.hint{margin:.3rem 0 0;font-size:.8rem;color:var(--mut)}
-input.ctrl,select.ctrl{width:100%;min-height:40px;padding:.5rem .75rem;border-radius:8px;border:1px solid var(--line);background:var(--input);color:var(--fg);transition:border-color .15s,box-shadow .15s}
+label.lbl{display:block;margin-bottom:.35rem;font-size:.84rem;font-weight:500;color:var(--fg)}
+.hint{margin:.35rem 0 0;font-size:.8rem;color:var(--mut);line-height:1.52}
+input.ctrl,select.ctrl{width:100%;min-height:40px;padding:.48rem .75rem;border-radius:8px;border:1px solid var(--line);background:var(--input);color:var(--fg);font-size:.88rem;transition:border-color .15s,box-shadow .15s}
+input.ctrl::placeholder{color:var(--mut);opacity:.78}
 input.ctrl:hover,select.ctrl:hover{border-color:color-mix(in srgb,var(--mut) 60%,var(--line))}
 input.ctrl:focus,select.ctrl:focus{outline:none;border-color:var(--acc);box-shadow:0 0 0 3px color-mix(in srgb,var(--ring) 35%,transparent)}
-.form-row{display:grid;grid-template-columns:1fr 190px;gap:.75rem;align-items:end}
+.form-row{display:grid;grid-template-columns:minmax(0,1fr) 190px;gap:.75rem;align-items:end}
+.form-row.even{grid-template-columns:repeat(2,minmax(0,1fr))}
 .row{display:flex;flex-wrap:wrap;gap:.6rem;align-items:center}
 
 /* Code & Endpoint */
-.endpoint-bar{display:flex;align-items:center;justify-content:space-between;gap:.75rem;padding:.65rem .85rem;border-radius:10px;border:1px solid var(--line);background:var(--card-2);flex-wrap:wrap}
+.endpoint-bar{display:flex;align-items:center;justify-content:space-between;gap:.75rem;padding:.7rem .9rem;border-radius:10px;border:1px solid var(--line);background:var(--card-2);flex-wrap:wrap}
 .endpoint-url{font-family:var(--mono);font-size:.86rem;word-break:break-all}
 pre.code{margin:0;padding:.9rem 1rem;border-radius:10px;border:1px solid var(--line);background:var(--card-2);font-family:var(--mono);font-size:.82rem;line-height:1.55;overflow-x:auto;white-space:pre;overflow-wrap:normal;word-break:normal;scrollbar-width:thin;scrollbar-color:var(--line) transparent}
 pre.code::-webkit-scrollbar{height:8px}
 pre.code::-webkit-scrollbar-thumb{background:var(--line);border-radius:999px}
-.code-wrap{position:relative;margin-top:.65rem}
+.code-wrap{position:relative;margin-top:.75rem}
 .code-head{display:flex;align-items:center;justify-content:space-between;gap:.5rem;margin-bottom:.4rem}
 
 /* Tabs */
-.tabs{display:flex;flex-wrap:wrap;gap:.35rem;margin:1rem 0 .65rem;padding:.25rem;border-radius:10px;background:var(--card-2);border:1px solid var(--line)}
-.tab{flex:1 1 auto;padding:.4rem .65rem;border:0;border-radius:7px;background:transparent;color:var(--mut);font-size:.82rem;font-weight:500;cursor:pointer;transition:background .15s,color .15s;white-space:nowrap}
+.tabs{display:flex;flex-wrap:wrap;gap:.3rem;margin:.95rem 0 .65rem;padding:.25rem;border-radius:10px;background:var(--card-2);border:1px solid var(--line)}
+.tab{flex:1 1 auto;padding:.42rem .68rem;border:0;border-radius:7px;background:transparent;color:var(--mut);font-size:.82rem;font-weight:500;cursor:pointer;transition:background .15s,color .15s;white-space:nowrap}
 .tab:hover{color:var(--fg)}
 .tab[aria-selected="true"]{background:var(--card);color:var(--fg);box-shadow:var(--shadow)}
 
 /* Tables */
-.table-wrap{overflow-x:auto;margin-top:.6rem;scrollbar-width:thin;scrollbar-color:var(--line) transparent}
-table.tbl{width:100%;border-collapse:collapse;font-size:.82rem}
-table.tbl th,table.tbl td{padding:.55rem .45rem;border-bottom:1px solid var(--line);text-align:left;vertical-align:middle;white-space:nowrap}
-table.tbl th{font-size:.8rem;font-weight:500;color:var(--mut);white-space:nowrap}
+.table-wrap{overflow-x:auto;margin-top:.65rem;scrollbar-width:thin;scrollbar-color:var(--line) transparent;-webkit-overflow-scrolling:touch}
+table.tbl{width:100%;border-collapse:collapse;font-size:.81rem}
+table.tbl th,table.tbl td{padding:.6rem .45rem;border-bottom:1px solid var(--line);text-align:left;vertical-align:middle;white-space:nowrap}
+table.tbl th{font-size:.76rem;font-weight:500;color:var(--mut);white-space:nowrap}
 table.tbl tr:last-child td{border-bottom:0}
+table.tbl.tbl-dense th,table.tbl.tbl-dense td{padding:.52rem .34rem;font-size:.77rem}
+.ua-sub{max-width:195px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
 /* Codes grid */
 .codes-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.55rem;margin:1rem 0}
-.code-cell{padding:.6rem .75rem;border-radius:8px;border:1px solid var(--line);background:var(--card-2);font-family:var(--mono);font-size:.92rem;text-align:center;letter-spacing:.05em}
+.code-cell{padding:.62rem .75rem;border-radius:8px;border:1px solid var(--line);background:var(--card-2);font-family:var(--mono);font-size:.92rem;text-align:center;letter-spacing:.05em}
 .sr-only-pre{position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden}
 
 /* Auth header */
-.auth-hd{display:flex;align-items:center;gap:.75rem;margin-bottom:1rem}
+.auth-wrap .card{padding:1.55rem 1.65rem}
+.auth-hd{display:flex;align-items:center;gap:.8rem;margin-bottom:1.1rem}
 .auth-icon{display:grid;place-items:center;width:40px;height:40px;border-radius:10px;background:var(--acc-tint);border:1px solid color-mix(in srgb,var(--acc) 30%,transparent);color:var(--acc-text);flex-shrink:0}
-.auth-hd h1{margin:0;font-size:1.25rem;letter-spacing:-.01em}
-.auth-foot{margin-top:1.1rem;padding-top:1rem;border-top:1px solid var(--line);display:flex;flex-wrap:wrap;justify-content:space-between;gap:.5rem;font-size:.85rem;color:var(--mut)}
+.auth-hd h1{margin:0;font-size:1.22rem;letter-spacing:-.015em}
+.auth-foot{margin-top:1.15rem;padding-top:1rem;border-top:1px solid var(--line);display:flex;flex-wrap:wrap;justify-content:space-between;gap:.5rem;font-size:.84rem;color:var(--mut)}
 .auth-foot a{color:var(--acc-text);font-weight:500}
 .auth-foot a:hover{text-decoration:underline;text-underline-offset:3px}
 
 /* Responsive */
-@media (max-width: 880px){
-  .shell{grid-template-columns:1fr}
-  .rail{position:static}
-  .card-grid{grid-template-columns:1fr}
-  .form-row{grid-template-columns:1fr}
+@media (max-width: 900px){
+  .shell{grid-template-columns:1fr;gap:1rem}
+  .rail{position:static;gap:.75rem}
+  .rail-nav{flex-direction:row;flex-wrap:nowrap;overflow-x:auto;gap:.3rem;padding:.4rem;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+  .rail-nav::-webkit-scrollbar{display:none}
+  .rail-group{display:contents}
+  .rail-label{display:none}
+  .rail-link{flex:0 0 auto;min-height:40px;padding:.45rem .72rem}
+  .card-grid,.form-row,.form-row.even{grid-template-columns:1fr}
 }
-@media (max-width: 560px){
+@media (max-width: 600px){
+  .page{padding:1rem .9rem 2.75rem}
+  .card{padding:1.1rem 1.05rem;border-radius:12px}
+  .auth-wrap .card{padding:1.25rem 1.15rem}
+  .tabs{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+  .tabs::-webkit-scrollbar{display:none}
+  .tab{flex:0 0 auto;padding:.42rem .75rem}
   .home-text{display:none}
   .user-pill{display:none}
   .codes-grid{grid-template-columns:1fr}
+  .btn{min-height:42px}
+  .btn.sm{min-height:36px}
 }
 @media (prefers-reduced-motion: reduce){
   *{transition:none!important}
@@ -941,7 +976,7 @@ table.tbl tr:last-child td{border-bottom:0}
 
 const appShellStart = `<div class="shell">
 <aside class="rail">
-  <div class="card">
+  <div class="card rail-profile">
     <div class="id-top">
       <div class="avatar" aria-hidden="true">{{.UserInitial}}</div>
       <div style="min-width:0">
@@ -962,36 +997,34 @@ const appShellStart = `<div class="shell">
       <div class="quota-row">
         <div class="quota-hd">
           <span class="quota-lbl">{{icon "activity"}}<span>今日呼叫</span></span>
-          <span class="quota-val mono tnum small">{{fmtInt .TodayCalls}} / {{fmtInt .DailyLimit}}<span class="pct">{{pct .TodayCalls .DailyLimit}}%</span></span>
+          <span class="quota-val mono tnum">{{fmtInt .TodayCalls}} / {{fmtInt .DailyLimit}}<span class="pct">{{pct .TodayCalls .DailyLimit}}%</span></span>
         </div>
         <progress class="meter {{meterClass .TodayCalls .DailyLimit}}" value="{{clampMax .TodayCalls .DailyLimit}}" max="{{.DailyLimit}}" aria-label="今日 MCP 呼叫配額"></progress>
       </div>
       <div class="quota-row">
         <div class="quota-hd">
           <span class="quota-lbl">{{icon "database"}}<span>私人筆記</span></span>
-          <span class="quota-val mono tnum small">{{fmtInt .NoteCount}} / 1,000<span class="pct">{{pct .NoteCount 1000}}%</span></span>
+          <span class="quota-val mono tnum">{{fmtInt .NoteCount}} / 1,000<span class="pct">{{pct .NoteCount 1000}}%</span></span>
         </div>
         <progress class="meter {{meterClass .NoteCount 1000}}" value="{{clampMax .NoteCount 1000}}" max="1000" aria-label="私人筆記則數配額"></progress>
       </div>
       <div class="quota-row">
         <div class="quota-hd">
           <span class="quota-lbl">{{icon "database"}}<span>筆記容量</span></span>
-          <span class="quota-val mono tnum small">{{.NoteBytesLabel}} / 2 MiB<span class="pct">{{pct .NoteBytes 2097152}}%</span></span>
+          <span class="quota-val mono tnum">{{.NoteBytesLabel}} / 2 MiB<span class="pct">{{pct .NoteBytes 2097152}}%</span></span>
         </div>
         <progress class="meter {{meterClass .NoteBytes 2097152}}" value="{{clampMax .NoteBytes 2097152}}" max="2097152" aria-label="私人筆記容量配額"></progress>
       </div>
-      <div class="quota-row">
-        <div class="quota-hd">
-          <span class="quota-lbl">{{icon "key"}}<span>有效 Token</span></span>
-          <span class="mono tnum small">{{.ActiveTokens}} 個</span>
-        </div>
-      </div>
-      <div class="quota-row">
-        <div class="quota-hd">
-          <span class="quota-lbl">{{icon "passkey"}}<span>Passkey</span></span>
-          <span class="mono tnum small">{{.PasskeyCount}} 組</span>
-        </div>
-      </div>
+    </div>
+    <div class="rail-kpis">
+      <a class="rail-kpi" href="/account/tokens">
+        <span class="rail-kpi-lbl">{{icon "key"}}<span>有效 Token</span></span>
+        <span class="rail-kpi-val">{{.ActiveTokens}} 個</span>
+      </a>
+      <a class="rail-kpi" href="/account/sessions">
+        <span class="rail-kpi-lbl">{{icon "passkey"}}<span>Passkey</span></span>
+        <span class="rail-kpi-val">{{.PasskeyCount}} 組</span>
+      </a>
     </div>
     <p class="hint quota-note">呼叫配額每日 00:00（SGT）重置</p>
   </div>
@@ -1065,14 +1098,14 @@ var (
     </form>
     <div class="or-sep"><span>或無密碼登入</span></div>
     <button type="button" id="pk-login-btn" class="btn ghost" style="width:100%">{{icon "passkey"}}<span data-pk-label>使用 Passkey 登入</span></button>
-    <p class="mut" style="margin:.5rem 0 0;font-size:.82rem">尚未建立 Passkey？請先以密碼或 Discord 登入，於帳號中心「Passkey 無密碼登入」新增。</p>
+    <p class="hint" style="margin-top:.45rem">尚未建立 Passkey？請先以密碼或 Discord 登入，於帳號中心「Passkey 無密碼登入」新增。</p>
     <div id="pk-login-msg" class="alert err" role="alert" style="margin-top:.75rem;margin-bottom:0" hidden><span class="alert-ic">{{icon "alertCircle"}}</span><span data-pk-text></span></div>
     {{if .Discord}}
-      <a class="btn discord" href="/oauth/discord/start?purpose=login" style="width:100%;margin-top:.6rem">{{icon "discord"}}<span>以 Discord 登入</span></a>
+      <a class="btn discord" href="/oauth/discord/start?purpose=login" style="width:100%;margin-top:.85rem">{{icon "discord"}}<span>以 Discord 登入</span></a>
       {{if .InviteOnly}}
-      <p class="hint" style="text-align:center;margin-top:.45rem">本服務採邀請制；新使用者需先取得邀請碼才能建立帳號。</p>
+      <p class="hint" style="margin-top:.45rem">本服務採邀請制；新使用者需先取得邀請碼才能建立帳號。</p>
       {{else}}
-      <p class="hint" style="text-align:center;margin-top:.45rem">第一次使用？按一下即可完成登入，系統會自動建立帳號；已用 email 密碼註冊者，請先以密碼登入後再綁定 Discord。</p>
+      <p class="hint" style="margin-top:.45rem">第一次使用？按一下即可完成登入，系統會自動建立帳號；已用 email 密碼註冊者，請先以密碼登入後再綁定 Discord。</p>
       {{end}}
     {{end}}
     <div class="auth-foot">
@@ -1095,10 +1128,10 @@ var (
     {{if and .Discord (not .HideDiscordCta)}}
       {{if .InviteOnly}}
       <a id="discord-reg-link" class="btn discord" href="/oauth/discord/start?purpose=register&invite={{.Invite}}" style="width:100%">{{icon "discord"}}<span>使用 Discord 註冊</span></a>
-      <p class="hint" style="text-align:center;margin-top:.55rem">以 Discord 建立帳號，不需另記密碼；請先在下方表單輸入邀請碼（按鈕會自動帶入）。之後可在帳號中心設定密碼或 Passkey。</p>
+      <p class="hint" style="margin-top:.55rem">以 Discord 建立帳號，不需另記密碼；請先在下方表單輸入邀請碼（按鈕會自動帶入）。之後可在帳號中心設定密碼或 Passkey。</p>
       {{else}}
       <a id="discord-reg-link" class="btn discord" href="/oauth/discord/start?purpose=login" style="width:100%">{{icon "discord"}}<span>以 Discord 登入（首次自動建立帳號）</span></a>
-      <p class="hint" style="text-align:center;margin-top:.55rem">已有 Discord 帳號會直接登入；第一次使用會自動建立帳號，不需另記密碼。若你曾用 email 密碼註冊，請先以密碼登入後再綁定 Discord。之後可在帳號中心設定密碼或 Passkey。</p>
+      <p class="hint" style="margin-top:.55rem">已有 Discord 帳號會直接登入；第一次使用會自動建立帳號，不需另記密碼。若你曾用 email 密碼註冊，請先以密碼登入後再綁定 Discord。之後可在帳號中心設定密碼或 Passkey。</p>
       {{end}}
       <details class="auth-more"{{if or .InviteOnly .HideDiscordCta}} open{{end}}>
         <summary>其他方式：使用帳號密碼註冊</summary>
@@ -1336,18 +1369,18 @@ bearer_token_env_var = "TOS_MCP_TOKEN"</pre>
     <h2 class="card-title">{{icon "database"}}<span>服務狀態</span></h2>
     <span class="badge ok">正常運作</span>
   </div>
-  <div class="stat-chips">
-    <span class="chip">版本 <strong class="mono">{{.SvcVersion}}</strong></span>
-    <span class="chip">卡片 <strong class="tnum">{{fmtInt .SvcCards}}</strong></span>
-    <span class="chip">技能 <strong class="tnum">{{fmtInt .SvcSkills}}</strong></span>
-    <span class="chip">關卡 <strong class="tnum">{{fmtInt .SvcStages}}</strong></span>
-    <span class="chip">波次 <strong class="tnum">{{fmtInt .SvcWaves}}</strong></span>
-    <span class="chip">資料庫 <strong class="tnum">{{.SvcDBSize}}</strong></span>
-  </div>
+    <div class="stat-grid">
+      <div class="stat-cell"><span class="stat-k">版本</span><strong class="stat-v mono">{{.SvcVersion}}</strong></div>
+      <div class="stat-cell"><span class="stat-k">卡片</span><strong class="stat-v tnum">{{fmtInt .SvcCards}}</strong></div>
+      <div class="stat-cell"><span class="stat-k">技能</span><strong class="stat-v tnum">{{fmtInt .SvcSkills}}</strong></div>
+      <div class="stat-cell"><span class="stat-k">關卡</span><strong class="stat-v tnum">{{fmtInt .SvcStages}}</strong></div>
+      <div class="stat-cell"><span class="stat-k">波次</span><strong class="stat-v tnum">{{fmtInt .SvcWaves}}</strong></div>
+      <div class="stat-cell"><span class="stat-k">資料庫</span><strong class="stat-v tnum">{{.SvcDBSize}}</strong></div>
+    </div>
 </div>`)
 
 	tmplCheckup = mustAppPage(`
-<div class="pills" role="navigation" aria-label="健檢中心分頁">
+<div class="pills subnav" role="navigation" aria-label="健檢中心分頁">
   <a class="pill is-active" href="/account/checkup">綁定與背包</a>
   <a class="pill" href="/account/checkup/analysis">組隊分析</a>
 </div>
@@ -1382,7 +1415,7 @@ bearer_token_env_var = "TOS_MCP_TOKEN"</pre>
       <form method="post" action="/account/checkup">
         <input type="hidden" name="csrf" value="{{.CSRF}}">
         <input type="hidden" name="action" value="bind">
-        <div class="form-row">
+        <div class="form-row even">
           <div class="field" style="margin-top:0">
             <label class="lbl" for="ck-uid2">遊戲 UID</label>
             <input class="ctrl mono" id="ck-uid2" type="text" inputmode="numeric" name="uid" value="{{.CheckupUID}}" autocomplete="off" required>
@@ -1402,7 +1435,7 @@ bearer_token_env_var = "TOS_MCP_TOKEN"</pre>
     <form method="post" action="/account/checkup" style="margin-top:.9rem">
       <input type="hidden" name="csrf" value="{{.CSRF}}">
       <input type="hidden" name="action" value="bind">
-      <div class="form-row">
+      <div class="form-row even">
         <div class="field" style="margin-top:0">
           <label class="lbl" for="ck-uid">遊戲 UID</label>
           <input class="ctrl mono" id="ck-uid" type="text" inputmode="numeric" name="uid" placeholder="例：123456789" autocomplete="off" required>
@@ -1441,7 +1474,7 @@ bearer_token_env_var = "TOS_MCP_TOKEN"</pre>
 {{end}}`)
 
 	tmplAnalysis = mustAppPage(`
-<div class="pills" role="navigation" aria-label="健檢中心分頁">
+<div class="pills subnav" role="navigation" aria-label="健檢中心分頁">
   <a class="pill" href="/account/checkup">綁定與背包</a>
   <a class="pill is-active" href="/account/checkup/analysis">組隊分析</a>
 </div>
@@ -1615,9 +1648,9 @@ bearer_token_env_var = "TOS_MCP_TOKEN"</pre>
             <tr>
               <td><strong>{{.Name}}</strong></td>
               <td class="mono">{{.Prefix}}…</td>
-              <td class="mono tnum mut">{{.CreatedAt}}</td>
-              <td class="mono tnum mut">{{.ExpiresAt}}</td>
-              <td class="mono tnum mut">{{if .LastUsedAt}}{{.LastUsedAt}}{{else}}—{{end}}</td>
+              <td class="mono tnum mut" style="font-size:.76rem">{{.CreatedAt}}</td>
+              <td class="mono tnum mut" style="font-size:.76rem">{{.ExpiresAt}}</td>
+              <td class="mono tnum mut" style="font-size:.76rem">{{if .LastUsedAt}}{{.LastUsedAt}}{{else}}—{{end}}</td>
               <td><span class="badge {{.StateClass}}">{{.Status}}</span></td>
               <td style="text-align:right">
                 {{if .Active}}
@@ -1820,13 +1853,13 @@ bearer_token_env_var = "TOS_MCP_TOKEN"</pre>
             <tr>
               <td>
                 <strong>{{.Device}}</strong>{{if .Current}} <span class="badge ok">目前裝置</span>{{end}}
-                <div class="small mut" style="max-width:280px;overflow:hidden;text-overflow:ellipsis">{{if .UserAgent}}{{.UserAgent}}{{else}}—{{end}}</div>
+                <div class="small mut ua-sub" title="{{.UserAgent}}">{{if .UserAgent}}{{.UserAgent}}{{else}}—{{end}}</div>
               </td>
-              <td class="mono">{{if .IP}}{{.IP}}{{else}}—{{end}}</td>
-              <td class="mono tnum mut">{{.CreatedAt}}</td>
-              <td class="mono tnum mut">{{.LastSeen}}</td>
-              <td class="mono tnum mut">{{.ExpiresAt}}</td>
-              <td>
+              <td class="mono" style="font-size:.77rem">{{if .IP}}{{.IP}}{{else}}—{{end}}</td>
+              <td class="mono tnum mut" style="font-size:.75rem">{{.CreatedAt}}</td>
+              <td class="mono tnum mut" style="font-size:.75rem">{{.LastSeen}}</td>
+              <td class="mono tnum mut" style="font-size:.75rem">{{.ExpiresAt}}</td>
+              <td style="text-align:right">
                 {{if .Current}}<span class="mut small">目前</span>
                 {{else}}
                   <form method="post" action="/account/sessions/revoke" style="margin:0">
@@ -2053,7 +2086,7 @@ bearer_token_env_var = "TOS_MCP_TOKEN"</pre>
   </div>
   <p class="card-sub">檢視每位使用者的今日 MCP 用量、私人筆記數、有效 Token／Passkey 與最近來源 IP；點選帳號可篩選下方日誌。</p>
   <div class="table-wrap">
-    <table class="tbl">
+    <table class="tbl tbl-dense">
       <thead>
         <tr><th>帳號</th><th>角色</th><th>狀態</th><th>今日呼叫</th><th>私人筆記</th><th>Token</th><th>Passkey</th><th>最近活動</th><th>最近來源 IP</th><th>健檢</th><th>操作</th></tr>
       </thead>
@@ -2069,10 +2102,10 @@ bearer_token_env_var = "TOS_MCP_TOKEN"</pre>
             <td class="mono tnum">{{.PasskeyCount}}</td>
             <td class="mono tnum mut">{{.LastActivity}}</td>
             <td class="mono">{{if .LastIP}}{{.LastIP}}{{else}}—{{end}}</td>
-            <td class="small">{{if .CheckupBound}}<span class="badge ok">已綁定</span>{{if .CheckupSync}}<div class="mono tnum mut" style="font-size:.75rem">{{.CheckupSync}}</div>{{end}}{{else}}<span class="mut">—</span>{{end}}</td>
+            <td class="small">{{if .CheckupBound}}<span class="badge ok">已綁定</span>{{if .CheckupSync}}<div class="mono tnum mut" style="font-size:.72rem">{{.CheckupSync}}</div>{{end}}{{else}}<span class="mut">—</span>{{end}}</td>
             <td>
               <details class="admin-ops">
-                <summary>管理</summary>
+                <summary class="btn ghost sm" style="min-height:28px;padding:.2rem .55rem;font-size:.75rem">管理</summary>
                 <form method="post" action="/account/admin" onsubmit="return confirm('{{if eq .Status "active"}}停用{{else}}啟用{{end}} @{{.Username}}？')">
                   <input type="hidden" name="csrf" value="{{$.CSRF}}">
                   <input type="hidden" name="action" value="{{if eq .Status "active"}}disable{{else}}enable{{end}}">

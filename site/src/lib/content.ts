@@ -98,6 +98,7 @@ export interface FaqItem {
 }
 
 export const links = {
+  chat: 'https://chat.tos-ai.app/',
   repo: 'https://github.com/Miku0139oao/tos-auto',
   issues: 'https://github.com/Miku0139oao/tos-auto/issues',
   installGuide: 'https://github.com/Miku0139oao/tos-auto#建置',
@@ -110,10 +111,12 @@ export const links = {
 
 export const nav = {
   links: [
-    { label: '功能', href: '/#features' },
-    { label: '展示', href: '/#showcase' },
-    { label: '線上 MCP / 安裝', href: '/#install' },
-    { label: '常見問題', href: '/#faq' },
+    // 區塊錨點只存在於行銷首頁；chat.tos-ai.app 也共用這份導覽，
+    // 所以一律指回行銷站的絕對網址，否則在 chat 頁點了不會有反應。
+    { label: '功能', href: 'https://tos-ai.app/#features' },
+    { label: '展示', href: 'https://tos-ai.app/#showcase' },
+    { label: '線上 MCP / 安裝', href: 'https://tos-ai.app/#install' },
+    { label: '常見問題', href: 'https://tos-ai.app/#faq' },
     { label: 'AI 對話', href: 'https://chat.tos-ai.app/' },
     { label: '帳號中心', href: links.account }
   ] satisfies NavLink[],
@@ -121,29 +124,20 @@ export const nav = {
 };
 
 export const heroDescription = (s: SiteStats) =>
-  `轉珠前先問 AI：這關的盾怎麼解、這隊帶誰。${fmt(s.cards)} 張卡片與 ${fmt(s.stages)} 個關卡每週更新——可直接連線託管遠端 MCP 服務（tos-ai.app/mcp）免建庫開問，或編譯純 Go 執行檔本機離線查詢與輸出圖卡。`;
+  `關卡敵技、該帶哪張卡、這隊少了誰——用一句話問就好。背後是每週跟著遊戲更新的 ${fmt(s.cards)} 張卡片與 ${fmt(s.stages)} 個關卡；整套工具與資料開源，想自架或接進自己的 AI 也歡迎。`;
 
 export const hero = {
-  titleLead: '給 AI 的',
-  titleMain: '神魔之塔攻略資料庫',
+  titleLead: '神魔之塔 ',
+  titleMain: 'AI 攻略助手',
   description: heroDescription(bakedStats),
-  proof: `託管遠端 MCP（tos-ai.app/mcp） · 本機 SQLite 單庫（22 工具） · 純 Go 無 CGO · MIT 授權`,
+  proof: `線上 AI 對話 · 開源工具與資料庫（24 工具） · MIT 授權`,
   attributes: [
     { name: '水', color: '#38bdf8' },
     { name: '火', color: '#fb923c' },
     { name: '木', color: '#4ade80' },
     { name: '光', color: '#facc15' },
     { name: '暗', color: '#c084fc' }
-  ],
-  preview: {
-    image: 'generated/card-2770.svg',
-    lightImage: 'generated/card-2770-light.svg',
-    alt: 'tos-tool image 生成的染香綺狐 ‧ 妲己攻略圖卡（#2770，木屬性妖精類，含三圍、雙主動技、隊長技與隊伍技）',
-    width: 900,
-    height: 1760,
-    command: 'tos-tool image card 妲己',
-    caption: '離線確定性 SVG'
-  }
+  ]
 };
 
 export const featuresFor = (s: SiteStats): Feature[] => [
@@ -153,10 +147,11 @@ export const featuresFor = (s: SiteStats): Feature[] => [
     visual: 'chat',
     title: '自然語言查詢',
     description: '不用背指令或官方用語。問敵技機制、問硬解卡或版面解法，AI 會自己挑選工具交叉查證。',
-    prompt: '五屬盾缺一屬會回血嗎？怎麼解最穩？',
-    chips: ['tos_enemy_skills', 'tos_counters', 'tos_find_cards_by_tag'],
-    answer: '缺任一屬敵人回復 10% HP；可用「五屬心版面」一次湊齊五色，或帶無視多屬盾成員直接擊破。',
-    result: '5 類解盾對策'
+    prompt: '「為歌姬獻上喝采」地獄級尾王怎麼打？',
+    chips: ['tos_get_stage', 'tos_enemy_skills', 'tos_extreme_rank'],
+    answer:
+      '尾王要首消同種 5 組、禁消光、29+ Combo：固定版面或兼具先補首消，進王前存增傷，R10 別首消光以免被反擊。',
+    result: '146 組通關隊伍'
   },
   {
     id: 'tools',
@@ -311,14 +306,14 @@ export const showcaseNoteFor = (s: SiteStats) =>
 export const showcaseNote = showcaseNoteFor(bakedStats);
 
 export const installSection = {
-  title: '線上託管 MCP 或本機自建',
+  title: '想自己跑？整套工具都是開源的',
   description:
-    '想要零建置立刻使用可直接申請帳號接入遠端 MCP（https://tos-ai.app/mcp）；想完全離線或輸出圖卡，也可編譯純 Go 單檔在本機執行；背包健檢遠端與本機皆可使用（遠端於帳號中心綁定後查自己的背包，popular 免綁定）。',
+    '平台上的助手跑在 22 個攻略工具與一份每週更新的資料庫上。同一套東西可以整份帶走：編譯純 Go 單檔在本機離線執行，或接入你自己慣用的 AI。',
   hosted: {
     badge: 'Streamable HTTP · 每週自動同步',
     title: '遠端託管 MCP 服務（免建庫・立即可用）',
     subtitle:
-      '提供 18 個線上查詢與個人筆記工具（管理員 23 個；私人筆記依帳號完全隔離，共用知識層唯讀）；支援 Passkey 無密碼、Discord OAuth 與密碼登入，並附近 30 日用量統計與來源 IP 活動日誌。',
+      '提供 19 個線上查詢與個人筆記工具（管理員 24 個；私人筆記依帳號完全隔離，共用知識層唯讀）；支援 Passkey 無密碼、Discord OAuth 與密碼登入，並附近 30 日用量統計與來源 IP 活動日誌。',
     endpointLabel: 'MCP 端點 URL（Authorization: Bearer tos_…）',
     endpoint: links.mcpEndpoint,
     steps: [
@@ -328,7 +323,7 @@ export const installSection = {
     ],
     primaryCta: { label: '開啟帳號中心 / 管理 Token', href: links.account },
     secondaryCta: { label: '登入（Passkey / Discord）', href: links.login },
-    note: '註：SVG/PNG 圖卡生成（tos_render_image）需本機渲染環境，僅於本機 CLI / stdio MCP 提供；個人健檢（tos_checkup_profile／tos_checkup_rank／tos_checkup_popular）已於遠端 MCP 提供，profile／rank 需先在帳號中心綁定且僅限本人，popular 免綁定。'
+    note: '註：圖卡生成（tos_render_image）遠端已開放，回傳 SVG 本體（MCP image content）；PNG 點陣化需本機執行環境。個人健檢（tos_checkup_profile／tos_checkup_rank／tos_checkup_popular）遠端提供，profile／rank 需先在帳號中心綁定且僅限本人，popular 免綁定。'
   },
   roles: [
     { name: 'tos-scraper', role: '維基爬蟲，建立與更新 data/tos.db' },
@@ -387,7 +382,7 @@ export const faqs: FaqItem[] = [
   {
     question: '需要連網才能用嗎？遠端版和本機版差在哪？',
     answer:
-      '若使用本機編譯版，只有首次 tos-scraper --full 建庫（約 10–20 分鐘）與後續更新資料時需連網，日常查詢與生圖全在本機離線完成，共提供全部 22 個工具（含攻略圖卡渲染與個人健檢中心）。遠端託管版提供 18 個查詢與記憶工具（管理員 23 個），免建庫即可直接用；圖卡渲染因運算資源僅限本機，健檢已放上遠端——profile／rank 於帳號中心綁定後查自己的背包，popular 免綁定。'
+      '若使用本機編譯版，只有首次 tos-scraper --full 建庫（約 10–20 分鐘）與後續更新資料時需連網，日常查詢與生圖全在本機離線完成，共提供全部 22 個工具（含 PNG 圖卡渲染與個人健檢中心）。遠端託管版提供 19 個查詢與記憶工具（管理員 24 個），免建庫即可直接用；圖卡以 SVG 形式提供（PNG 需本機點陣化），健檢 profile／rank 於帳號中心綁定後查自己的背包，popular 免綁定。'
   },
   {
     question: '資料從哪裡來？會不會抓到重複或過時技能？',
@@ -407,10 +402,10 @@ export const faqs: FaqItem[] = [
 ];
 
 export const cta = {
-  title: '現在就接入，開始問。',
+  title: '現在就開始問。',
   description:
-    '直接前往帳號中心以 Discord 或帳號密碼註冊並取得遠端 MCP Token；或下載純 Go 原始碼，在自己的機器上完整離線建庫與自架服務。',
-  primary: { label: '前往帳號中心（遠端 MCP）', href: links.account } satisfies NavLink,
+    '打開對話框，用一句話問關卡、敵技或組隊。想要自己的版本，程式碼與資料庫全部開源，也能接進你自己的 AI。',
+  primary: { label: '開始對話', href: links.chat } satisfies NavLink,
   secondary: { label: 'GitHub 原始碼與自建文件', href: links.repo } satisfies NavLink
 };
 

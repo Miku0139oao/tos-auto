@@ -25,10 +25,10 @@
   <div class="mx-auto max-w-6xl px-4 py-12 sm:px-6 md:py-16">
     <div class="max-w-2xl">
       <h2 class="text-balance text-3xl font-bold tracking-tight md:text-4xl">
-        一個本機資料庫，四項核心能力。
+        聊天窗口背後，是四項扎實能力。
       </h2>
       <p class="mt-3 max-w-prose text-sm leading-relaxed text-muted-foreground sm:text-base">
-        所有卡片、技能、敵技與社群知識都存在單一 SQLite 檔案裡，查卡、解盾、隊伍技去重與生圖都在本地完成。
+        每個回答都從每週更新的攻略資料庫查出來：卡片、技能、敵技與社群排行，查證、組隊、生圖一次完成；整套工具開源，想自己跑也沒問題。
       </p>
     </div>
 
