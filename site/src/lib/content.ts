@@ -89,10 +89,10 @@ export const links = {
 
 export const nav = {
   links: [
-    { label: '功能', href: '#features' },
-    { label: '展示', href: '#showcase' },
-    { label: '線上 MCP / 安裝', href: '#install' },
-    { label: '常見問題', href: '#faq' },
+    { label: '功能', href: '/#features' },
+    { label: '展示', href: '/#showcase' },
+    { label: '線上 MCP / 安裝', href: '/#install' },
+    { label: '常見問題', href: '/#faq' },
     { label: '帳號中心', href: links.account }
   ] satisfies NavLink[],
   cta: { label: '取得專案', href: links.repo } satisfies NavLink

@@ -25,7 +25,7 @@
 <header class="sticky top-0 z-50 border-b border-border/80 bg-background/85 backdrop-blur-md">
   <div class="mx-auto flex h-16 max-w-6xl items-center justify-between gap-3 px-4 sm:px-6">
     <a
-      href="#top"
+      href="/"
       class="inline-flex min-h-11 shrink-0 items-center gap-2 rounded-md px-1.5 outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
       aria-label="{siteName} 首頁"
     >
