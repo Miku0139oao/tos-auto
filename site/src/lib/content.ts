@@ -313,12 +313,12 @@ export const showcaseNote = showcaseNoteFor(bakedStats);
 export const installSection = {
   title: '線上託管 MCP 或本機自建',
   description:
-    '想要零建置立刻使用可直接申請帳號接入遠端 MCP（https://tos-ai.app/mcp）；想完全離線或輸出圖卡／背包健檢，也可編譯純 Go 單檔在本機執行。',
+    '想要零建置立刻使用可直接申請帳號接入遠端 MCP（https://tos-ai.app/mcp）；想完全離線或輸出圖卡，也可編譯純 Go 單檔在本機執行；背包健檢遠端與本機皆可使用（遠端於帳號中心綁定後查自己的背包，popular 免綁定）。',
   hosted: {
     badge: 'Streamable HTTP · 每週自動同步',
     title: '遠端託管 MCP 服務（免建庫・立即可用）',
     subtitle:
-      '提供 15 個線上查詢與個人筆記工具（私人筆記依帳號完全隔離，共用知識層唯讀）；支援 Passkey 無密碼、Discord OAuth 與密碼登入，並附 14 日用量統計與來源 IP 活動日誌。',
+      '提供 18 個線上查詢與個人筆記工具（管理員 23 個；私人筆記依帳號完全隔離，共用知識層唯讀）；支援 Passkey 無密碼、Discord OAuth 與密碼登入，並附近 30 日用量統計與來源 IP 活動日誌。',
     endpointLabel: 'MCP 端點 URL（Authorization: Bearer tos_…）',
     endpoint: links.mcpEndpoint,
     steps: [
@@ -328,7 +328,7 @@ export const installSection = {
     ],
     primaryCta: { label: '開啟帳號中心 / 管理 Token', href: links.account },
     secondaryCta: { label: '登入（Passkey / Discord）', href: links.login },
-    note: '註：SVG/PNG 圖卡生成（tos_render_image）與個人健檢（checkup）因需本機憑證與瀏覽器渲染，僅於本機 CLI / stdio MCP 提供。'
+    note: '註：SVG/PNG 圖卡生成（tos_render_image）需本機渲染環境，僅於本機 CLI / stdio MCP 提供；個人健檢（tos_checkup_profile／tos_checkup_rank／tos_checkup_popular）已於遠端 MCP 提供，profile／rank 需先在帳號中心綁定且僅限本人，popular 免綁定。'
   },
   roles: [
     { name: 'tos-scraper', role: '維基爬蟲，建立與更新 data/tos.db' },
@@ -387,7 +387,7 @@ export const faqs: FaqItem[] = [
   {
     question: '需要連網才能用嗎？遠端版和本機版差在哪？',
     answer:
-      '若使用本機編譯版，只有首次 tos-scraper --full 建庫（約 10–20 分鐘）與後續更新資料時需連網，日常查詢與生圖全在本機離線完成，共提供全部 22 個工具（含攻略圖卡渲染與個人健檢中心）。遠端託管版提供 15 個查詢與記憶工具，免建庫即可直接用；為保護帳號驗證碼與運算資源，圖卡渲染與健檢不放上遠端伺服器。'
+      '若使用本機編譯版，只有首次 tos-scraper --full 建庫（約 10–20 分鐘）與後續更新資料時需連網，日常查詢與生圖全在本機離線完成，共提供全部 22 個工具（含攻略圖卡渲染與個人健檢中心）。遠端託管版提供 18 個查詢與記憶工具（管理員 23 個），免建庫即可直接用；圖卡渲染因運算資源僅限本機，健檢已放上遠端——profile／rank 於帳號中心綁定後查自己的背包，popular 免綁定。'
   },
   {
     question: '資料從哪裡來？會不會抓到重複或過時技能？',
