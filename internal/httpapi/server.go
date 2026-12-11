@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Miku0139oao/tos-auto/internal/auth"
@@ -35,6 +36,9 @@ type Config struct {
 	DiscordClientID     string
 	DiscordClientSecret string
 	DiscordRedirectURL  string // 選填；留空預設 BaseURL + "/login"
+	// DiscordGuildID 設定後，僅允許「位於該 Discord 公會」的新使用者以 Discord 註冊
+	// （需要 guilds scope；既有帳號登入不受影響），結果快取 10 分鐘。留空＝不檢查。
+	DiscordGuildID string
 
 	StateKey  []byte // 32B：OAuth state／CSRF 的 HMAC 金鑰
 	IPHashKey []byte // 32B：IP 雜湊金鑰（配額與限流用；usage 表只存 HMAC，user_logs 依功能需求存明文來源 IP）
@@ -42,6 +46,10 @@ type Config struct {
 	MCPName         string
 	MCPVersion      string
 	MCPInstructions string
+
+	// InviteOnly 開啟時，自助註冊（Discord 與帳號密碼）必須輸入有效邀請碼；
+	// 預設 false＝開放註冊（仍受 register 端點 3 次/小時/IP 限流）。
+	InviteOnly bool
 
 	UserRPS   float64 // 每人每秒請求數（預設 2）
 	UserBurst float64 // 每人瞬間上限（預設 20）
@@ -52,6 +60,10 @@ type Config struct {
 	IPDaily int64   // 每 IP 每日（預設 5000）
 
 	UnauthPerMin float64 // 未認證 /mcp 每分鐘（預設 30）
+
+	// CookieDomain 選填；例如 ".tos-ai.app" 可讓子網域（chat.tos-ai.app）共用登入
+	// cookie。留空＝host-only（預設，較安全）。
+	CookieDomain string
 
 	// CookieInsecure 僅供測試（httptest 走 http）；正式環境必須為 false。
 	CookieInsecure bool
@@ -101,6 +113,15 @@ type Server struct {
 	passkeys *passkeyStore
 	now      func() time.Time
 	logf     func(string, ...any)
+
+	guildMu    sync.Mutex
+	guildCache map[string]guildCacheEntry
+
+	checkupMu sync.Mutex
+
+	popularMu  sync.Mutex
+	popularIDs []int64
+	popularAt  time.Time
 }
 
 // New 建立 Server 並啟動用量背景寫入器；結束時請呼叫 Close。
@@ -146,10 +167,18 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /account/register", s.handleRegister)
 	mux.HandleFunc("GET /account/tokens", s.requireSession(s.handleTokens))
 	mux.HandleFunc("POST /account/tokens", s.requireSession(s.handleTokensPost))
+	mux.HandleFunc("GET /account/notes", s.requireSession(s.handleNotes))
+	mux.HandleFunc("POST /account/notes", s.requireSession(s.handleNotesPost))
+	mux.HandleFunc("GET /account/sessions", s.requireSession(s.handleSessions))
+	mux.HandleFunc("GET /account/checkup", s.requireSession(s.handleCheckup))
+	mux.HandleFunc("POST /account/checkup", s.requireSession(s.handleCheckupPost))
+	mux.HandleFunc("GET /account/checkup/analysis", s.requireSession(s.handleCheckupAnalysis))
+	mux.HandleFunc("POST /account/sessions/revoke", s.requireSession(s.handleSessionRevoke))
 	mux.HandleFunc("GET /account/recovery", s.requireSession(s.handleRecovery))
 	mux.HandleFunc("POST /account/recovery", s.requireSession(s.handleRecoveryPost))
 	mux.HandleFunc("GET /account/logs", s.requireSession(s.handleLogs))
 	mux.HandleFunc("GET /account/admin", s.requireSession(s.handleAdminLogs))
+	mux.HandleFunc("POST /account/admin", s.requireSession(s.handleAdminPost))
 	mux.HandleFunc("GET /account/reset", s.handleResetForm)
 	mux.HandleFunc("POST /account/reset", s.handleReset)
 	mux.HandleFunc("GET /account/export", s.requireSession(s.handleExport))

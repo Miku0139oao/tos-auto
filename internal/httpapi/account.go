@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -56,7 +57,7 @@ func (s *Server) requireSession(h sessionHandler) http.HandlerFunc {
 
 func (s *Server) setSessionCookie(w http.ResponseWriter, raw string) {
 	http.SetCookie(w, &http.Cookie{
-		Name: sessCookie, Value: raw, Path: "/",
+		Name: sessCookie, Value: raw, Path: "/", Domain: s.cfg.CookieDomain,
 		MaxAge:   int(auth.SessionTTL / time.Second),
 		HttpOnly: true, Secure: !s.cfg.CookieInsecure, SameSite: http.SameSiteLaxMode,
 	})
@@ -64,7 +65,7 @@ func (s *Server) setSessionCookie(w http.ResponseWriter, raw string) {
 
 func (s *Server) clearSessionCookie(w http.ResponseWriter) {
 	http.SetCookie(w, &http.Cookie{
-		Name: sessCookie, Value: "", Path: "/", MaxAge: -1,
+		Name: sessCookie, Value: "", Path: "/", Domain: s.cfg.CookieDomain, MaxAge: -1,
 		HttpOnly: true, Secure: !s.cfg.CookieInsecure, SameSite: http.SameSiteLaxMode,
 	})
 }
@@ -80,7 +81,7 @@ func (s *Server) ensureCSRF(w http.ResponseWriter, r *http.Request) string {
 	}
 	v := base64.RawURLEncoding.EncodeToString(b)
 	http.SetCookie(w, &http.Cookie{
-		Name: csrfCookie, Value: v, Path: "/", MaxAge: 86400,
+		Name: csrfCookie, Value: v, Path: "/", Domain: s.cfg.CookieDomain, MaxAge: 86400,
 		HttpOnly: true, Secure: !s.cfg.CookieInsecure, SameSite: http.SameSiteLaxMode,
 	})
 	return v
@@ -165,6 +166,9 @@ func (s *Server) populateAccountStats(u auth.User, d *pageData) {
 	d.ActiveTokens = active
 	d.Passkeys = buildPasskeyViews(passkeys)
 	d.PasskeyCount = len(passkeys)
+	if n, err := s.auth.RecoveryRemaining(u.ID); err == nil {
+		d.RecoveryRemaining = n
+	}
 	d.TodayCalls = s.usage.TodayCount(u.ID)
 	d.DailyLimit = s.cfg.UserDaily
 	d.HasPassword = u.PasswordHash != ""
@@ -298,7 +302,33 @@ func (s *Server) handleAccountHome(w http.ResponseWriter, r *http.Request, u aut
 		d.Error = "找不到這組 Passkey（可能已在其他分頁移除），未變更任何設定。"
 	}
 	s.populateAccountStats(u, &d)
+	if hasMCP, err := s.db.UserHasMCPCalls(u.ID); err == nil {
+		d.OnboardMCP = hasMCP
+	}
+	d.SvcVersion = s.cfg.MCPVersion
+	if st, err := s.db.Stats(); err == nil {
+		d.SvcCards = mapInt64(st["cards"])
+		d.SvcSkills = mapInt64(st["skills"])
+		d.SvcStages = mapInt64(st["stages"])
+		d.SvcWaves = mapInt64(st["waves"])
+		if n, ok := st["db_size_bytes"].(int64); ok {
+			d.SvcDBSize = formatBytes(n)
+		}
+	}
 	s.renderPage(w, r, http.StatusOK, tmplAccount, d)
+}
+
+// mapInt64 從 db.Stats() 的 any 值取 int64（型別視 COUNT 回傳路徑可能不同）。
+func mapInt64(v any) int64 {
+	switch n := v.(type) {
+	case int64:
+		return n
+	case int:
+		return int64(n)
+	case float64:
+		return int64(n)
+	}
+	return 0
 }
 
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
@@ -367,7 +397,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	if u.Status != "active" {
 		s.recordRequestLog(r, u.ID, "auth", "login:password", "帳號已停用", "denied", 0)
-		renderErr(http.StatusForbidden, "此帳號已停用。")
+		renderErr(http.StatusForbidden, "此帳號已停用，請聯絡管理員。")
 		return
 	}
 	raw, err := s.auth.CreateSession(u.ID, r.UserAgent(), ip)
@@ -387,28 +417,29 @@ func (s *Server) handleRegisterForm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	invite := strings.ToUpper(strings.TrimSpace(r.URL.Query().Get("invite")))
-	s.renderPage(w, r, http.StatusOK, tmplRegister, pageData{Title: "註冊", Invite: invite})
+	s.renderPage(w, r, http.StatusOK, tmplRegister, pageData{Title: "註冊", Invite: invite, InviteOnly: s.cfg.InviteOnly})
 }
 
 func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 	ip := s.clientIP(r)
 	if !s.limiter.Allow("register:"+ip, 3.0/3600, 3) {
 		w.Header().Set("Retry-After", "3600")
-		s.renderPage(w, r, http.StatusTooManyRequests, tmplRegister, pageData{Title: "註冊", Error: "註冊嘗試過於頻繁，請稍後再試。"})
+		s.renderPage(w, r, http.StatusTooManyRequests, tmplRegister, pageData{Title: "註冊", Error: "註冊嘗試過於頻繁，請稍後再試。", InviteOnly: s.cfg.InviteOnly})
 		return
 	}
 	if !limitForm(w, r) || !s.checkCSRF(r) {
-		s.renderPage(w, r, http.StatusForbidden, tmplRegister, pageData{Title: "註冊", Error: "表單已過期，請重新載入後再試。"})
+		s.renderPage(w, r, http.StatusForbidden, tmplRegister, pageData{Title: "註冊", Error: "表單已過期，請重新載入後再試。", InviteOnly: s.cfg.InviteOnly})
 		return
 	}
 	invite := strings.ToUpper(strings.TrimSpace(r.PostFormValue("invite")))
 	username := r.PostFormValue("username")
 	email := strings.TrimSpace(r.PostFormValue("email"))
 	password := r.PostFormValue("password")
+	inviteOnly := s.cfg.InviteOnly
 	renderErr := func(status int, msg string) {
-		s.renderPage(w, r, status, tmplRegister, pageData{Title: "註冊", Error: msg, Invite: invite, Username: username})
+		s.renderPage(w, r, status, tmplRegister, pageData{Title: "註冊", Error: msg, Invite: invite, Username: username, InviteOnly: inviteOnly})
 	}
-	if invite == "" {
+	if inviteOnly && invite == "" {
 		renderErr(http.StatusBadRequest, "請輸入邀請碼。")
 		return
 	}
@@ -432,8 +463,10 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return err
 		}
-		if err := auth.ConsumeInviteTx(tx, invite, id); err != nil {
-			return err
+		if inviteOnly {
+			if err := auth.ConsumeInviteTx(tx, invite, id); err != nil {
+				return err
+			}
 		}
 		userID = id
 		return nil
@@ -472,7 +505,7 @@ func (s *Server) finishSignup(w http.ResponseWriter, r *http.Request, userID int
 	if u.DiscordID != "" {
 		s.recordRequestLog(r, u.ID, "auth", "register:discord", "Discord ID "+u.DiscordID, "ok", 0)
 	} else {
-		s.recordRequestLog(r, u.ID, "auth", "register:invite", "", "ok", 0)
+		s.recordRequestLog(r, u.ID, "auth", "register:password", "", "ok", 0)
 	}
 	d := pageData{Title: "恢復碼", User: &u, Section: "recovery", Codes: codes}
 	s.populateAccountStats(u, &d)
@@ -528,6 +561,17 @@ func (s *Server) handleTokensPost(w http.ResponseWriter, r *http.Request, u auth
 		d := pageData{Title: "Token 已建立", User: &u, Section: "tokens", Token: raw, TokenName: name}
 		s.populateAccountStats(u, &d)
 		s.renderPage(w, r, http.StatusOK, tmplTokenCreated, d)
+	case "rename":
+		id, _ := strconv.ParseInt(r.PostFormValue("id"), 10, 64)
+		name := strings.TrimSpace(r.PostFormValue("name"))
+		if id > 0 && name != "" {
+			if err := s.auth.RenameToken(u.ID, id, name); err != nil {
+				s.logf("重新命名 token 失敗：%v", err)
+			} else {
+				s.recordRequestLog(r, u.ID, "token", "token:rename", "id="+strconv.FormatInt(id, 10)+" → "+name, "ok", 0)
+			}
+		}
+		http.Redirect(w, r, "/account/tokens", http.StatusSeeOther)
 	case "revoke":
 		id, _ := strconv.ParseInt(r.PostFormValue("id"), 10, 64)
 		if id > 0 {
@@ -566,14 +610,16 @@ func (s *Server) handleRecoveryPost(w http.ResponseWriter, r *http.Request, u au
 	s.renderPage(w, r, http.StatusOK, tmplCodes, d)
 }
 
-func (s *Server) handleLogs(w http.ResponseWriter, r *http.Request, u auth.User, _ string) {
+func (s *Server) handleLogs(w http.ResponseWriter, r *http.Request, u auth.User, sessionRaw string) {
 	s.usage.Flush()
 	kind := normalizeLogKind(r.URL.Query().Get("kind"))
-	// 「近 14 日」以 SGT 日曆日計：只列今天往前 13 天（含）之後的紀錄，無呼叫日自然缺席。
-	since := time.Now().In(sgt).AddDate(0, 0, -13).Format("2006-01-02")
-	daily, _ := s.db.ListUsageDaily(u.ID, since, 14)
+	// 保留期為 30 天；用量視窗以 SGT 日曆日計（今天往前 29 天），無呼叫日自然缺席。
+	since := time.Now().In(sgt).AddDate(0, 0, -29).Format("2006-01-02")
+	daily, _ := s.db.ListUsageDaily(u.ID, since, 30)
 	logs, _ := s.db.ListUserLogs(u.ID, kind, 100)
-	sessions, _ := s.auth.ListSessions(u.ID)
+	topSince := time.Now().UTC().AddDate(0, 0, -29).Format(time.RFC3339)
+	tops, _ := s.db.TopUserActions(u.ID, "mcp", topSince, 5)
+	stat, _ := s.db.MCPStatsFor(u.ID, topSince)
 	d := pageData{
 		Title:    "使用紀錄與日誌",
 		User:     &u,
@@ -581,10 +627,203 @@ func (s *Server) handleLogs(w http.ResponseWriter, r *http.Request, u auth.User,
 		LogKind:  kind,
 		Daily:    daily,
 		Logs:     buildLogViews(logs),
-		Sessions: buildSessionViews(sessions),
+		TopTools: buildTopTools(tops),
+		MCPTotal: stat.Total,
+		MCPOK:    stat.OK,
+		MCPAvgMS: stat.AvgMS,
+	}
+	if stat.Total > 0 {
+		d.MCPSuccessPct = int(stat.OK * 100 / stat.Total)
 	}
 	s.populateAccountStats(u, &d)
 	s.renderPage(w, r, http.StatusOK, tmplLogs, d)
+}
+
+// handleSessions 顯示 Passkey 管理與作用中的登入工作階段（可逐筆撤銷）。
+func (s *Server) handleSessions(w http.ResponseWriter, r *http.Request, u auth.User, sessionRaw string) {
+	sessions, _ := s.auth.ListSessions(u.ID)
+	d := pageData{
+		Title:    "Passkey 與工作階段",
+		User:     &u,
+		Section:  "sessions",
+		Sessions: buildSessionViews(sessions, auth.SessionHash(sessionRaw)),
+	}
+	switch r.URL.Query().Get("ok") {
+	case "sessions":
+		d.Flash = "已撤銷指定的工作階段。"
+	case "pk_added":
+		d.Flash = "已新增 Passkey，之後可直接無密碼登入。"
+	case "pk_del":
+		d.Flash = "已移除 Passkey。"
+	}
+	if r.URL.Query().Get("err") == "session" {
+		d.Error = "找不到該工作階段，或那是你目前的登入（請改用登出）。"
+	}
+	if r.URL.Query().Get("err") == "pk_del" {
+		d.Error = "找不到這組 Passkey（可能已在其他分頁移除），未變更任何設定。"
+	}
+	s.populateAccountStats(u, &d)
+	s.renderPage(w, r, http.StatusOK, tmplSessions, d)
+}
+
+// handleSessionRevoke 撤銷單一工作階段（id）或其他全部工作階段（mode=others）。
+func (s *Server) handleSessionRevoke(w http.ResponseWriter, r *http.Request, u auth.User, sessionRaw string) {
+	if !limitForm(w, r) || !s.checkCSRF(r) {
+		http.Error(w, "bad request", http.StatusBadRequest)
+		return
+	}
+	if sessionRaw == "" {
+		http.Redirect(w, r, "/account/login", http.StatusSeeOther)
+		return
+	}
+	if r.PostFormValue("mode") == "others" {
+		n, err := s.auth.DeleteOtherSessions(u.ID, sessionRaw)
+		if err != nil {
+			s.logf("撤銷其他工作階段失敗：%v", err)
+			http.Error(w, "internal error", http.StatusInternalServerError)
+			return
+		}
+		s.recordRequestLog(r, u.ID, "account", "session:revoke_others", fmt.Sprintf("撤銷 %d 個", n), "ok", 0)
+		http.Redirect(w, r, "/account/sessions?ok=sessions", http.StatusSeeOther)
+		return
+	}
+	id := strings.TrimSpace(r.PostFormValue("id"))
+	if id == "" || id == auth.SessionHash(sessionRaw) {
+		http.Redirect(w, r, "/account/sessions?err=session", http.StatusSeeOther)
+		return
+	}
+	if err := s.auth.DeleteSessionByOwner(u.ID, id); err != nil {
+		s.logf("撤銷工作階段失敗：%v", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	detail := id
+	if len(detail) > 8 {
+		detail = detail[:8]
+	}
+	s.recordRequestLog(r, u.ID, "account", "session:revoke", "id="+detail+"…", "ok", 0)
+	http.Redirect(w, r, "/account/sessions?ok=sessions", http.StatusSeeOther)
+}
+
+// handleNotes 顯示使用者的私人 MCP 筆記（q 搜尋、kind 篩選、每頁 20 則）。
+func (s *Server) handleNotes(w http.ResponseWriter, r *http.Request, u auth.User, _ string) {
+	q := strings.TrimSpace(r.URL.Query().Get("q"))
+	kind := strings.TrimSpace(r.URL.Query().Get("kind"))
+	page, _ := strconv.Atoi(r.URL.Query().Get("page"))
+	if page < 1 {
+		page = 1
+	}
+	const perPage = 20
+	total, _ := s.db.CountAgentNotesFor(u.ID, q, kind)
+	pages := (total + perPage - 1) / perPage
+	if pages < 1 {
+		pages = 1
+	}
+	if page > pages {
+		page = pages
+	}
+	notes, _ := s.db.ListAgentNotesFor(u.ID, q, kind, perPage, (page-1)*perPage)
+	kinds, _ := s.db.NoteKindCountsFor(u.ID)
+	var promoted []db.AgentNote
+	if u.Role == "admin" {
+		promoted, _ = s.db.ListPromotedNotesFor(u.ID, 20)
+	}
+	pageURL := func(n int) string {
+		v := url.Values{}
+		if q != "" {
+			v.Set("q", q)
+		}
+		if kind != "" {
+			v.Set("kind", kind)
+		}
+		if n > 1 {
+			v.Set("page", strconv.Itoa(n))
+		}
+		if enc := v.Encode(); enc != "" {
+			return "/account/notes?" + enc
+		}
+		return "/account/notes"
+	}
+	d := pageData{
+		Title:     "我的筆記",
+		User:      &u,
+		Section:   "notes",
+		Notes:     buildNoteViews(notes),
+		Promoted:  buildNoteViews(promoted),
+		NoteKinds: kinds,
+		NoteQuery: q,
+		NoteKind:  kind,
+		NotePage:  page,
+		NotePages: pages,
+		NoteTotal: total,
+	}
+	if page > 1 {
+		d.NotePrev = pageURL(page - 1)
+	}
+	if page < pages {
+		d.NoteNext = pageURL(page + 1)
+	}
+	switch r.URL.Query().Get("ok") {
+	case "deleted":
+		d.Flash = "筆記已刪除，Agent 之後不會再召回它。"
+	case "promoted":
+		d.Flash = "筆記已發布到共享知識層，所有使用者的 Agent 都能召回。"
+	case "demoted":
+		d.Flash = "筆記已還原為你的私人筆記。"
+	}
+	switch r.URL.Query().Get("err") {
+	case "delete":
+		d.Error = "找不到該筆記，可能已在其他分頁刪除。"
+	case "promote":
+		d.Error = "無法發布該筆記（僅能發布自己的私人筆記）。"
+	case "demote":
+		d.Error = "無法還原該筆記（僅能還原由你發布的筆記）。"
+	}
+	s.populateAccountStats(u, &d)
+	s.renderPage(w, r, http.StatusOK, tmplNotes, d)
+}
+
+// handleNotesPost 管理私人筆記：刪除，或（管理員）發布到共用層／還原。
+func (s *Server) handleNotesPost(w http.ResponseWriter, r *http.Request, u auth.User, _ string) {
+	if !limitForm(w, r) || !s.checkCSRF(r) {
+		http.Error(w, "bad request", http.StatusBadRequest)
+		return
+	}
+	id, _ := strconv.Atoi(strings.TrimSpace(r.PostFormValue("id")))
+	action := r.PostFormValue("action")
+	switch action {
+	case "promote", "demote":
+		if u.Role != "admin" {
+			s.renderPage(w, r, http.StatusForbidden, tmplMessage, pageData{Title: "權限不足", User: &u, Error: "此操作僅限伺服器管理員。"})
+			return
+		}
+		var err error
+		if action == "promote" {
+			err = s.db.PromoteNote(u.ID, id)
+		} else {
+			err = s.db.DemoteNote(id)
+		}
+		if err != nil {
+			s.logf("%s 筆記失敗：%v", action, err)
+			http.Redirect(w, r, "/account/notes?err="+action, http.StatusSeeOther)
+			return
+		}
+		s.recordRequestLog(r, u.ID, "account", "note:"+action, "id="+strconv.Itoa(id), "ok", 0)
+		http.Redirect(w, r, "/account/notes?ok="+action+"d", http.StatusSeeOther)
+	default:
+		ok, err := s.db.DeleteAgentNoteFor(u.ID, id)
+		if err != nil {
+			s.logf("刪除筆記失敗：%v", err)
+			http.Error(w, "internal error", http.StatusInternalServerError)
+			return
+		}
+		if !ok {
+			http.Redirect(w, r, "/account/notes?err=delete", http.StatusSeeOther)
+			return
+		}
+		s.recordRequestLog(r, u.ID, "account", "note:delete", "id="+strconv.Itoa(id), "ok", 0)
+		http.Redirect(w, r, "/account/notes?ok=deleted", http.StatusSeeOther)
+	}
 }
 
 func (s *Server) handleAdminLogs(w http.ResponseWriter, r *http.Request, u auth.User, _ string) {
@@ -610,6 +849,24 @@ func (s *Server) handleAdminLogs(w http.ResponseWriter, r *http.Request, u auth.
 		AdminUsers:   buildAdminUserViews(users),
 		Logs:         buildLogViews(logs),
 	}
+	switch r.URL.Query().Get("ok") {
+	case "disable":
+		d.Flash = "帳號已停用，該使用者的 session 與 token 已全部失效。"
+	case "enable":
+		d.Flash = "帳號已重新啟用。"
+	case "revoke_tokens":
+		d.Flash = "已撤銷該使用者的全部 API Token。"
+	}
+	switch r.URL.Query().Get("err") {
+	case "confirm":
+		d.Error = "確認字串與使用者名稱不符，未執行任何操作。"
+	case "self":
+		d.Error = "不能停用自己的帳號。"
+	case "notfound":
+		d.Error = "找不到該使用者。"
+	case "internal":
+		d.Error = "操作失敗，請稍後再試。"
+	}
 	s.populateAccountStats(u, &d)
 	s.renderPage(w, r, http.StatusOK, tmplAdmin, d)
 }
@@ -630,15 +887,93 @@ func shortTimestamp(ts string) string {
 	return ts
 }
 
-func buildSessionViews(list []auth.SessionInfo) []auth.SessionInfo {
-	out := make([]auth.SessionInfo, 0, len(list))
+func buildSessionViews(list []auth.SessionInfo, currentID string) []sessionView {
+	out := make([]sessionView, 0, len(list))
 	for _, s := range list {
-		out = append(out, auth.SessionInfo{
+		lastSeen := shortTimestamp(s.LastSeenAt)
+		if strings.TrimSpace(s.LastSeenAt) == "" {
+			lastSeen = "—"
+		}
+		out = append(out, sessionView{
+			ID:        s.ID,
 			CreatedAt: shortTimestamp(s.CreatedAt),
 			ExpiresAt: shortTimestamp(s.ExpiresAt),
+			LastSeen:  lastSeen,
 			IP:        s.IP,
 			UserAgent: s.UserAgent,
+			Device:    deviceLabel(s.UserAgent),
+			Current:   s.ID != "" && s.ID == currentID,
 		})
+	}
+	return out
+}
+
+// deviceLabel 由 User-Agent 粗分瀏覽器與作業系統，方便辨識裝置。
+func deviceLabel(ua string) string {
+	low := strings.ToLower(ua)
+	osName := ""
+	switch {
+	case strings.Contains(low, "iphone"):
+		osName = "iPhone"
+	case strings.Contains(low, "ipad"):
+		osName = "iPad"
+	case strings.Contains(low, "android"):
+		osName = "Android"
+	case strings.Contains(low, "windows"):
+		osName = "Windows"
+	case strings.Contains(low, "mac os"), strings.Contains(low, "macintosh"):
+		osName = "macOS"
+	case strings.Contains(low, "linux"):
+		osName = "Linux"
+	}
+	browser := ""
+	switch {
+	case strings.Contains(low, "edg/"):
+		browser = "Edge"
+	case strings.Contains(low, "firefox/"):
+		browser = "Firefox"
+	case strings.Contains(low, "chrome/"), strings.Contains(low, "crios/"):
+		browser = "Chrome"
+	case strings.Contains(low, "safari/"):
+		browser = "Safari"
+	}
+	switch {
+	case osName != "" && browser != "":
+		return browser + " · " + osName
+	case osName != "":
+		return osName
+	case browser != "":
+		return browser
+	default:
+		return "未知裝置"
+	}
+}
+
+func buildNoteViews(list []db.AgentNote) []noteView {
+	out := make([]noteView, 0, len(list))
+	for _, n := range list {
+		out = append(out, noteView{AgentNote: n, Updated: shortTimestamp(n.UpdatedAt)})
+	}
+	return out
+}
+
+func buildTopTools(list []db.ActionCount) []topTool {
+	out := make([]topTool, 0, len(list))
+	var max int64
+	for _, a := range list {
+		if a.Count > max {
+			max = a.Count
+		}
+	}
+	for _, a := range list {
+		pct := 0
+		if max > 0 {
+			pct = int(a.Count * 100 / max)
+			if pct < 3 {
+				pct = 3
+			}
+		}
+		out = append(out, topTool{Action: a.Action, Count: a.Count, Pct: pct})
 	}
 	return out
 }
@@ -706,6 +1041,8 @@ func buildAdminUserViews(list []db.AdminUserSummary) []adminUserView {
 			PasskeyCount: u.PasskeyCount,
 			LastActivity: last,
 			LastIP:       u.LastIP,
+			CheckupBound: u.CheckupBound,
+			CheckupSync:  shortTimestamp(u.CheckupSync),
 		})
 	}
 	return out
@@ -741,6 +1078,10 @@ func (s *Server) handleReset(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.auth.ResetPasswordWithRecovery(username, code, password); err != nil {
+		if errors.Is(err, auth.ErrUserDisabled) {
+			renderErr(http.StatusForbidden, "此帳號已停用，請聯絡管理員。")
+			return
+		}
 		renderErr(http.StatusUnauthorized, "使用者名稱或恢復碼錯誤，或恢復碼已使用。")
 		return
 	}
@@ -769,6 +1110,14 @@ func (s *Server) handleExport(w http.ResponseWriter, r *http.Request, u auth.Use
 		"passkeys":    passkeys,
 		"notes":       notes,
 		"logs":        logs,
+	}
+	// 健檢綁定只匯出 UID 與時戳；token 密文與明文都不出現在匯出檔。
+	if b, err := s.db.GetCheckupBinding(u.ID); err == nil && b != nil {
+		payload["checkup"] = map[string]any{
+			"uid":          b.UID,
+			"bound_at":     b.BoundAt,
+			"last_sync_at": b.LastSyncAt,
+		}
 	}
 	name := sanitizeFilename(u.Username)
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
@@ -815,10 +1164,17 @@ func (s *Server) handleDelete(w http.ResponseWriter, r *http.Request, u auth.Use
 	if s.usage != nil {
 		s.usage.Flush()
 	}
+	// 健檢綁定與（若無其他帳號共用）背包快照一併刪除。
+	checkupUID, _ := s.db.DeleteCheckupBindingsForUser(u.ID)
 	if err := s.auth.DeleteAccount(u.ID); err != nil {
 		s.logf("刪除帳號失敗：%v", err)
 		s.renderPage(w, r, http.StatusInternalServerError, tmplMessage, pageData{Title: "刪除失敗", User: &u, Message: "刪除時發生錯誤，請稍後再試或聯絡管理員。"})
 		return
+	}
+	if checkupUID > 0 {
+		if n, _ := s.db.CountCheckupBindingsForUID(checkupUID); n == 0 {
+			_ = s.db.DeleteCheckupSnapshot(checkupUID)
+		}
 	}
 	s.clearSessionCookie(w)
 	s.renderPage(w, r, http.StatusOK, tmplMessage, pageData{Title: "帳號已刪除", Message: "你的帳號、token、session、恢復碼與私人筆記已永久刪除。"})
@@ -885,4 +1241,57 @@ func (s *Server) handleDiscordUnlink(w http.ResponseWriter, r *http.Request, u a
 	}
 	s.recordRequestLog(r, u.ID, "account", "discord:unlink", "", "ok", 0)
 	http.Redirect(w, r, "/account?ok=unlinked", http.StatusSeeOther)
+}
+
+// handleAdminPost 管理員操作：停用／啟用帳號、撤銷某使用者的全部 Token。
+// 所有操作都要求輸入目標使用者名稱作為確認，並寫入 user_logs。
+func (s *Server) handleAdminPost(w http.ResponseWriter, r *http.Request, u auth.User, _ string) {
+	if u.Role != "admin" {
+		s.renderPage(w, r, http.StatusForbidden, tmplMessage, pageData{Title: "權限不足", User: &u, Error: "此操作僅限伺服器管理員。"})
+		return
+	}
+	if !limitForm(w, r) || !s.checkCSRF(r) {
+		http.Error(w, "bad request", http.StatusBadRequest)
+		return
+	}
+	targetID, _ := strconv.ParseInt(strings.TrimSpace(r.PostFormValue("user_id")), 10, 64)
+	target, err := s.auth.FindUserByID(targetID)
+	if err != nil {
+		http.Redirect(w, r, "/account/admin?err=notfound", http.StatusSeeOther)
+		return
+	}
+	confirm := strings.TrimPrefix(strings.TrimSpace(r.PostFormValue("confirm")), "@")
+	if !strings.EqualFold(confirm, target.Username) {
+		http.Redirect(w, r, "/account/admin?err=confirm", http.StatusSeeOther)
+		return
+	}
+	action := r.PostFormValue("action")
+	switch action {
+	case "disable", "enable":
+		if target.ID == u.ID && action == "disable" {
+			http.Redirect(w, r, "/account/admin?err=self", http.StatusSeeOther)
+			return
+		}
+		status := "active"
+		if action == "disable" {
+			status = "disabled"
+		}
+		if err := s.auth.SetStatus(target.ID, status); err != nil {
+			s.logf("設定帳號狀態失敗：%v", err)
+			http.Redirect(w, r, "/account/admin?err=internal", http.StatusSeeOther)
+			return
+		}
+		s.recordRequestLog(r, u.ID, "account", "admin:"+action, "@"+target.Username, "ok", 0)
+		http.Redirect(w, r, "/account/admin?ok="+action, http.StatusSeeOther)
+	case "revoke_tokens":
+		if err := s.auth.RevokeAllTokens(target.ID); err != nil {
+			s.logf("撤銷全部 token 失敗：%v", err)
+			http.Redirect(w, r, "/account/admin?err=internal", http.StatusSeeOther)
+			return
+		}
+		s.recordRequestLog(r, u.ID, "account", "admin:revoke_tokens", "@"+target.Username, "ok", 0)
+		http.Redirect(w, r, "/account/admin?ok=revoke_tokens", http.StatusSeeOther)
+	default:
+		s.renderPage(w, r, http.StatusBadRequest, tmplMessage, pageData{Title: "未知操作", User: &u, Message: "無法辨識的表單動作。"})
+	}
 }

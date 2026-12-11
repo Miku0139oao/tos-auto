@@ -152,6 +152,119 @@ func (d *DB) SearchAgentNotesFor(userID int64, query, kind string, limit int) ([
 	return scanAgentNotes(rows)
 }
 
+// noteWhere 組出私人筆記查詢的 WHERE（user_id 固定，query/kind 選填）。
+func noteWhere(userID int64, query, kind string) (string, []any) {
+	where := []string{"user_id = ?"}
+	args := []any{userID}
+	if k := strings.TrimSpace(kind); k != "" {
+		where = append(where, "kind = ?")
+		args = append(args, k)
+	}
+	if q := strings.TrimSpace(query); q != "" {
+		like := "%" + likeContains(q) + "%"
+		where = append(where, `(text LIKE ? ESCAPE '\' OR key LIKE ? ESCAPE '\' OR source LIKE ? ESCAPE '\' OR ref LIKE ? ESCAPE '\')`)
+		args = append(args, like, like, like, like)
+	}
+	return strings.Join(where, " AND "), args
+}
+
+// ListAgentNotesFor 列出使用者「自己的」私人筆記（不含共享層），供帳號中心管理；
+// query／kind 篩選語義同 SearchAgentNotesFor，排序以最近更新為主，支援分頁。
+func (d *DB) ListAgentNotesFor(userID int64, query, kind string, limit, offset int) ([]AgentNote, error) {
+	if userID <= 0 {
+		return nil, nil
+	}
+	if limit <= 0 {
+		limit = 20
+	}
+	if limit > 100 {
+		limit = 100
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	where, args := noteWhere(userID, query, kind)
+	q := `SELECT ` + agentNoteCols + ` FROM agent_notes WHERE ` + where +
+		` ORDER BY updated_at DESC, id DESC LIMIT ? OFFSET ?`
+	args = append(args, limit, offset)
+	rows, err := d.sql.Query(q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return scanAgentNotes(rows)
+}
+
+// CountAgentNotesFor 計算私人筆記符合篩選條件的總數（分頁用）。
+func (d *DB) CountAgentNotesFor(userID int64, query, kind string) (int, error) {
+	if userID <= 0 {
+		return 0, nil
+	}
+	where, args := noteWhere(userID, query, kind)
+	var n int
+	err := d.sql.QueryRow(`SELECT COUNT(*) FROM agent_notes WHERE `+where, args...).Scan(&n)
+	return n, err
+}
+
+// ListPromotedNotesFor 列出由指定管理員發布到共享層的筆記（可還原）。
+func (d *DB) ListPromotedNotesFor(adminID int64, limit int) ([]AgentNote, error) {
+	if adminID <= 0 {
+		return nil, nil
+	}
+	if limit <= 0 || limit > 100 {
+		limit = 50
+	}
+	rows, err := d.sql.Query(`SELECT `+agentNoteCols+` FROM agent_notes
+		WHERE user_id = 0 AND origin_user_id = ? ORDER BY promoted_at DESC, id DESC LIMIT ?`, adminID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return scanAgentNotes(rows)
+}
+
+// DeleteAgentNoteFor 刪除使用者的私人筆記；共享層（user_id=0）不可由使用者刪除。
+// 回傳是否真的刪到一列。
+func (d *DB) DeleteAgentNoteFor(userID int64, id int) (bool, error) {
+	if userID <= 0 || id <= 0 {
+		return false, nil
+	}
+	res, err := d.sql.Exec(`DELETE FROM agent_notes WHERE id = ? AND user_id = ?`, id, userID)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
+}
+
+// NoteKindCount 是私人筆記的分類統計。
+type NoteKindCount struct {
+	Kind  string `json:"kind"`
+	Count int64  `json:"count"`
+}
+
+// NoteKindCountsFor 統計使用者私人筆記的分類（多→少）。
+func (d *DB) NoteKindCountsFor(userID int64) ([]NoteKindCount, error) {
+	if userID <= 0 {
+		return nil, nil
+	}
+	rows, err := d.sql.Query(`SELECT kind, COUNT(*) FROM agent_notes WHERE user_id = ?
+		GROUP BY kind ORDER BY 2 DESC, 1`, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []NoteKindCount
+	for rows.Next() {
+		var k NoteKindCount
+		if err := rows.Scan(&k.Kind, &k.Count); err != nil {
+			return nil, err
+		}
+		out = append(out, k)
+	}
+	return out, rows.Err()
+}
+
 // AgentNotesForCard 取與某張卡相關的共享層筆記（本機模式）。詳見 AgentNotesForCardFor。
 func (d *DB) AgentNotesForCard(cardID int, name string, limit int) ([]AgentNote, error) {
 	return d.AgentNotesForCardFor(0, cardID, name, limit)

@@ -385,6 +385,23 @@ func (m *Manager) RevokeAllTokens(userID int64) error {
 	return err
 }
 
+// RenameToken 重新命名使用者的有效 token（1–40 字元）。
+func (m *Manager) RenameToken(userID, tokenID int64, name string) error {
+	name = strings.TrimSpace(name)
+	if name == "" || len([]rune(name)) > 40 {
+		return fmt.Errorf("auth: token 名稱需為 1–40 字元")
+	}
+	res, err := m.d.SQL().Exec(`UPDATE api_tokens SET name = ?
+		WHERE id = ? AND user_id = ? AND revoked_at IS NULL`, name, tokenID, userID)
+	if err != nil {
+		return err
+	}
+	if rows, _ := res.RowsAffected(); rows == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 // ───────────────────────── web session ─────────────────────────
 
 // CreateSession 建立 web session（cookie 存明碼，DB 存 SHA-256），預設 14 天。
@@ -409,11 +426,12 @@ func (m *Manager) ResolveSession(raw string) (User, error) {
 	if raw == "" {
 		return User{}, ErrInvalidSession
 	}
+	h := hashSecret(raw)
 	var (
 		userID  int64
 		expires string
 	)
-	err := m.d.SQL().QueryRow(`SELECT user_id, expires_at FROM sessions WHERE id_hash = ?`, hashSecret(raw)).
+	err := m.d.SQL().QueryRow(`SELECT user_id, expires_at FROM sessions WHERE id_hash = ?`, h).
 		Scan(&userID, &expires)
 	if err == sql.ErrNoRows {
 		return User{}, ErrInvalidSession
@@ -424,6 +442,10 @@ func (m *Manager) ResolveSession(raw string) (User, error) {
 	if t, err := time.Parse(time.RFC3339, expires); err != nil || !t.After(time.Now().UTC()) {
 		return User{}, ErrInvalidSession
 	}
+	// 記錄最後活動（最多每 5 分鐘寫一次，避免每個請求都寫入）。
+	cutoff := time.Now().UTC().Add(-5 * time.Minute).Format(time.RFC3339)
+	_, _ = m.d.SQL().Exec(`UPDATE sessions SET last_seen_at = ?
+		WHERE id_hash = ? AND (last_seen_at = '' OR last_seen_at < ?)`, stamp(), h, cutoff)
 	u, err := m.FindUserByID(userID)
 	if err != nil {
 		return User{}, ErrInvalidSession
@@ -446,19 +468,24 @@ func (m *Manager) DeleteAllSessions(userID int64) error {
 	return err
 }
 
-// SessionInfo 描述目前仍有效的登入工作階段（不含雜湊 ID）。
+// SessionInfo 描述目前仍有效的登入工作階段（不含明碼；ID 為不可逆雜湊，僅供撤銷識別）。
 type SessionInfo struct {
-	CreatedAt string `json:"created_at"`
-	ExpiresAt string `json:"expires_at"`
-	UserAgent string `json:"user_agent,omitempty"`
-	IP        string `json:"ip,omitempty"`
+	ID         string `json:"id,omitempty"`
+	CreatedAt  string `json:"created_at"`
+	ExpiresAt  string `json:"expires_at"`
+	LastSeenAt string `json:"last_seen_at,omitempty"`
+	UserAgent  string `json:"user_agent,omitempty"`
+	IP         string `json:"ip,omitempty"`
 }
+
+// SessionHash 回傳 session 明碼的儲存雜湊；供 handler 辨識「目前裝置」。
+func SessionHash(raw string) string { return hashSecret(strings.TrimSpace(raw)) }
 
 // ListSessions 列出使用者未過期的工作階段（最新在前）。
 func (m *Manager) ListSessions(userID int64) ([]SessionInfo, error) {
 	now := stamp()
 	rows, err := m.d.SQL().Query(
-		`SELECT created_at, expires_at, COALESCE(user_agent, ''), COALESCE(ip, '')
+		`SELECT id_hash, created_at, expires_at, COALESCE(last_seen_at, ''), COALESCE(user_agent, ''), COALESCE(ip, '')
 		 FROM sessions WHERE user_id = ? AND expires_at > ? ORDER BY created_at DESC`, userID, now)
 	if err != nil {
 		return nil, err
@@ -467,12 +494,29 @@ func (m *Manager) ListSessions(userID int64) ([]SessionInfo, error) {
 	var out []SessionInfo
 	for rows.Next() {
 		var s SessionInfo
-		if err := rows.Scan(&s.CreatedAt, &s.ExpiresAt, &s.UserAgent, &s.IP); err != nil {
+		if err := rows.Scan(&s.ID, &s.CreatedAt, &s.ExpiresAt, &s.LastSeenAt, &s.UserAgent, &s.IP); err != nil {
 			return nil, err
 		}
 		out = append(out, s)
 	}
 	return out, rows.Err()
+}
+
+// DeleteSessionByOwner 撤銷屬於 userID 的指定工作階段（以雜湊 ID 指定）。
+func (m *Manager) DeleteSessionByOwner(userID int64, idHash string) error {
+	_, err := m.d.SQL().Exec(`DELETE FROM sessions WHERE id_hash = ? AND user_id = ?`,
+		strings.TrimSpace(idHash), userID)
+	return err
+}
+
+// DeleteOtherSessions 撤銷 userID 除 keepRaw 以外的全部工作階段，回傳撤銷數。
+func (m *Manager) DeleteOtherSessions(userID int64, keepRaw string) (int64, error) {
+	res, err := m.d.SQL().Exec(`DELETE FROM sessions WHERE user_id = ? AND id_hash <> ?`,
+		userID, hashSecret(strings.TrimSpace(keepRaw)))
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
 }
 
 // invalidateCredentialsTx 撤銷使用者全部 session 與 token（重設密碼/停用帳號時，

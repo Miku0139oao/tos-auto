@@ -1,4 +1,4 @@
-// Command tos-seed 以 v13 schema 建立（或沿用）目標資料庫，並從舊版資料庫
+// Command tos-seed 以 v14 schema 建立（或沿用）目標資料庫，並從舊版資料庫
 // 複製遊戲與論壇內容。
 //
 // 安全邊界（與 integration-spec 的「種子純度」一致）：
@@ -81,7 +81,7 @@ type Summary struct {
 	TotalMs   int64         `json:"total_ms"`
 }
 
-// seed 執行複製。from 以唯讀開啟；to 由 db.Open 建立 v13 schema（WAL）。
+// seed 執行複製。from 以唯讀開啟；to 由 db.Open 建立 v14 schema（WAL）。
 func seed(ctx context.Context, from, to string) (Summary, error) {
 	var sum Summary
 	sum.From, sum.To = from, to
@@ -121,8 +121,8 @@ func seed(ctx context.Context, from, to string) (Summary, error) {
 	if fromVer == "" {
 		return sum, fmt.Errorf("來源資料庫缺少 meta.schema_version，看起來不是 tos-auto 資料庫")
 	}
-	if v, err := strconv.Atoi(fromVer); err != nil || v > 13 {
-		return sum, fmt.Errorf("來源 schema_version=%q 無法解析或比此工具支援的 13 新", fromVer)
+	if v, err := strconv.Atoi(fromVer); err != nil || v > 15 {
+		return sum, fmt.Errorf("來源 schema_version=%q 無法解析或比此工具支援的 15 新", fromVer)
 	}
 
 	// 確認來源具備全部待複製的表。
@@ -137,7 +137,7 @@ func seed(ctx context.Context, from, to string) (Summary, error) {
 		}
 	}
 
-	// 目標：db.Open 會套用 v13 schema 並寫入 schema_version=13。
+	// 目標：db.Open 會套用 v15 schema 並寫入 schema_version=15。
 	target, err := db.Open(toAbs)
 	if err != nil {
 		return sum, fmt.Errorf("開啟目標資料庫: %w", err)

@@ -47,6 +47,8 @@ type AdminUserSummary struct {
 	PasskeyCount  int
 	LastActivity  string
 	LastIP        string
+	CheckupBound  bool
+	CheckupSync   string
 }
 
 func isBusyErr(err error) bool {
@@ -218,6 +220,69 @@ func (d *DB) ListUserLogs(userID int64, kind string, limit int) ([]UserLog, erro
 	return out, rows.Err()
 }
 
+// ActionCount 是某類日誌中 action 的次數統計。
+type ActionCount struct {
+	Action string `json:"action"`
+	Count  int64  `json:"count"`
+}
+
+// UserHasMCPCalls 回報使用者是否曾有過 kind=mcp 的呼叫紀錄（onboarding 用）。
+func (d *DB) UserHasMCPCalls(userID int64) (bool, error) {
+	if userID <= 0 {
+		return false, nil
+	}
+	var n int
+	err := d.sql.QueryRow(`SELECT EXISTS(SELECT 1 FROM user_logs WHERE user_id = ? AND kind = 'mcp')`, userID).Scan(&n)
+	return n == 1, err
+}
+
+// MCPStat 是某段時間內 MCP 呼叫的彙總（總數、成功數、平均延遲）。
+type MCPStat struct {
+	Total int64
+	OK    int64
+	AvgMS int64
+}
+
+// MCPStatsFor 統計使用者自 since（RFC3339）以來 kind=mcp 的呼叫表現。
+func (d *DB) MCPStatsFor(userID int64, since string) (MCPStat, error) {
+	var st MCPStat
+	if userID <= 0 {
+		return st, nil
+	}
+	err := d.sql.QueryRow(`SELECT COUNT(*),
+		COALESCE(SUM(CASE WHEN status = 'ok' THEN 1 ELSE 0 END), 0),
+		COALESCE(CAST(AVG(latency_ms) AS INTEGER), 0)
+		FROM user_logs WHERE user_id = ? AND kind = 'mcp' AND ts >= ?`, userID, since).
+		Scan(&st.Total, &st.OK, &st.AvgMS)
+	return st, err
+}
+
+// TopUserActions 統計使用者自 since（RFC3339）以來某類日誌的 action 次數（多→少）。
+func (d *DB) TopUserActions(userID int64, kind, since string, limit int) ([]ActionCount, error) {
+	if userID <= 0 {
+		return nil, nil
+	}
+	if limit <= 0 || limit > 50 {
+		limit = 8
+	}
+	rows, err := d.sql.Query(`SELECT action, COUNT(*) AS n FROM user_logs
+		WHERE user_id = ? AND kind = ? AND ts >= ?
+		GROUP BY action ORDER BY n DESC, action LIMIT ?`, userID, kind, since, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []ActionCount
+	for rows.Next() {
+		var a ActionCount
+		if err := rows.Scan(&a.Action, &a.Count); err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
 // AdminUserSummaries 查詢全部使用者的當日呼叫量、筆記數、憑證數與最近活動／IP。
 func (d *DB) AdminUserSummaries(day string) ([]AdminUserSummary, error) {
 	rows, err := d.sql.Query(`
@@ -231,7 +296,9 @@ func (d *DB) AdminUserSummaries(day string) ([]AdminUserSummary, error) {
 			(SELECT COUNT(*) FROM passkeys p WHERE p.user_id = u.id),
 			COALESCE((SELECT l.ts FROM user_logs l WHERE l.user_id = u.id ORDER BY l.id DESC LIMIT 1), ''),
 			COALESCE((SELECT l.ip FROM user_logs l WHERE l.user_id = u.id AND l.ip != '' ORDER BY l.id DESC LIMIT 1),
-			         COALESCE((SELECT s.ip FROM sessions s WHERE s.user_id = u.id AND s.ip != '' ORDER BY s.created_at DESC LIMIT 1), ''))
+			         COALESCE((SELECT s.ip FROM sessions s WHERE s.user_id = u.id AND s.ip != '' ORDER BY s.created_at DESC LIMIT 1), '')),
+			EXISTS(SELECT 1 FROM checkup_bindings cb WHERE cb.user_id = u.id),
+			COALESCE((SELECT cb.last_sync_at FROM checkup_bindings cb WHERE cb.user_id = u.id), '')
 		FROM users u
 		ORDER BY u.id`, day, time.Now().UTC().Format(time.RFC3339))
 	if err != nil {
@@ -243,7 +310,7 @@ func (d *DB) AdminUserSummaries(day string) ([]AdminUserSummary, error) {
 		var r AdminUserSummary
 		if err := rows.Scan(&r.ID, &r.Username, &r.Email, &r.Role, &r.Status, &r.CreatedAt,
 			&r.DiscordLinked, &r.TodayCalls, &r.NoteCount, &r.ActiveTokens, &r.PasskeyCount,
-			&r.LastActivity, &r.LastIP); err != nil {
+			&r.LastActivity, &r.LastIP, &r.CheckupBound, &r.CheckupSync); err != nil {
 			return nil, err
 		}
 		out = append(out, r)

@@ -65,6 +65,7 @@ func ConsumeInviteTx(tx *sql.Tx, raw string, userID int64) error {
 
 // GenerateRecoveryCodes 重新產生使用者的 8 組恢復碼（舊碼全部作廢）。
 // 回傳明碼，僅此一次可見。
+// GenerateRecoveryCodes 重新產生 8 組一次性恢復碼（舊碼全部作廢）。
 func (m *Manager) GenerateRecoveryCodes(userID int64) ([]string, error) {
 	var codes []string
 	err := m.d.Tx(func(tx *sql.Tx) error {
@@ -91,6 +92,14 @@ func (m *Manager) GenerateRecoveryCodes(userID int64) ([]string, error) {
 	return codes, nil
 }
 
+// RecoveryRemaining 回傳尚未使用的恢復碼數量。
+func (m *Manager) RecoveryRemaining(userID int64) (int, error) {
+	var n int
+	err := m.d.SQL().QueryRow(`SELECT COUNT(*) FROM recovery_codes
+		WHERE user_id = ? AND used_at IS NULL`, userID).Scan(&n)
+	return n, err
+}
+
 // ResetPasswordWithRecovery 以「使用者名稱或 email＋恢復碼」重設密碼。
 // 同一交易內：標記恢復碼已用、更新密碼、撤銷全部 session 與 token（design-spec §4.4）。
 func (m *Manager) ResetPasswordWithRecovery(login, code, newPassword string) error {
@@ -100,6 +109,10 @@ func (m *Manager) ResetPasswordWithRecovery(login, code, newPassword string) err
 	u, err := m.FindUserByLogin(login)
 	if err != nil {
 		return err
+	}
+	// 停用帳號不得以恢復碼重設密碼（否則等同繞過停用）。
+	if u.Status != "active" {
+		return ErrUserDisabled
 	}
 	hash, err := HashPassword(newPassword)
 	if err != nil {

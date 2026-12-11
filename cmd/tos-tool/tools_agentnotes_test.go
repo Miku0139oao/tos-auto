@@ -60,12 +60,24 @@ func TestServeRememberSharedRole(t *testing.T) {
 	adminAPI := base.ForUser(1, toolapi.DefaultLimits)
 
 	userTools := serveToolsFor(userAPI, false)
-	if len(userTools) != 15 {
-		t.Fatalf("一般使用者可見工具數 = %d，預期 15", len(userTools))
+	if len(userTools) != 18 {
+		t.Fatalf("一般使用者可見工具數 = %d，預期 18", len(userTools))
 	}
 	adminTools := serveToolsFor(adminAPI, true)
-	if len(adminTools) != 20 {
-		t.Fatalf("管理員可見工具數 = %d，預期 20", len(adminTools))
+	if len(adminTools) != 23 {
+		t.Fatalf("管理員可見工具數 = %d，預期 23", len(adminTools))
+	}
+	// 健檢工具對所有人可見；未綁定時回引導訊息而非錯誤。
+	ck := findTool(userTools, "tos_checkup_profile")
+	if ck == nil {
+		t.Fatal("找不到 tos_checkup_profile")
+	}
+	ckOut, ckErr := ck.Handler(map[string]any{})
+	if ckErr != nil {
+		t.Fatalf("未綁定呼叫 tos_checkup_profile 不應回錯：%v", ckErr)
+	}
+	if m, _ := ckOut.(map[string]any); m["bound"] != false {
+		t.Fatalf("未綁定應回 bound=false：%+v", ckOut)
 	}
 
 	userRem := findTool(userTools, "tos_remember")

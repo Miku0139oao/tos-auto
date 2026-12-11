@@ -231,14 +231,14 @@ func TestPasskeyRegisterLoginDeleteAndReplay(t *testing.T) {
 		t.Fatalf("重放 register/finish = %d，期望 400", rReplay.StatusCode)
 	}
 
-	// 確認 DB 與 /account 畫面顯示新綁定的 Passkey
+	// 確認 DB 與 /account/sessions 畫面顯示新綁定的 Passkey
 	pks, err := e.auth.ListPasskeys(u.ID)
 	if err != nil || len(pks) != 1 || pks[0].Name != "MacBook Touch ID" {
 		t.Fatalf("ListPasskeys = %+v, err=%v", pks, err)
 	}
-	acctHTML := bodyOf(t, e.get(t, "/account"))
+	acctHTML := bodyOf(t, e.get(t, "/account/sessions"))
 	if !strings.Contains(acctHTML, "MacBook Touch ID") || !strings.Contains(acctHTML, "裝置內建 / 跨裝置") {
-		t.Fatalf("/account 未顯示 Passkey 清單：\n%s", trunc(acctHTML, 800))
+		t.Fatalf("/account/sessions 未顯示 Passkey 清單：\n%s", trunc(acctHTML, 800))
 	}
 
 	// 3. 登出並以 Passkey 無密碼登入

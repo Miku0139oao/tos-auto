@@ -299,6 +299,17 @@ CREATE TABLE IF NOT EXISTS checkup_players (
   fetched_at       TEXT    NOT NULL DEFAULT ''
 );
 
+CREATE TABLE IF NOT EXISTS checkup_bindings (
+  user_id      INTEGER PRIMARY KEY,
+  uid          INTEGER NOT NULL,
+  token_enc    BLOB    NOT NULL,               -- AES-256-GCM(nonce||ciphertext)，金鑰由 StateKey 派生
+  token_state  TEXT    NOT NULL DEFAULT 'ok',  -- ok | expired
+  last_error   TEXT    NOT NULL DEFAULT '',
+  bound_at     TEXT    NOT NULL,
+  last_sync_at TEXT    NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_checkup_bindings_uid ON checkup_bindings(uid);
+
 CREATE TABLE IF NOT EXISTS checkup_cards (
   uid           INTEGER NOT NULL,
   card_id       INTEGER NOT NULL,
@@ -389,7 +400,8 @@ CREATE TABLE IF NOT EXISTS sessions (
   created_at TEXT NOT NULL,
   expires_at TEXT NOT NULL,
   user_agent TEXT,
-  ip         TEXT
+  ip         TEXT,
+  last_seen_at TEXT NOT NULL DEFAULT ''        -- 最後活動（節流更新；空字串＝尚未記錄）
 );
 CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
 

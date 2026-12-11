@@ -290,7 +290,7 @@ export const installSection = {
     endpointLabel: 'MCP 端點 URL（Authorization: Bearer tos_…）',
     endpoint: links.mcpEndpoint,
     steps: [
-      '憑邀請碼（或搭配 Discord）至帳號註冊頁完成建帳並保存恢復碼。',
+      '以免邀請碼的開放註冊（Discord 一鍵或帳號密碼）至帳號註冊頁完成建帳並保存恢復碼。',
       '在帳號中心建立具名 API Token（預設 90 天或可選 30／365 天與永久有效）。',
       '依照帳號中心內建的 5 家 Client 範本（Claude Code / Codex / Cursor / Antigravity / oh-my-pi）貼上端點與 Token。'
     ],
@@ -350,7 +350,7 @@ export const faqs: FaqItem[] = [
   {
     question: '有提供免自己建庫的遠端 MCP 服務嗎？',
     answer:
-      '有的，本專案於 https://tos-ai.app/mcp 提供託管 Streamable HTTP MCP 服務（目前採邀請碼註冊，支援 Discord OAuth、Passkey 無密碼登入與密碼＋恢復碼）。登入 https://tos-ai.app/account 建立 API Token 後即可直接連進 Claude Code、Codex CLI、Cursor、Antigravity 與 oh-my-pi，資料庫每週自動同步維基、隊伍技與巴哈攻略，並隔離每位使用者的私人筆記與提供使用／IP 日誌。'
+      '有的，本專案於 https://tos-ai.app/mcp 提供託管 Streamable HTTP MCP 服務（免邀請碼，支援 Discord OAuth、Passkey 無密碼登入與密碼＋恢復碼）。登入 https://tos-ai.app/account 建立 API Token 後即可直接連進 Claude Code、Codex CLI、Cursor、Antigravity 與 oh-my-pi，資料庫每週自動同步維基、隊伍技與巴哈攻略，並隔離每位使用者的私人筆記與提供使用／IP 日誌。'
   },
   {
     question: '需要連網才能用嗎？遠端版和本機版差在哪？',
@@ -377,7 +377,7 @@ export const faqs: FaqItem[] = [
 export const cta = {
   title: '現在就接入，開始問。',
   description:
-    '已有邀請碼可直接前往帳號中心取得遠端 MCP Token；或下載純 Go 原始碼，在自己的機器上完整離線建庫與自架服務。',
+    '直接前往帳號中心以 Discord 或帳號密碼註冊並取得遠端 MCP Token；或下載純 Go 原始碼，在自己的機器上完整離線建庫與自架服務。',
   primary: { label: '前往帳號中心（遠端 MCP）', href: links.account } satisfies NavLink,
   secondary: { label: 'GitHub 原始碼與自建文件', href: links.repo } satisfies NavLink
 };

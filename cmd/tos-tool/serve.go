@@ -66,11 +66,14 @@ func cmdServe(args []string) error {
 		DiscordClientID:     os.Getenv("TOS_DISCORD_CLIENT_ID"),
 		DiscordClientSecret: os.Getenv("TOS_DISCORD_CLIENT_SECRET"),
 		DiscordRedirectURL:  os.Getenv("TOS_DISCORD_REDIRECT_URI"),
+		DiscordGuildID:      os.Getenv("TOS_DISCORD_GUILD_ID"),
 		StateKey:            stateKey,
 		IPHashKey:           ipKey,
 		MCPName:             "tos-copilot",
 		MCPVersion:          version.Version,
 		MCPInstructions:     serveMCPInstructions,
+		InviteOnly:          parseEnvBool(os.Getenv("TOS_INVITE_ONLY")),
+		CookieDomain:        os.Getenv("TOS_COOKIE_DOMAIN"),
 	}
 	// serve 模式的工具集：per-request API；依名稱套用可見性旗標（B 的 tools 檔維持不動）。
 	srv := httpapi.New(cfg, d, am, baseAPI, serveToolsFor, func(format string, a ...any) {
@@ -141,6 +144,15 @@ func envKey(name string) ([]byte, error) {
 	return b, nil
 }
 
+// parseEnvBool 解析環境變數的布林值（1/true/yes/on 視為真）。
+func parseEnvBool(s string) bool {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "1", "true", "yes", "on":
+		return true
+	}
+	return false
+}
+
 // serveToolsFor 依請求身分套用 serve 模式權限旗標與逾時，並過濾可見工具集。
 func serveToolsFor(api *toolapi.API, admin bool) []mcp.Tool {
 	tools := append(mcpTools(api), noteAdminMCPTools(api)...)
@@ -148,8 +160,34 @@ func serveToolsFor(api *toolapi.API, admin bool) []mcp.Tool {
 		switch tools[i].Name {
 		case "tos_render_image":
 			tools[i].ServerDisabled = true
-		case "tos_checkup_profile", "tos_checkup_rank", "tos_checkup_popular":
-			tools[i].V1Disabled = true
+		case "tos_checkup_profile", "tos_checkup_rank":
+			// hosted：需在帳號中心綁定健檢；工具永遠可見，未綁定時回引導訊息。
+			name := tools[i].Name
+			if name == "tos_checkup_profile" {
+				tools[i].Description = "讀取你在健檢中心綁定的背包快照（暱稱、卡片數、滿等張數與卡片清單）。需先在 https://tos-ai.app/account/checkup 以 UID 與活動驗證碼綁定。"
+			} else {
+				tools[i].Description = "個人化極限通關排行：把你的背包與指定關卡的彙整隊伍比對，列出可組出的隊長／隊伍與缺卡最少的候選。需先在 https://tos-ai.app/account/checkup 綁定健檢中心。"
+			}
+			tools[i].Handler = func(args map[string]any) (any, error) {
+				uid, ok := api.DB.CheckupBindingUID(api.UserID())
+				if !ok {
+					return map[string]any{
+						"bound":   false,
+						"message": "尚未綁定健檢中心。請到 https://tos-ai.app/account/checkup 以遊戲 UID 與活動驗證碼綁定後再試。",
+					}, nil
+				}
+				if name == "tos_checkup_profile" {
+					return hostedCheckupProfile(api, uid, argInt(args, "limit", 30))
+				}
+				stageArg := strings.TrimSpace(argStr(args, "stage"))
+				if stageArg == "" {
+					return nil, fmt.Errorf("缺少 stage 參數")
+				}
+				return hostedCheckupRank(api, stageArg, uid, argInt(args, "top", 2))
+			}
+		case "tos_checkup_popular":
+			// 全體統計免綁定，維持開放。
+			tools[i].Description = "健檢中心全體玩家統計（免綁定）：常用隊長、某隊長的常見隊員、建議關卡與隊伍。count 欄位是名次（1＝最常用），不是使用次數。"
 		case "tos_extreme_refresh", "tos_forum_refresh", "tos_db_stats":
 			tools[i].AdminOnly = true
 		case "tos_remember":

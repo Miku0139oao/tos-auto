@@ -38,7 +38,7 @@
 
 ### 快速開始
 
-1. **建立帳號**：採邀請碼制（`/account/register` 需填入邀請碼）；可用帳號密碼或 Discord OAuth 註冊。登入支援 **Passkey（WebAuthn 無密碼）**、Discord 與密碼（Argon2id）；密碼註冊會拿到 **8 組一次性 12 字元恢復碼**（僅顯示一次，請立即保存）。
+1. **建立帳號**：`/account/register` **免邀請碼**（自架可用 `TOS_INVITE_ONLY=1` 恢復邀請制）；有設定 Discord 時以「Discord 一鍵註冊」為主，帳號密碼收在「其他方式」。登入支援 **Passkey（WebAuthn 無密碼）**、Discord 與密碼（Argon2id）；註冊完成會拿到 **8 組一次性 12 字元恢復碼**（僅顯示一次，請立即保存）。註冊端點有 3 次/小時/IP 限流。
 2. **建立 API Token**：登入帳號中心 →「Token」→ 建立具名 Bearer Token（`tos_…`），效期可選 30／90／365 天或永久。明碼只顯示一次，伺服器僅存 SHA-256 雜湊與顯示用前綴（前 12 字元，如 `tos_xxxxxxxx`）。
 3. **設定 MCP Client**：任選下方一種，把 `YOUR_TOKEN` 換成剛才的明碼；帳號中心的「Client 設定」區塊提供五種 client 的設定範本（把 `YOUR_TOKEN` 換成剛建立的明碼，或設定 `TOS_MCP_TOKEN` 環境變數）；建立 Token 後的成功頁也會直接以你的 token 產生可一鍵複製的 Claude Code／Antigravity 指令。
 
@@ -69,7 +69,7 @@ agy mcp add --type http -H "Authorization: Bearer YOUR_TOKEN" tos-copilot https:
 {"mcpServers":{"tos-copilot":{"type":"http","url":"https://tos-ai.app/mcp","headers":{"Authorization":"Bearer ${TOS_MCP_TOKEN}"}}}}
 ```
 
-### 遠端可用工具（一般使用者 15 個；管理員 20 個）
+### 遠端可用工具（一般使用者 18 個；管理員 23 個）
 
 | 工具 | 主要參數 | 用途 |
 |---|---|---|
@@ -88,10 +88,15 @@ agy mcp add --type http -H "Authorization: Bearer YOUR_TOKEN" tos-copilot https:
 | `tos_team_skill` | `card`、`query`、`limit` | 隊伍技原文與發動條件 |
 | `tos_remember` | `text`、`kind`、`key`、`source`、`status`、`ref`、`id` | 寫入個人筆記（管理員可 `shared=true` 發布到共用層） |
 | `tos_recall` | `query`、`kind`、`limit` | 檢索個人筆記與共用知識層 |
+| `tos_checkup_profile` | `uid`（hosted 忽略，固定綁定 UID）、`limit` | 已綁定健檢者的背包快照（暱稱、卡片數、滿等張數、卡片清單） |
+| `tos_checkup_rank` | `stage`、`uid`（同上）、`top` | 以已綁定背包做個人化極限通關組隊排行（可組出／缺卡最少） |
+| `tos_checkup_popular` | `action`、`leader_id`、`floor_id`、`limit` | 健檢中心全體統計（常見隊長／隊員／建議隊伍；免綁定） |
 
 管理員另有 5 個工具：`tos_extreme_refresh`（即時刷新極限通關彙整）、`tos_forum_refresh`（即時抓取社群文章）、`tos_db_stats`（資料量與新鮮度）、`tos_note_promote`／`tos_note_demote`（共用知識層管理）。
 
-遠端刻意不提供、僅限本機版：`tos_render_image`（圖卡渲染，不耗用伺服器資源）、`tos_checkup_profile`／`tos_checkup_rank`／`tos_checkup_popular`（個人背包健檢；遊戲活動驗證碼不經伺服器）。
+健檢工具（`tos_checkup_profile`／`tos_checkup_rank`）需先在帳號中心 [`/account/checkup`](https://tos-ai.app/account/checkup) 以 UID＋遊戲內活動驗證碼綁定（驗證碼只用一次、不落地、不寫日誌；token 以 AES-256-GCM 密文保存），且只能查自己的背包；未綁定時工具會回引導訊息。`tos_checkup_popular`（全體統計）免綁定。`/account/checkup/analysis` 另提供確定性「組隊分析」頁（逐波敵技、解盾對策、背包可出隊伍、巴哈 GP 前 5 劇本、可複製提示詞），內部查詢不計 MCP 每日配額。
+
+遠端刻意不提供、僅限本機版：`tos_render_image`（圖卡渲染，不耗用伺服器資源）。
 
 多租戶隔離：私人筆記（`tos_remember`／`tos_recall`）依帳號完全隔離；共用知識層全體唯讀，僅管理員可發布（`shared=true` 或 `tos_note_promote`）。
 
@@ -133,16 +138,19 @@ curl -s https://tos-ai.app/mcp \
 ### 帳號安全、日誌與隱私
 
 - **登入方式**：Passkey（WebAuthn，可登錄多把）、Discord OAuth（可綁定／解除）、帳號密碼（Argon2id）；恢復碼可重設密碼並撤銷所有 token 與 session；改密碼會撤銷其他裝置的 session。
-- **Session 與 Token**：帳號中心可檢視／撤銷登入 session 與具名 API Token（30／90／365 天或永久）。
-- **使用日誌**：`/account/logs` 顯示近 14 日每日呼叫量、作用中 session，以及登入、Passkey、Token、Discord、MCP 呼叫的活動日誌（顯示**來源 IP**、狀態與延遲；User-Agent 會寫入日誌資料並包含在匯出檔，作用中 session 列表亦會顯示；保留近 30 天、每日自動修剪）。MCP 日誌只記工具名與參數摘要（白名單欄位），不記錄筆記內容。
-- **管理員**：`/account/admin` 提供全站使用者摘要（今日呼叫、筆記數、有效 Token／Passkey、最後 IP）與可依使用者／類型篩選的稽核日誌。
-- **資料可攜與刪除**：`/account/export` 匯出 JSON（含日誌）；`/account/delete` 永久刪除帳號、筆記、Token、Passkey、日誌與用量紀錄。
+- **工作階段與 Passkey**：`/account/sessions` 列出作用中登入（裝置解析、來源 IP、建立／最後活動時間、目前裝置徽章），可逐筆撤銷或「登出其他所有裝置」；同頁管理 Passkey。`/account/recovery` 顯示恢復碼剩餘組數、重新產生、複製全部與下載 `.txt`。
+- **Token 管理**：`/account/tokens` 建立（30／90／365 天或永久）、重新命名、撤銷，並顯示建立與最後使用時間。
+- **我的筆記**：`/account/notes` 檢視／搜尋／分類篩選／刪除 MCP 私人筆記（寫入只走 MCP；管理員可發布到共用層或還原）。
+- **使用日誌**：`/account/logs` 顯示近 30 日每日呼叫量、熱門工具 Top 5、成功率與平均延遲，以及登入、Passkey、Token、Discord、MCP 呼叫的活動日誌（顯示**來源 IP**、狀態與延遲；User-Agent 會寫入日誌資料並包含在匯出檔；保留近 30 天、每日自動修剪）。MCP 日誌只記工具名與參數摘要（白名單欄位），不記錄筆記內容。
+- **健檢中心**：`/account/checkup` 以 UID＋活動驗證碼綁定（覆蓋舊 token）；背包快照超過 12 小時會在開頁或呼叫工具時隨選更新，失效只標記不阻塞；同頁提供背包摘要。`/account/checkup/analysis` 為組隊分析分頁。解除綁定或刪帳會刪除加密 token，最後一個綁定移除時一併刪除該 UID 快照；匯出檔只含 UID 與時戳，管理員只看得到「已綁定＋最後同步時間」。
+- **管理員**：`/account/admin` 提供全站使用者摘要（今日呼叫、筆記數、有效 Token／Passkey、最後 IP、健檢綁定狀態）與可依使用者／類型篩選的稽核日誌；可停用／啟用帳號（需輸入使用者名稱確認）與撤銷某人全部 Token，操作寫入日誌。
+- **資料可攜與刪除**：`/account/export` 匯出 JSON（含日誌；健檢僅 UID 與時戳）；`/account/delete` 永久刪除帳號、筆記、Token、Passkey、日誌、用量紀錄與健檢綁定。
 
 ### 遠端版 vs 本機版工具差異
 
 | 模式 | 工具數 | 包含範圍 | 差異說明 |
 |---|---|---|---|
-| **託管遠端 MCP**（`tos-tool serve`） | 15 個（管理員 20 個） | 圖鑑／關卡／敵技／解盾／隊伍技／極限通關／論壇與術語／個人與共用筆記 | 關閉圖卡渲染與個人背包健檢；極限／論壇即時刷新與共用筆記管理僅管理員可用 |
+| **託管遠端 MCP**（`tos-tool serve`） | 18 個（管理員 23 個） | 圖鑑／關卡／敵技／解盾／隊伍技／極限通關／論壇與術語／個人與共用筆記／健檢（需綁定） | 關閉圖卡渲染；健檢 profile／rank 需帳號中心綁定且僅限本人；極限／論壇即時刷新與共用筆記管理僅管理員可用 |
 | **本機 stdio／CLI**（`tos-tool mcp`） | 22 個 | 全部檢索與記憶＋`tos_render_image`（SVG/PNG）、`tos_extreme_refresh`、`tos_forum_refresh`、`tos_checkup_*`、`tos_db_stats` | 資料與健檢 token 全留本機，可離線查卡與產出圖卡 |
 
 ### 目錄結構
@@ -152,6 +160,7 @@ cmd/scraper/          維基爬蟲與資料庫匯入（全量 / 增量）
 cmd/tos-tool/         主程式（CLI、stdio MCP、多租戶 HTTP MCP `serve`、管理 `admin` 與排程 `cron`）
 cmd/tos-seed/         v10→v11+ 資料庫安全淨化種子工具（排除 checkup／租戶私密表）
 internal/auth/        Argon2id 密碼、API token、session、邀請碼、恢復碼與 WebAuthn Passkey
+internal/secure/      AES-256-GCM 機密加密（健檢 token）
 internal/db/          SQLite schema、upsert、查詢、別名、維護與使用日誌
 internal/httpapi/     Streamable HTTP `/mcp`、帳號中心網頁、Discord OAuth、Passkey 與限流
 internal/parser/      CJK 斷詞（FTS5）、技能文字正規化、功能標籤規則、敵技家族登錄表
@@ -372,8 +381,9 @@ bin/tos-seed --from data/tos.db --to /var/lib/tos-ai/tos.db
 # 2. 初始化第一位管理員並接手既有筆記（密碼由 stdin 讀取）
 printf 'YourStrongAdminPassword\n' | bin/tos-tool admin bootstrap --username admin --email admin@example.com --db /var/lib/tos-ai/tos.db
 
-# 3. 產生邀請碼並啟動 HTTP 服務（serve 只負責 HTTP；資料更新另跑 cron）
-bin/tos-tool admin invite create --uses 5 --expires 168h --db /var/lib/tos-ai/tos.db
+# 3. 啟動 HTTP 服務（serve 只負責 HTTP；資料更新另跑 cron）
+#    預設開放註冊；若要邀請制，設 TOS_INVITE_ONLY=1 並建立邀請碼：
+#    bin/tos-tool admin invite create --uses 5 --expires 168h --db /var/lib/tos-ai/tos.db
 TOS_STATE_KEY="$(openssl rand -hex 32)" TOS_IP_HASH_KEY="$(openssl rand -hex 32)" \
   bin/tos-tool serve --addr 127.0.0.1:18080 --base-url https://your-domain.example --db /var/lib/tos-ai/tos.db
 
@@ -381,7 +391,9 @@ TOS_STATE_KEY="$(openssl rand -hex 32)" TOS_IP_HASH_KEY="$(openssl rand -hex 32)
 bin/tos-tool cron --db /var/lib/tos-ai/tos.db
 ```
 
-可選環境變數：`TOS_DISCORD_CLIENT_ID`／`TOS_DISCORD_CLIENT_SECRET`（Discord OAuth，預設回呼 `BaseURL/login`）、`TOS_DISCORD_REDIRECT_URI`、`TOS_DISCORD_WEBHOOK`（供 `tos-tool cron` 每週刷新／每日 canary 失敗告警）。
+可選環境變數：`TOS_DISCORD_CLIENT_ID`／`TOS_DISCORD_CLIENT_SECRET`（Discord OAuth，預設回呼 `BaseURL/login`）、`TOS_DISCORD_REDIRECT_URI`、`TOS_DISCORD_GUILD_ID`（設定後只允許該 Discord 公會的新使用者註冊；需要 guilds scope，結果快取 10 分鐘；既有帳號登入不受影響）、`TOS_INVITE_ONLY`（1/true＝註冊需邀請碼）、`TOS_COOKIE_DOMAIN`（例 `.example.com`，讓子網域共用登入 cookie；預設 host-only）、`TOS_DISCORD_WEBHOOK`（供 `tos-tool cron` 每週刷新／每日 canary 失敗告警）。
+
+健檢 token 以 AES-256-GCM 加密保存，金鑰由 `TOS_STATE_KEY` 派生；**更換 `TOS_STATE_KEY` 會使既有健檢綁定失效**（使用者需重新輸入驗證碼），其餘資料不受影響。
 
 ## 每週維護
 

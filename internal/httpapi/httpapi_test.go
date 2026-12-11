@@ -348,19 +348,17 @@ func TestMCPDailyQuota(t *testing.T) {
 	}
 }
 
-// 完整註冊（邀請碼）→ session 登入 → 匯出 → 刪除。
+// 完整註冊（預設開放註冊，免邀請碼）→ session 登入 → 匯出 → 刪除。
 func TestRegisterLoginExportDelete(t *testing.T) {
 	e := newTestEnv(t, nil)
-	invite, err := e.auth.CreateInvite(0, 1, time.Hour, "test")
-	if err != nil {
-		t.Fatalf("CreateInvite: %v", err)
-	}
 
-	// 需要先 GET 取得 CSRF cookie
-	e.get(t, "/account/register")
+	// 需要先 GET 取得 CSRF cookie；開放模式下表單不應出現邀請碼欄位。
+	formBody := bodyOf(t, e.get(t, "/account/register"))
+	if strings.Contains(formBody, `name="invite"`) {
+		t.Fatal("開放註冊模式的表單不應有邀請碼欄位")
+	}
 	resp := e.postForm(t, "/account/register", url.Values{
 		"csrf":      {e.csrf(t)},
-		"invite":    {invite},
 		"username":  {"alice"},
 		"email":     {"alice@example.com"},
 		"password":  {"password12345"},
@@ -393,7 +391,9 @@ func TestRegisterLoginExportDelete(t *testing.T) {
 	if rawToken == "" {
 		t.Fatal("無法從頁面擷取 token")
 	}
-	if _, m := e.mcp(t, rawToken, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"remember","arguments":{"text":"匯出測試筆記"}}}`); m["result"].(map[string]any)["isError"].(bool) {
+	if mresp, m := e.mcp(t, rawToken, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"remember","arguments":{"text":"匯出測試筆記"}}}`); mresp.StatusCode != http.StatusOK {
+		t.Fatalf("MCP 呼叫 = %d：%s", mresp.StatusCode, trunc(bodyOf(t, mresp), 400))
+	} else if m["result"].(map[string]any)["isError"].(bool) {
 		t.Fatalf("remember 失敗：%v", m)
 	}
 
@@ -477,14 +477,17 @@ func TestLoginRequiresCSRF(t *testing.T) {
 	}
 }
 
-// 已使用／無效的邀請碼不可註冊。
+// 邀請制模式（TOS_INVITE_ONLY=1）：表單需邀請碼，已使用／無效的邀請碼不可註冊。
 func TestRegisterInvalidInvite(t *testing.T) {
-	e := newTestEnv(t, nil)
+	e := newTestEnv(t, func(c *Config) { c.InviteOnly = true })
+	formBody := bodyOf(t, e.get(t, "/account/register"))
+	if !strings.Contains(formBody, `name="invite"`) {
+		t.Fatal("邀請制模式的表單應有邀請碼欄位")
+	}
 	invite, _ := e.auth.CreateInvite(0, 1, time.Hour, "")
 	if err := e.auth.ConsumeInvite(invite, 12345); err != nil {
 		t.Fatalf("預先用掉邀請碼: %v", err)
 	}
-	e.get(t, "/account/register")
 	resp := e.postForm(t, "/account/register", url.Values{
 		"csrf": {e.csrf(t)}, "invite": {invite}, "username": {"alice"},
 		"email": {"alice@example.com"}, "password": {"password12345"}, "password2": {"password12345"},
@@ -526,19 +529,26 @@ func trunc(s string, n int) string {
 
 // extractToken 從 token 建立頁擷取 tos_ 開頭的明碼。
 func extractToken(body string) string {
-	i := strings.Index(body, "tos_")
-	if i < 0 {
-		return ""
-	}
-	j := i
-	for j < len(body) {
-		c := body[j]
-		if c == '<' || c == '"' || c == '\'' || c == ' ' || c == '\n' {
-			break
+	// 找真正的 token（tos_ 後接至少 20 個 base64url 字元）；避免抓到 JS 字串常數。
+	for i := 0; ; {
+		k := strings.Index(body[i:], "tos_")
+		if k < 0 {
+			return ""
 		}
-		j++
+		k += i
+		j := k + 4
+		for j < len(body) {
+			c := body[j]
+			if !(c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '_' || c == '-') {
+				break
+			}
+			j++
+		}
+		if j-(k+4) >= 20 {
+			return body[k:j]
+		}
+		i = j
 	}
-	return body[i:j]
 }
 
 // 驗證：Token TTL 選項、已登入密碼變更、無密碼時阻擋解除 Discord 綁定、以及 CSP script-src sha256 一致。
@@ -842,5 +852,172 @@ func TestAccountPagesUseBrandIcon(t *testing.T) {
 	}
 	if !strings.Contains(page, `rel="icon"`) || !strings.Contains(page, "brand-mark") {
 		t.Error("缺少 favicon 或 BrandMark 標記")
+	}
+}
+
+// 筆記頁：私人筆記列表、搜尋、分頁與刪除；共享層不由使用者刪除。
+func TestNotesPageAndDelete(t *testing.T) {
+	e := newTestEnv(t, nil)
+	u := mustUser(t, e.auth, "noteuser", "user")
+	if _, err := e.db.SaveAgentNoteFor(u.ID, db.AgentNote{Kind: "關卡", Key: "1234", Text: "測試筆記：水隊通關要帶減傷"}); err != nil {
+		t.Fatalf("SaveAgentNoteFor: %v", err)
+	}
+	sess, err := e.auth.CreateSession(u.ID, "ua-notes", "127.0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	uURL, _ := url.Parse(e.ts.URL + "/")
+	e.client.Jar.SetCookies(uURL, []*http.Cookie{{Name: sessCookie, Value: sess, Path: "/"}})
+
+	body := bodyOf(t, e.get(t, "/account/notes"))
+	if !strings.Contains(body, "水隊通關要帶減傷") || !strings.Contains(body, "我的筆記") {
+		t.Fatalf("筆記頁未列出筆記：%s", trunc(body, 300))
+	}
+	// 搜尋命中與未命中
+	if b := bodyOf(t, e.get(t, "/account/notes?q=減傷")); !strings.Contains(b, "水隊通關要帶減傷") {
+		t.Fatal("搜尋命中時應列出筆記")
+	}
+	if b := bodyOf(t, e.get(t, "/account/notes?q=不存在的字")); strings.Contains(b, "水隊通關要帶減傷") {
+		t.Fatal("搜尋未命中時不應列出筆記")
+	}
+	// 刪除
+	notes, _ := e.db.ListAgentNotesFor(u.ID, "", "", 20, 0)
+	if len(notes) != 1 {
+		t.Fatalf("筆記數 = %d，期望 1", len(notes))
+	}
+	resp := e.postForm(t, "/account/notes", url.Values{
+		"csrf": {e.csrf(t)}, "action": {"delete"}, "id": {strconv.Itoa(notes[0].ID)},
+	})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("刪除筆記 = %d", resp.StatusCode)
+	}
+	_ = bodyOf(t, resp)
+	if left, _ := e.db.ListAgentNotesFor(u.ID, "", "", 20, 0); len(left) != 0 {
+		t.Fatalf("刪除後仍有 %d 則", len(left))
+	}
+}
+
+// 工作階段頁：顯示目前裝置，可撤銷其他裝置、登出其他所有裝置。
+func TestSessionsPageRevoke(t *testing.T) {
+	e := newTestEnv(t, nil)
+	u := mustUser(t, e.auth, "sessuser", "user")
+	sessA, _ := e.auth.CreateSession(u.ID, "ua-a", "127.0.0.1")
+	sessB, _ := e.auth.CreateSession(u.ID, "ua-b", "127.0.0.2")
+	uURL, _ := url.Parse(e.ts.URL + "/")
+	e.client.Jar.SetCookies(uURL, []*http.Cookie{{Name: sessCookie, Value: sessA, Path: "/"}})
+
+	body := bodyOf(t, e.get(t, "/account/sessions"))
+	if !strings.Contains(body, "目前裝置") || !strings.Contains(body, "ua-b") {
+		t.Fatalf("工作階段頁內容不完整：%s", trunc(body, 400))
+	}
+	// 撤銷另一台裝置
+	resp := e.postForm(t, "/account/sessions/revoke", url.Values{
+		"csrf": {e.csrf(t)}, "id": {auth.SessionHash(sessB)},
+	})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("撤銷工作階段 = %d", resp.StatusCode)
+	}
+	_ = bodyOf(t, resp)
+	if _, err := e.auth.ResolveSession(sessB); err == nil {
+		t.Fatal("被撤銷的 session 仍有效")
+	}
+	if _, err := e.auth.ResolveSession(sessA); err != nil {
+		t.Fatalf("目前 session 不應被撤銷: %v", err)
+	}
+	// 登出其他所有裝置（先再建一個）
+	sessC, _ := e.auth.CreateSession(u.ID, "ua-c", "127.0.0.3")
+	_ = bodyOf(t, e.postForm(t, "/account/sessions/revoke", url.Values{
+		"csrf": {e.csrf(t)}, "mode": {"others"},
+	}))
+	if _, err := e.auth.ResolveSession(sessC); err == nil {
+		t.Fatal("登出其他裝置後 session 仍有效")
+	}
+	if list, _ := e.auth.ListSessions(u.ID); len(list) != 1 {
+		t.Fatalf("剩餘 session = %d，期望 1", len(list))
+	}
+}
+
+// 管理員：停用／啟用帳號與撤銷全部 Token 需輸入使用者名稱確認。
+func TestAdminUserActions(t *testing.T) {
+	e := newTestEnv(t, nil)
+	admin := mustUser(t, e.auth, "rootuser", "admin")
+	victim := mustUser(t, e.auth, "victim", "user")
+	if _, _, err := e.auth.CreateToken(victim.ID, "t", 0); err != nil {
+		t.Fatal(err)
+	}
+	sess, _ := e.auth.CreateSession(admin.ID, "ua-admin", "127.0.0.1")
+	uURL, _ := url.Parse(e.ts.URL + "/")
+	e.client.Jar.SetCookies(uURL, []*http.Cookie{{Name: sessCookie, Value: sess, Path: "/"}})
+	_ = bodyOf(t, e.get(t, "/account/admin"))
+
+	// 確認字串錯誤 → 不變更
+	_ = bodyOf(t, e.postForm(t, "/account/admin", url.Values{
+		"csrf": {e.csrf(t)}, "action": {"disable"}, "user_id": {strconv.FormatInt(victim.ID, 10)}, "confirm": {"wrong"},
+	}))
+	if got, _ := e.auth.FindUserByID(victim.ID); got.Status != "active" {
+		t.Fatalf("錯誤確認不應停用，status=%s", got.Status)
+	}
+	// 正確確認 → 停用且 token 全撤銷
+	_ = bodyOf(t, e.postForm(t, "/account/admin", url.Values{
+		"csrf": {e.csrf(t)}, "action": {"disable"}, "user_id": {strconv.FormatInt(victim.ID, 10)}, "confirm": {"@victim"},
+	}))
+	if got, _ := e.auth.FindUserByID(victim.ID); got.Status != "disabled" {
+		t.Fatalf("停用後 status=%s", got.Status)
+	}
+	tokens, _ := e.auth.ListTokens(victim.ID)
+	for _, tok := range tokens {
+		if tok.RevokedAt == "" {
+			t.Fatal("停用後 token 應全部撤銷")
+		}
+	}
+	// 不能停用自己
+	_ = bodyOf(t, e.postForm(t, "/account/admin", url.Values{
+		"csrf": {e.csrf(t)}, "action": {"disable"}, "user_id": {strconv.FormatInt(admin.ID, 10)}, "confirm": {"rootuser"},
+	}))
+	if got, _ := e.auth.FindUserByID(admin.ID); got.Status != "active" {
+		t.Fatal("管理員不應能停用自己")
+	}
+}
+
+// 健檢中心頁：未綁定時顯示表單與引導；空 UID／驗證碼不打外部 API。
+func TestCheckupPageUnbound(t *testing.T) {
+	e := newTestEnv(t, nil)
+	u := mustUser(t, e.auth, "ckuser", "user")
+	sess, _ := e.auth.CreateSession(u.ID, "ua-ck", "127.0.0.1")
+	uURL, _ := url.Parse(e.ts.URL + "/")
+	e.client.Jar.SetCookies(uURL, []*http.Cookie{{Name: sessCookie, Value: sess, Path: "/"}})
+
+	body := bodyOf(t, e.get(t, "/account/checkup"))
+	if !strings.Contains(body, "健檢中心") || !strings.Contains(body, "未綁定") || !strings.Contains(body, `name="auth"`) {
+		t.Fatalf("未綁定頁面內容不完整：%s", trunc(body, 400))
+	}
+	// 空 UID：直接導回 err=login，不會呼叫健檢 API
+	resp := e.postForm(t, "/account/checkup", url.Values{
+		"csrf": {e.csrf(t)}, "action": {"bind"},
+	})
+	final := bodyOf(t, resp)
+	if resp.StatusCode != http.StatusOK || !strings.Contains(final, "綁定失敗") {
+		t.Fatalf("空 UID 綁定 = %d：%s", resp.StatusCode, trunc(final, 300))
+	}
+	if _, err := e.db.GetCheckupBinding(u.ID); err == nil {
+		t.Fatal("空 UID 不應建立綁定")
+	}
+}
+
+// 組隊分析頁：未帶關卡可正常渲染；找不到關卡顯示錯誤而不崩潰（不呼叫外部 API）。
+func TestCheckupAnalysisPage(t *testing.T) {
+	e := newTestEnv(t, nil)
+	u := mustUser(t, e.auth, "anuser", "user")
+	sess, _ := e.auth.CreateSession(u.ID, "ua-an", "127.0.0.1")
+	uURL, _ := url.Parse(e.ts.URL + "/")
+	e.client.Jar.SetCookies(uURL, []*http.Cookie{{Name: sessCookie, Value: sess, Path: "/"}})
+
+	body := bodyOf(t, e.get(t, "/account/checkup/analysis"))
+	if !strings.Contains(body, "組隊分析") || !strings.Contains(body, "尚未綁定") {
+		t.Fatalf("分析頁內容不完整：%s", trunc(body, 300))
+	}
+	body = bodyOf(t, e.get(t, "/account/checkup/analysis?stage=不存在的關卡XYZ"))
+	if !strings.Contains(body, "找不到關卡") {
+		t.Fatalf("不存在的關卡應顯示錯誤：%s", trunc(body, 300))
 	}
 }

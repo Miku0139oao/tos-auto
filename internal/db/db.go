@@ -67,6 +67,7 @@ var columnMigrations = []struct{ table, column, ddl string }{
 	{"agent_notes", "user_id", "ALTER TABLE agent_notes ADD COLUMN user_id INTEGER NOT NULL DEFAULT 0"},
 	{"agent_notes", "origin_user_id", "ALTER TABLE agent_notes ADD COLUMN origin_user_id INTEGER"},
 	{"agent_notes", "promoted_at", "ALTER TABLE agent_notes ADD COLUMN promoted_at TEXT NOT NULL DEFAULT ''"},
+	{"sessions", "last_seen_at", "ALTER TABLE sessions ADD COLUMN last_seen_at TEXT NOT NULL DEFAULT ''"},
 }
 
 // 目前 schema 版本；v3 新增 fts_rowids（FTS5 rowid 對照表），
@@ -80,8 +81,10 @@ var columnMigrations = []struct{ table, column, ddl string }{
 // v11 多租戶：新增 users／api_tokens／sessions／invite_codes／recovery_codes／usage_daily／
 // usage_ip_daily，agent_notes 加租戶欄位（user_id／origin_user_id／promoted_at）；
 // v12 新增 passkeys（WebAuthn 無密碼登入憑證）；
-// v13 新增 user_logs（使用者操作、IP 與 MCP 呼叫日誌）。
-const schemaVersion = 13
+// v13 新增 user_logs（使用者操作、IP 與 MCP 呼叫日誌）；
+// v14 sessions 新增 last_seen_at（帳號中心顯示工作階段最後活動）；
+// v15 新增 checkup_bindings（帳號中心健檢綁定；token 以 AES-256-GCM 密文保存）。
+const schemaVersion = 15
 
 // migrate 將既有資料庫補上缺少的欄位與資料表內容（幂等）。
 func (d *DB) migrate() error {

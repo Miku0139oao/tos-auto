@@ -654,6 +654,93 @@ func mcpCheckupRank(api *toolapi.API, stageArg string, uid int64, top int) (any,
 	}, nil
 }
 
+// hostedCheckupProfile 供 hosted serve 使用：只讀取綁定 UID 的背包快照。
+func hostedCheckupProfile(api *toolapi.API, uid int64, limit int) (any, error) {
+	prof, err := api.DB.CheckupProfile(uid)
+	if err != nil {
+		return nil, fmt.Errorf("找不到 UID %d 的背包快照；請到 https://tos-ai.app/account/checkup 按「立即更新」或重新綁定", uid)
+	}
+	if limit <= 0 {
+		limit = 30
+	}
+	if limit > 200 {
+		limit = 200
+	}
+	cards := append([]db.CheckupCard(nil), prof.Cards...)
+	sort.SliceStable(cards, func(i, j int) bool {
+		if cards[i].Star != cards[j].Star {
+			return cards[i].Star > cards[j].Star
+		}
+		return cards[i].CardID > cards[j].CardID
+	})
+	levelMax := 0
+	for _, c := range prof.Cards {
+		if c.LevelMax {
+			levelMax++
+		}
+	}
+	n := len(cards)
+	if n > limit {
+		n = limit
+	}
+	return map[string]any{
+		"player": prof.Player, "card_count": len(prof.Cards), "level_max": levelMax,
+		"shown": n, "cards": cards[:n],
+	}, nil
+}
+
+// hostedCheckupRank 供 hosted serve 使用：以綁定 UID 的背包做個人化排行。
+func hostedCheckupRank(api *toolapi.API, stageArg string, uid int64, top int) (any, error) {
+	prof, err := api.DB.CheckupProfile(uid)
+	if err != nil {
+		return nil, fmt.Errorf("找不到 UID %d 的背包快照；請到 https://tos-ai.app/account/checkup 按「立即更新」或重新綁定", uid)
+	}
+	stage, err := resolveStageArg(api.DB, stageArg)
+	if err != nil {
+		return nil, err
+	}
+	teams, err := api.DB.ExtremeTeamsForStage(stage.ID)
+	if err != nil {
+		return nil, err
+	}
+	if len(teams) == 0 {
+		return nil, fmt.Errorf("關卡 %s（stage %d）尚無極限通關彙整資料", stage.Name, stage.ID)
+	}
+	if top <= 0 {
+		top = 2
+	}
+	owned := checkup.OwnedByCardID(prof.Cards)
+	buildable, lacking := checkup.RankStage(teams, owned, top)
+	var ids []int64
+	for _, g := range append(append([]checkup.LeaderCoverage{}, buildable...), lacking...) {
+		ids = append(ids, g.LeaderCardID)
+		for _, t := range g.Teams {
+			if t.HelperCardID > 0 {
+				ids = append(ids, t.HelperCardID)
+			}
+			for _, r := range t.Required {
+				ids = append(ids, r.CardID)
+			}
+		}
+	}
+	levelMax := 0
+	for _, c := range owned {
+		if c.LevelMax {
+			levelMax++
+		}
+	}
+	fullTeams := 0
+	for _, g := range buildable {
+		fullTeams += g.FullTeams
+	}
+	return map[string]any{
+		"stage": stage, "uid": uid, "card_count": len(owned), "level_max": levelMax,
+		"team_count": len(teams), "full_teams": fullTeams,
+		"buildable": buildable, "lacking": lacking,
+		"names": checkupNameMap(api, ids),
+	}, nil
+}
+
 func mcpCheckupPopular(api *toolapi.API, action string, leaderID, floorID int64, limit int) (any, error) {
 	// popular 端點不需要登入；未登入也能查全體玩家的常用隊長與建議組合。
 	client := newCheckupPopularClient()

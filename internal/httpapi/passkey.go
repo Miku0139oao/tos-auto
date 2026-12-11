@@ -378,7 +378,7 @@ func (s *Server) handlePasskeyLoginFinish(w http.ResponseWriter, r *http.Request
 	if err != nil {
 		s.fails.Note(ipKey)
 		if errors.Is(err, auth.ErrUserDisabled) {
-			writePasskeyError(w, http.StatusForbidden, "disabled", "此帳號已停用。")
+			writePasskeyError(w, http.StatusForbidden, "disabled", "此帳號已停用，請聯絡管理員。")
 			return
 		}
 		writePasskeyError(w, http.StatusUnauthorized, "unauthorized", "Passkey 驗證失敗，請確認裝置或改用密碼登入。")
@@ -436,5 +436,5 @@ func (s *Server) handlePasskeyDelete(w http.ResponseWriter, r *http.Request, u a
 		http.Redirect(w, r, "/account?err=pk_del#passkeys", http.StatusSeeOther)
 		return
 	}
-	http.Redirect(w, r, "/account?ok=pk_del#passkeys", http.StatusSeeOther)
+	http.Redirect(w, r, "/account/sessions?ok=pk_del#passkeys", http.StatusSeeOther)
 }

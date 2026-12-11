@@ -29,11 +29,19 @@ import (
 const oauthNonceCookie = "tos_oauth_nonce"
 
 type discordUser struct {
-	ID         string `json:"id"`
-	Username   string `json:"username"`
-	GlobalName string `json:"global_name"`
-	Email      string `json:"email"`
-	Verified   bool   `json:"verified"`
+	ID           string `json:"id"`
+	Username     string `json:"username"`
+	GlobalName   string `json:"global_name"`
+	Email        string `json:"email"`
+	Verified     bool   `json:"verified"`
+	GuildChecked bool   `json:"-"` // 是否已檢查公會成員資格（僅在設定 DiscordGuildID 時）
+	InGuild      bool   `json:"-"` // 是否位於允許的公會
+}
+
+// guildCacheEntry 快取公會成員檢查結果，避免每次登入都打 Discord API。
+type guildCacheEntry struct {
+	ok  bool
+	exp time.Time
 }
 
 func (s *Server) signState(payload string) string {
@@ -94,6 +102,12 @@ func (s *Server) handleDiscordStart(w http.ResponseWriter, r *http.Request) {
 		s.renderPage(w, r, http.StatusServiceUnavailable, tmplMessage, pageData{Title: "Discord 登入未啟用", Message: "本服務尚未設定 Discord OAuth。"})
 		return
 	}
+	// OAuth 起點也限流（10 次/分鐘/IP），避免以大量重新導向打 Discord 或灌 state cookie。
+	if !s.limiter.Allow("discord:"+s.clientIP(r), 10.0/60, 10) {
+		w.Header().Set("Retry-After", "60")
+		s.renderPage(w, r, http.StatusTooManyRequests, tmplMessage, pageData{Title: "嘗試過於頻繁", Error: "請求過於頻繁，請稍後再試。"})
+		return
+	}
 	purpose := r.URL.Query().Get("purpose")
 	switch purpose {
 	case "login", "register", "bind":
@@ -124,6 +138,9 @@ func (s *Server) handleDiscordStart(w http.ResponseWriter, r *http.Request) {
 	q.Set("redirect_uri", s.discordRedirectURI())
 	q.Set("response_type", "code")
 	q.Set("scope", "identify email")
+	if strings.TrimSpace(s.cfg.DiscordGuildID) != "" {
+		q.Set("scope", "identify email guilds")
+	}
 	q.Set("state", s.encodeState(payload))
 	q.Set("prompt", "consent")
 	http.Redirect(w, r, "https://discord.com/oauth2/authorize?"+q.Encode(), http.StatusSeeOther)
@@ -179,6 +196,11 @@ func (s *Server) handleDiscordCallback(w http.ResponseWriter, r *http.Request) {
 		fail(http.StatusBadRequest, "Discord 帳號沒有已驗證的 email，無法使用。請先在 Discord 驗證 email。")
 		return
 	}
+	// 公會把關只擋「新註冊」；既有帳號登入不受影響。
+	if purpose == "register" && du.GuildChecked && !du.InGuild {
+		fail(http.StatusForbidden, "此 Discord 帳號不在本服務允許的社群內，無法註冊。若你已有帳號，請直接登入。")
+		return
+	}
 
 	switch purpose {
 	case "register":
@@ -211,7 +233,7 @@ func (s *Server) discordLogin(w http.ResponseWriter, r *http.Request, du discord
 	u, err := s.auth.FindUserByDiscordID(du.ID)
 	if err == nil {
 		if u.Status != "active" {
-			s.renderPage(w, r, http.StatusForbidden, tmplMessage, pageData{Title: "無法登入", Error: "此帳號已停用。"})
+			s.renderPage(w, r, http.StatusForbidden, tmplMessage, pageData{Title: "無法登入", Error: "此帳號已停用，請聯絡管理員。"})
 			return
 		}
 		s.loginAndRedirect(w, r, u)
@@ -236,7 +258,7 @@ func (s *Server) discordLogin(w http.ResponseWriter, r *http.Request, du discord
 			return
 		}
 		if byEmail.Status != "active" {
-			s.renderPage(w, r, http.StatusForbidden, tmplMessage, pageData{Title: "無法登入", Error: "此帳號已停用。"})
+			s.renderPage(w, r, http.StatusForbidden, tmplMessage, pageData{Title: "無法登入", Error: "此帳號已停用，請聯絡管理員。"})
 			return
 		}
 		if err := s.auth.SetDiscordID(byEmail.ID, du.ID); err != nil {
@@ -251,15 +273,21 @@ func (s *Server) discordLogin(w http.ResponseWriter, r *http.Request, du discord
 		s.renderPage(w, r, http.StatusInternalServerError, tmplMessage, pageData{Title: "登入失敗", Error: "系統錯誤，請稍後再試。"})
 		return
 	}
+	notRegErr := "此 Discord 帳號尚未註冊。請先建立帳號（Discord 一鍵或帳號密碼）後再登入。"
+	notRegMsg := "首次使用？請至註冊頁以 Discord 建立帳號。"
+	if s.cfg.InviteOnly {
+		notRegErr = "此 Discord 帳號尚未註冊。本服務採邀請制，請以邀請碼註冊。"
+		notRegMsg = "已有邀請碼？請至註冊頁輸入。"
+	}
 	s.renderPage(w, r, http.StatusNotFound, tmplMessage, pageData{
 		Title:   "找不到帳號",
-		Error:   "此 Discord 帳號尚未註冊。本服務採邀請制，請以邀請碼註冊。",
-		Message: "已有邀請碼？請至註冊頁輸入。",
+		Error:   notRegErr,
+		Message: notRegMsg,
 	})
 }
 
 func (s *Server) discordRegister(w http.ResponseWriter, r *http.Request, du discordUser, invite string) {
-	if invite == "" {
+	if s.cfg.InviteOnly && invite == "" {
 		s.renderPage(w, r, http.StatusBadRequest, tmplMessage, pageData{Title: "需要邀請碼", Error: "以 Discord 註冊需要邀請碼。"})
 		return
 	}
@@ -274,8 +302,10 @@ func (s *Server) discordRegister(w http.ResponseWriter, r *http.Request, du disc
 		if err != nil {
 			return err
 		}
-		if err := auth.ConsumeInviteTx(tx, invite, id); err != nil {
-			return err
+		if s.cfg.InviteOnly {
+			if err := auth.ConsumeInviteTx(tx, invite, id); err != nil {
+				return err
+			}
 		}
 		userID = id
 		return nil
@@ -406,5 +436,70 @@ func (s *Server) discordExchange(ctx context.Context, code string) (discordUser,
 	if du.ID == "" {
 		return discordUser{}, fmt.Errorf("users/@me 缺少 id")
 	}
+	// 公會把關（僅在設定 TOS_DISCORD_GUILD_ID 時）：結果快取 10 分鐘。
+	if strings.TrimSpace(s.cfg.DiscordGuildID) != "" {
+		if ok, cached := s.guildCacheGet(du.ID); cached {
+			du.GuildChecked, du.InGuild = true, ok
+		} else {
+			ok, err := s.fetchGuildMember(ctx, client, tok.AccessToken)
+			if err != nil {
+				return discordUser{}, fmt.Errorf("guilds: %w", err)
+			}
+			s.guildCachePut(du.ID, ok)
+			du.GuildChecked, du.InGuild = true, ok
+		}
+	}
 	return du, nil
+}
+
+// fetchGuildMember 以使用者 access token 取得公會清單，比對是否含設定中的公會。
+func (s *Server) fetchGuildMember(ctx context.Context, client *http.Client, accessToken string) (bool, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://discord.com/api/users/@me/guilds", nil)
+	if err != nil {
+		return false, err
+	}
+	req.Header.Set("Authorization", "Bearer "+accessToken)
+	resp, err := client.Do(req)
+	if err != nil {
+		return false, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return false, fmt.Errorf("users/@me/guilds 回應 %d", resp.StatusCode)
+	}
+	var guilds []struct {
+		ID string `json:"id"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&guilds); err != nil {
+		return false, err
+	}
+	want := strings.TrimSpace(s.cfg.DiscordGuildID)
+	for _, g := range guilds {
+		if g.ID == want {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (s *Server) guildCacheGet(userID string) (ok, cached bool) {
+	s.guildMu.Lock()
+	defer s.guildMu.Unlock()
+	if e, hit := s.guildCache[userID]; hit && s.now().Before(e.exp) {
+		return e.ok, true
+	}
+	return false, false
+}
+
+func (s *Server) guildCachePut(userID string, ok bool) {
+	s.guildMu.Lock()
+	defer s.guildMu.Unlock()
+	if s.guildCache == nil {
+		s.guildCache = make(map[string]guildCacheEntry)
+	}
+	// 簡單上限，避免長期累積。
+	if len(s.guildCache) > 4096 {
+		s.guildCache = make(map[string]guildCacheEntry)
+	}
+	s.guildCache[userID] = guildCacheEntry{ok: ok, exp: s.now().Add(10 * time.Minute)}
 }
