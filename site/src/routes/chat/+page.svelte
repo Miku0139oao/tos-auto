@@ -151,7 +151,10 @@
     const message: ChatMessage = { id: nextID++, role, text };
     messages.push(message);
     scrollToBottom();
-    return message;
+    // Return the array element, not the raw object: messages is $state, so
+    // only mutations through its proxy are reactive. Returning `message`
+    // makes every later answer.text/error write invisible to the DOM.
+    return messages[messages.length - 1];
   }
 
   function pickImages() {
@@ -289,7 +292,10 @@
 
       const contentType = res.headers.get('content-type') ?? '';
       if (contentType.includes('text/event-stream') && res.body) {
-        await readSSE(res.body, answer);
+        const completed = await readSSE(res.body, answer);
+        if (!completed && !answer.error) {
+          answer.error = '連線中斷，沒有收到完整回覆，請重試。';
+        }
       } else {
         const done = (await res.json()) as AskDone;
         applyDone(answer, done);
@@ -310,10 +316,11 @@
     }
   }
 
-  async function readSSE(body: ReadableStream<Uint8Array>, answer: ChatMessage) {
+  async function readSSE(body: ReadableStream<Uint8Array>, answer: ChatMessage): Promise<boolean> {
     const reader = body.getReader();
     const decoder = new TextDecoder();
     let buffer = '';
+    let completed = false;
     for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
@@ -322,14 +329,15 @@
       while (boundary >= 0) {
         const chunk = buffer.slice(0, boundary);
         buffer = buffer.slice(boundary + 2);
-        handleEvent(chunk, answer);
+        completed = handleEvent(chunk, answer) || completed;
         boundary = buffer.indexOf('\n\n');
       }
     }
-    if (buffer.trim()) handleEvent(buffer, answer);
+    if (buffer.trim()) completed = handleEvent(buffer, answer) || completed;
+    return completed;
   }
 
-  function handleEvent(chunk: string, answer: ChatMessage) {
+  function handleEvent(chunk: string, answer: ChatMessage): boolean {
     let event = 'message';
     const dataLines: string[] = [];
     for (const rawLine of chunk.split('\n')) {
@@ -338,12 +346,12 @@
       if (line.startsWith('event:')) event = line.slice(6).trim();
       else if (line.startsWith('data:')) dataLines.push(line.slice(5).trimStart());
     }
-    if (!dataLines.length) return;
+    if (!dataLines.length) return false;
     let data: Record<string, unknown>;
     try {
       data = JSON.parse(dataLines.join('\n')) as Record<string, unknown>;
     } catch {
-      return;
+      return false;
     }
     if (event === 'delta') {
       const t = data.t;
@@ -351,7 +359,7 @@
         answer.text += t;
         scrollToBottom();
       }
-      return;
+      return false;
     }
     if (event === 'done') {
       applyDone(answer, {
@@ -361,7 +369,7 @@
           typeof data.requests_left_today === 'number' ? data.requests_left_today : requestsLeft,
         logged_in: Boolean(data.logged_in)
       });
-      return;
+      return true;
     }
     if (event === 'error') {
       answer.error = describeError(
@@ -370,6 +378,7 @@
         typeof data.retry_after === 'number' ? data.retry_after : undefined
       );
     }
+    return false;
   }
 
   function applyDone(answer: ChatMessage, done: AskDone) {
