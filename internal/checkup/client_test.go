@@ -123,6 +123,9 @@ func TestIsAuthErrorStatusCodes(t *testing.T) {
 			Body: `{"isError":true,"statusCode":401,"message":"expired"}`}, true},
 		{"APIError 401", &APIError{StatusCode: 401, Message: "x"}, true},
 		{"APIError 一般錯誤", &APIError{StatusCode: 1, Message: "Internal Server Error"}, false},
+		// 官方 token 失效時以 200 包 {isError:true,message:"Incorrect auth."}，
+		// 訊息不含 token/login 字樣，仍必須視為 auth 錯誤（否則同步永不標 expired）。
+		{"APIError Incorrect auth.", &APIError{StatusCode: 1, Message: "Incorrect auth."}, true},
 	}
 	for _, tc := range cases {
 		if got := IsAuthError(tc.err); got != tc.want {

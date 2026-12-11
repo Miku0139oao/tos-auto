@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import ArrowUp from 'lucide-svelte/icons/arrow-up';
   import CircleAlert from 'lucide-svelte/icons/circle-alert';
+  import ImagePlus from 'lucide-svelte/icons/image-plus';
   import LoaderCircle from 'lucide-svelte/icons/loader-circle';
   import LogIn from 'lucide-svelte/icons/log-in';
   import MessageSquare from 'lucide-svelte/icons/message-square';
@@ -11,6 +12,7 @@
   import Square from 'lucide-svelte/icons/square';
   import Terminal from 'lucide-svelte/icons/terminal';
   import Wrench from 'lucide-svelte/icons/wrench';
+  import X from 'lucide-svelte/icons/x';
   import BrandMark from '#lib/components/BrandMark.svelte';
   import { buttonVariants } from '#lib/components/ui/button/index.js';
 
@@ -37,6 +39,21 @@
     text: string;
     error?: string;
     stopped?: boolean;
+    images?: string[];
+  }
+
+  interface AskImage {
+    media_type: 'image/jpeg' | 'image/png';
+    data: string;
+  }
+
+  interface Attachment {
+    id: number;
+    name: string;
+    mediaType: 'image/jpeg' | 'image/png';
+    size: number;
+    data: string;
+    preview: string;
   }
 
   interface AskDone {
@@ -62,8 +79,16 @@
   let requestsLeft = $state<number | null>(null);
   let scroller: HTMLDivElement | undefined = $state();
   let composer: HTMLTextAreaElement | undefined = $state();
+  let fileInput: HTMLInputElement | undefined = $state();
   let nextID = 1;
   let inFlight: AbortController | null = null;
+
+  // 圖片附件：最多 2 張 JPG／PNG、單張 ≤5 MB（與 go-agent /api/ask 契約一致）。
+  const maxImages = 2;
+  const maxImageBytes = 5 * 1024 * 1024;
+  let attachments = $state<Attachment[]>([]);
+  let attachError = $state('');
+  let nextAttachmentID = 1;
 
   // 工具遊樂場
   let tools = $state<ToolInfo[]>([]);
@@ -129,6 +154,69 @@
     return message;
   }
 
+  function pickImages() {
+    fileInput?.click();
+  }
+
+  async function onFilesSelected(event: Event) {
+    const input = event.currentTarget as HTMLInputElement;
+    await addFiles(Array.from(input.files ?? []));
+    input.value = '';
+  }
+
+  async function onComposerPaste(event: ClipboardEvent) {
+    const files = Array.from(event.clipboardData?.items ?? [])
+      .filter((item) => item.kind === 'file')
+      .map((item) => item.getAsFile())
+      .filter((file): file is File => file !== null);
+    if (!files.length) return;
+    event.preventDefault();
+    await addFiles(files);
+  }
+
+  async function addFiles(files: File[]) {
+    attachError = '';
+    for (const file of files) {
+      if (attachments.length >= maxImages) {
+        attachError = `最多只能附 ${maxImages} 張圖片。`;
+        break;
+      }
+      const mediaType = file.type === 'image/jpg' ? 'image/jpeg' : file.type;
+      if (mediaType !== 'image/jpeg' && mediaType !== 'image/png') {
+        attachError = '只支援 JPG／PNG 圖片。';
+        continue;
+      }
+      if (file.size > maxImageBytes) {
+        attachError = '單張圖片不可超過 5 MB。';
+        continue;
+      }
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const data = bytesToBase64(bytes);
+      attachments.push({
+        id: nextAttachmentID++,
+        name: file.name || '圖片',
+        mediaType,
+        size: file.size,
+        data,
+        preview: `data:${mediaType};base64,${data}`
+      });
+    }
+  }
+
+  function bytesToBase64(bytes: Uint8Array): string {
+    const chunk = 0x8000;
+    let binary = '';
+    for (let i = 0; i < bytes.length; i += chunk) {
+      binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+    }
+    return btoa(binary);
+  }
+
+  function removeAttachment(id: number) {
+    attachments = attachments.filter((attachment) => attachment.id !== id);
+    attachError = '';
+  }
+
   function describeError(code: string, message: string, retryAfter?: number): string {
     switch (code) {
       case 'rate_limited':
@@ -147,6 +235,19 @@
         return '登入狀態暫時無法確認，請重新整理或稍後再試。';
       case 'bad_request':
         return message || '送出的內容不完整，請調整後再試。';
+      case 'unsupported_media_type':
+        return '伺服器不接受這種圖片格式。';
+      case 'payload_too_large':
+      case 'request_too_large':
+        return '圖片太大，請縮小或減少張數。';
+      case 'too_many_images':
+        return '最多只能附 2 張圖片。';
+      case 'unsupported_image_type':
+        return '只支援 JPG／PNG 圖片。';
+      case 'image_too_large':
+        return '圖片太大（單張上限 5 MB、合計 10 MB）。';
+      case 'invalid_image':
+        return '圖片格式不正確，請換一張再試。';
       default:
         return message || '發生未預期的錯誤，請稍後再試。';
     }
@@ -154,16 +255,25 @@
 
   async function sendMessage() {
     const text = input.trim();
-    if (!text || sending || metaState === 'loading') return;
+    if ((!text && attachments.length === 0) || sending || metaState === 'loading') return;
+    const outgoingImages: AskImage[] = attachments.map((attachment) => ({
+      media_type: attachment.mediaType,
+      data: attachment.data
+    }));
+    const previews = attachments.map((attachment) => attachment.preview);
     input = '';
+    attachments = [];
+    attachError = '';
     sending = true;
-    pushMessage('user', text);
+    const userMessage = pushMessage('user', text);
+    if (previews.length) userMessage.images = previews;
     const answer = pushMessage('assistant');
     inFlight = new AbortController();
 
     try {
       const body: Record<string, unknown> = { message: text };
       if (conversationId) body.conversation_id = conversationId;
+      if (outgoingImages.length) body.images = outgoingImages;
       const res = await fetch('/api/ask', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
@@ -514,9 +624,20 @@
               {#if message.role === 'user'}
                 <div class="flex justify-end">
                   <div
-                    class="max-w-[88%] whitespace-pre-wrap break-words rounded-2xl rounded-br-md bg-primary px-3.5 py-2.5 text-sm leading-relaxed text-primary-foreground"
+                    class="max-w-[88%] rounded-2xl rounded-br-md bg-primary px-3.5 py-2.5 text-sm leading-relaxed text-primary-foreground"
                   >
-                    {message.text}
+                    {#if message.images?.length}
+                      <div class="mb-1.5 flex flex-wrap justify-end gap-1.5">
+                        {#each message.images as src (src)}
+                          <img
+                            {src}
+                            alt="附圖"
+                            class="max-h-44 rounded-lg border border-primary-foreground/25 object-contain"
+                          />
+                        {/each}
+                      </div>
+                    {/if}
+                    <div class="whitespace-pre-wrap break-words">{message.text}</div>
                   </div>
                 </div>
               {:else}
@@ -563,9 +684,57 @@
         }}
       >
         <div class="mx-auto max-w-3xl">
+          {#if attachments.length || attachError}
+            <div class="mb-2 flex flex-wrap items-center gap-2">
+              {#each attachments as attachment (attachment.id)}
+                <div class="relative">
+                  <img
+                    src={attachment.preview}
+                    alt={attachment.name}
+                    class="size-14 rounded-lg border border-border object-cover"
+                  />
+                  <button
+                    type="button"
+                    class="absolute -right-1.5 -top-1.5 flex size-5 items-center justify-center rounded-full border border-border bg-background text-muted-foreground shadow-sm transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                    onclick={() => removeAttachment(attachment.id)}
+                    aria-label="移除 {attachment.name}"
+                  >
+                    <X class="size-3" aria-hidden="true" />
+                  </button>
+                </div>
+              {/each}
+              {#if attachError}
+                <p class="text-xs text-destructive" role="alert">{attachError}</p>
+              {/if}
+            </div>
+          {/if}
           <div
             class="flex items-end gap-2 rounded-xl border border-input bg-background p-1.5 focus-within:border-primary focus-within:ring-3 focus-within:ring-ring/20"
           >
+            <button
+              type="button"
+              class={buttonVariants({
+                size: 'icon',
+                variant: 'ghost',
+                class: 'size-10 rounded-lg text-muted-foreground'
+              })}
+              onclick={pickImages}
+              disabled={sending || metaState === 'offline' || attachments.length >= maxImages}
+              aria-label="附加圖片（最多 2 張 JPG／PNG）"
+              title="附加圖片（最多 2 張 JPG／PNG）"
+            >
+              <ImagePlus class="size-4" aria-hidden="true" />
+            </button>
+            <input
+              bind:this={fileInput}
+              type="file"
+              accept="image/jpeg,image/png,.jpg,.jpeg,.png"
+              multiple
+              class="sr-only"
+              tabindex="-1"
+              aria-hidden="true"
+              onchange={onFilesSelected}
+            />
             <label class="sr-only" for="chat-input">輸入訊息</label>
             <textarea
               id="chat-input"
@@ -573,9 +742,10 @@
               bind:value={input}
               rows="1"
               maxlength={maxChars}
-              placeholder={metaState === 'offline' ? '對話服務尚未連線' : '問關卡、敵技、解盾或背包組隊…'}
+              placeholder={metaState === 'offline' ? '對話服務尚未連線' : '問關卡、敵技、解盾或背包組隊…（可貼上 1–2 張圖片）'}
               class="max-h-40 min-h-10 flex-1 resize-none bg-transparent px-2.5 py-2 text-sm leading-relaxed outline-none placeholder:text-muted-foreground disabled:opacity-60"
               disabled={metaState === 'offline'}
+              onpaste={onComposerPaste}
               onkeydown={(event) => {
                 if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
                   event.preventDefault();
@@ -597,7 +767,7 @@
               <button
                 type="submit"
                 class={buttonVariants({ size: 'icon', class: 'size-10 rounded-lg' })}
-                disabled={!input.trim() || metaState === 'offline'}
+                disabled={(!input.trim() && attachments.length === 0) || metaState === 'offline'}
                 aria-label="送出訊息"
                 title="送出訊息"
               >
@@ -606,7 +776,7 @@
             {/if}
           </div>
           <div class="mt-1.5 flex items-center justify-between px-1 text-[0.7rem] text-muted-foreground">
-            <span>Enter 送出 · Shift+Enter 換行</span>
+            <span>Enter 送出 · Shift+Enter 換行 · 可附 2 張 JPG／PNG（或直接貼上）</span>
             <span class="tabular-nums">{input.length}/{maxChars}</span>
           </div>
         </div>

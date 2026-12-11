@@ -121,8 +121,10 @@ func IsAuthError(err error) bool {
 		if ae.StatusCode == http.StatusUnauthorized {
 			return true
 		}
+		// 官方在 token 失效時會以 200 包 {isError:true,message:"Incorrect auth."}，
+		// 這則訊息不含 token/login 等字樣，必須把 "auth" 列入判斷。
 		m := strings.ToLower(ae.Message)
-		for _, kw := range []string{"token", "登入", "login", "unauthorized"} {
+		for _, kw := range []string{"token", "auth", "登入", "login", "unauthorized"} {
 			if strings.Contains(m, kw) {
 				return true
 			}

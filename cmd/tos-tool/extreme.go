@@ -70,9 +70,9 @@ func cmdExtremeImport(args []string) error {
 
 	var summary *extreme.ImportSummary
 	if *threadArg != "" {
-		id, err := extreme.ParseThreadID(*threadArg)
-		if err != nil {
-			return err
+		id, perr := extreme.ParseThreadID(*threadArg)
+		if perr != nil {
+			return perr
 		}
 		summary, err = im.ImportOne(ctx, id)
 	} else {

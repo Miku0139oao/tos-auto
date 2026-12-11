@@ -56,13 +56,16 @@ func (s *Server) syncCheckup(ctx context.Context, b *db.CheckupBinding) (*checku
 	if err != nil {
 		if checkup.IsAuthError(err) {
 			_ = s.db.MarkCheckupExpired(b.UserID, "驗證碼已失效，請重新輸入")
+			s.logf("健檢同步：驗證已失效（user=%d），標記為 expired：%v", b.UserID, err)
 			return nil, errors.New("驗證碼已失效，請到帳號中心重新輸入")
 		}
+		s.logf("健檢同步：換發 token 失敗（user=%d）：%v", b.UserID, err)
 		return nil, fmt.Errorf("向健檢中心換發驗證失敗：%w", err)
 	}
 	im := &checkup.Importer{DB: s.db, Client: client}
 	sum, err := im.Import(ctx, b.UID)
 	if err != nil {
+		s.logf("健檢同步：匯入背包失敗（user=%d uid=%d）：%v", b.UserID, b.UID, err)
 		return nil, err
 	}
 	var enc []byte
@@ -87,18 +90,20 @@ func (s *Server) handleCheckup(w http.ResponseWriter, r *http.Request, u auth.Us
 		User:    &u,
 		Section: "checkup",
 	}
-	if b != nil && b.UserID > 0 {
-		if checkupNeedsSync(b) && s.checkupMu.TryLock() {
-			// TryLock：已有同步在跑時直接跳過本次，避免頁面互相排隊卡住。
-			// 重新讀取，避免等鎖期間已被其他請求更新。
-			if fresh, err := s.db.GetCheckupBinding(u.ID); err == nil && checkupNeedsSync(fresh) {
-				ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
-				_, _ = s.syncCheckup(ctx, fresh)
-				cancel()
-			}
-			s.checkupMu.Unlock()
-			b, _ = s.db.GetCheckupBinding(u.ID)
+	if b != nil && b.UserID > 0 && checkupNeedsSync(b) && s.checkupMu.TryLock() {
+		// TryLock：已有同步在跑時直接跳過本次，避免頁面互相排隊卡住。
+		// 重新讀取，避免等鎖期間已被其他請求更新。
+		if fresh, err := s.db.GetCheckupBinding(u.ID); err == nil && checkupNeedsSync(fresh) {
+			ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
+			_, _ = s.syncCheckup(ctx, fresh)
+			cancel()
 		}
+		s.checkupMu.Unlock()
+		// 重讀時綁定可能已在同步期間被解除（另一分頁 unbind／刪帳），
+		// 或查詢暫時失敗；b 可能是 nil，交由下方 b != nil 防護處理。
+		b, _ = s.db.GetCheckupBinding(u.ID)
+	}
+	if b != nil && b.UserID > 0 {
 		d.CheckupBound = true
 		d.CheckupUID = b.UID
 		d.CheckupState = b.TokenState

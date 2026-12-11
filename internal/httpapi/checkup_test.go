@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/Miku0139oao/tos-auto/internal/checkup"
+	"github.com/Miku0139oao/tos-auto/internal/secure"
 )
 
 // fakeCheckupAPI 模擬健檢中心後端：登入、換發 token 與玩家資料。
@@ -51,6 +52,65 @@ func fakeCheckupAPI(t *testing.T) *httptest.Server {
 	ts := httptest.NewServer(mux)
 	t.Cleanup(ts.Close)
 	return ts
+}
+
+// TestCheckupPageSurvivesBindingDeletedDuringSync 回歸測試：GET /account/checkup
+// 觸發自動同步期間，綁定若被另一分頁解除或刪帳，同步後的重讀會得到 nil；
+// 舊程式丟棄錯誤後直接解參考 b.UID 而 panic（連線中斷）。
+func TestCheckupPageSurvivesBindingDeletedDuringSync(t *testing.T) {
+	e := newTestEnv(t, nil)
+	u := mustUser(t, e.auth, "checkupget", "user")
+	tokenEnc, err := secure.Seal(e.srv.checkupKey(), "tok-test-1")
+	if err != nil {
+		t.Fatalf("Seal: %v", err)
+	}
+	if err := e.db.SaveCheckupBinding(u.ID, 123456, tokenEnc, "2026-12-11T00:00:00Z", ""); err != nil {
+		t.Fatalf("SaveCheckupBinding: %v", err)
+	}
+
+	// 假健檢 API：換發 token 的請求一進來，就模擬另一個分頁解除綁定。
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/newTokenAuth":
+			if _, derr := e.db.DeleteCheckupBinding(u.ID); derr != nil {
+				t.Errorf("DeleteCheckupBinding: %v", derr)
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"token": "tok-test-2", "uid": 123456})
+		case "/getUserProfile":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"userData": map[string]any{
+					"_id":            123456,
+					"cards":          []map[string]any{{"id": 1001, "level": 99}},
+					"cardsUpdatedAt": "2026-12-10T00:00:00Z",
+				},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(api.Close)
+	orig := newCheckupClient
+	newCheckupClient = func() *checkup.Client {
+		return &checkup.Client{HTTP: api.Client(), BaseURL: api.URL}
+	}
+	t.Cleanup(func() { newCheckupClient = orig })
+
+	sess, err := e.auth.CreateSession(u.ID, "test-agent", "127.0.0.1")
+	if err != nil {
+		t.Fatalf("CreateSession: %v", err)
+	}
+	base, _ := url.Parse(e.ts.URL + "/")
+	e.client.Jar.SetCookies(base, []*http.Cookie{{Name: sessCookie, Value: sess, Path: "/"}})
+
+	resp := e.get(t, "/account/checkup")
+	bodyOf(t, resp)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /account/checkup = %d，預期 200（綁定在同步中消失不應 panic）", resp.StatusCode)
+	}
+	if b, _ := e.db.GetCheckupBinding(u.ID); b != nil {
+		t.Fatal("綁定應已在同步期間被刪除")
+	}
 }
 
 // TestCheckupBindAndSyncPersistSnapshot 回歸測試：綁定與同步都必須把
