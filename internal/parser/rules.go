@@ -3,17 +3,21 @@ package parser
 import (
 	"regexp"
 	"strings"
+	"unicode/utf8"
 )
 
 // TagRule 是靜態標籤規則：文字同時滿足條件時命中。
 //   - Not 任一出現即不命中（排除過度寬鬆的誤判）
 //   - All 必須全部出現
 //   - Any 至少出現一個（All 與 Any 同時給定時兩者都要滿足）
+//   - Re 若給定，必須在原句或「清單展開」後的輔助字串命中（與 Any 擇一即可）；
+//     用於「增加 10 連擊 (Ex. Combo)」這類數字夾在動詞與名詞之間、無法用固定子字串描述的寫法。
 type TagRule struct {
 	Tag string // 標籤 slug（小寫英文 kebab-case）
 	All []string
 	Any []string
 	Not []string
+	Re  *regexp.Regexp
 }
 
 // DynamicRule 是動態標籤規則：正規表示式找出片語後，以片語本身（或指定群組）作為標籤。
@@ -41,12 +45,143 @@ var matchReplacer = strings.NewReplacer(
 // matchNorm 是規則比對用的正規化（去掉空白與引號）。
 func matchNorm(s string) string { return matchReplacer.Replace(s) }
 
+// 清單展開：官方卡面常把同一個動詞套在一串項目上，例如
+//
+//	解除「疲憊」，「休眠」，「風壓」，「麻痺」，「沉默」及「技能封鎖」狀態
+//	隊伍成員無視「十字限盾」，「T字限盾」及「L字限盾」
+//	全隊無視「⓵二屬盾、三屬盾、四屬盾、五屬盾⓶全消盾」
+//
+// 規則比對的是「動詞＋項目」的完整片語，因此先把動詞依分隔符展開到每個項目，
+// 產生輔助字串（不改變原句）。展開只在同一句內進行：遇到句號、分號、換行、
+// 版面分隔符（◆▍▶ 等）就停止，避免跨句誤配。
+var listVerbs = []string{"解除", "無視", "消除", "還原", "取代"}
+
+// listVerbOut 把展開時使用的動詞正規化：「以亢奮狀態取代疲憊」語意上是解除該狀態。
+func listVerbOut(verb string) string {
+	if verb == "取代" {
+		return "解除"
+	}
+	return verb
+}
+
+// isListSep 回傳是否為「同一清單內」的項目分隔符。
+func isListSep(r rune) bool {
+	switch r {
+	case '，', '、', '及', '和', '與',
+		'⓵', '⓶', '⓷', '⓸', '⓹':
+		return true
+	}
+	return false
+}
+
+// isListMarker 回傳是否為純列舉標記（本身不是項目內容）。
+func isListMarker(r rune) bool {
+	switch r {
+	case '⓵', '⓶', '⓷', '⓸', '⓹':
+		return true
+	}
+	return false
+}
+
+// isListStop 回傳是否為清單邊界（不得跨越）。
+func isListStop(r rune) bool {
+	switch r {
+	case '。', '；', ';', '\n', '!', '?', '！', '？',
+		'◆', '▍', '▶', '▷', '⇒', '⏵', '(', '（':
+		return true
+	}
+	return false
+}
+
+// maxListItems / maxListItemLen 限制展開規模，避免把長段落誤當清單。
+const (
+	maxListItems   = 12
+	maxListItemLen = 16
+)
+
+// scanListItems 從 r[start:] 掃描一串以分隔符連接的項目；回傳項目與結束位置。
+// 少於 2 個項目（或任何項目過長）即視為不是清單，回傳 nil。
+func scanListItems(r []rune, start int) ([]string, int) {
+	i := start
+	for i < len(r) && isListMarker(r[i]) {
+		i++
+	}
+	itemStart := i
+	var items []string
+	flush := func(end int) bool {
+		item := strings.TrimSpace(string(r[itemStart:end]))
+		if item == "" || utf8.RuneCountInString(item) > maxListItemLen {
+			return false
+		}
+		items = append(items, item)
+		return true
+	}
+	for i < len(r) {
+		c := r[i]
+		if isListSep(c) {
+			if !flush(i) {
+				return nil, i
+			}
+			i++
+			for i < len(r) && isListMarker(r[i]) {
+				i++
+			}
+			itemStart = i
+			if len(items) >= maxListItems {
+				return items, i
+			}
+			continue
+		}
+		if isListStop(c) {
+			flush(i)
+			return items, i
+		}
+		if i-itemStart >= maxListItemLen {
+			return nil, i // 單一項目過長：不是清單
+		}
+		i++
+	}
+	flush(len(r))
+	return items, i
+}
+
+// expandRuleLists 針對每個「動詞＋清單」產生「動詞＋項目」的輔助字串（以換行分隔）。
+// 只保留真正含分隔符的清單；單一項目不展開，避免製造原文沒有的片語。
+func expandRuleLists(s string) string {
+	if s == "" {
+		return ""
+	}
+	r := []rune(s)
+	var b strings.Builder
+	for _, verb := range listVerbs {
+		vr := []rune(verb)
+		for i := 0; i+len(vr) <= len(r); i++ {
+			if string(r[i:i+len(vr)]) != verb {
+				continue
+			}
+			items, _ := scanListItems(r, i+len(vr))
+			if len(items) < 2 {
+				continue
+			}
+			for _, item := range items {
+				if b.Len() > 0 {
+					b.WriteByte('\n')
+				}
+				b.WriteString(listVerbOut(verb))
+				b.WriteString(item)
+			}
+		}
+	}
+	return b.String()
+}
+
 // Extract 回傳文字命中的全部標籤（保序去重）。
 func (rs RuleSet) Extract(text string) []string {
 	if text == "" {
 		return nil
 	}
 	text = matchNorm(text)
+	expanded := expandRuleLists(text)
 	var tags []string
 	add := func(t string) {
 		t = strings.TrimSpace(t)
@@ -61,7 +196,7 @@ func (rs RuleSet) Extract(text string) []string {
 		tags = append(tags, t)
 	}
 	for _, rule := range rs.Static {
-		if ruleMatch(rule, text) {
+		if ruleMatch(rule, text, expanded) {
 			add(rule.Tag)
 		}
 	}
@@ -83,32 +218,66 @@ func (rs RuleSet) Extract(text string) []string {
 	return tags
 }
 
-func ruleMatch(rule TagRule, text string) bool {
+// ruleMatch 以原句（text）與清單展開字串（expanded）共同比對：
+// Not 對兩者都生效（寧可漏標也不要誤標）；All 必須滿足；
+// Any 與 Re 擇一命中即可。
+func ruleMatch(rule TagRule, text, expanded string) bool {
 	for _, n := range rule.Not {
-		if strings.Contains(text, matchNorm(n)) {
+		nn := matchNorm(n)
+		if strings.Contains(text, nn) || strings.Contains(expanded, nn) {
+			return false
+		}
+	}
+	has := func(s string) bool {
+		ns := matchNorm(s)
+		return strings.Contains(text, ns) || strings.Contains(expanded, ns)
+	}
+	reHit := false
+	if rule.Re != nil {
+		reHit = rule.Re.MatchString(text) || rule.Re.MatchString(expanded)
+		if !reHit {
 			return false
 		}
 	}
 	for _, a := range rule.All {
-		if !strings.Contains(text, matchNorm(a)) {
+		if !has(a) {
 			return false
 		}
 	}
 	if len(rule.Any) > 0 {
+		if reHit {
+			return true
+		}
 		for _, a := range rule.Any {
-			if strings.Contains(text, matchNorm(a)) {
+			if has(a) {
 				return true
 			}
 		}
 		return false
 	}
-	return len(rule.All) > 0
+	return len(rule.All) > 0 || reHit
 }
 
 // ───────────────────────── 內建規則集 ─────────────────────────
 // 詞彙對齊社群 tos-tools filterConstants 的官方卡面功能標籤（304 主動 / 111 隊長），
 // slug 使用英文 kebab-case，中文顯示名見 taxonomy.go 的 CardTagDefs。
 // 標籤引擎只是初篩；真正決策由 SKILL.md 的思考框架負責。
+
+// reExComboAdd 比對 Ex.Combo 增量寫法（2024+ 卡面幾乎都把數字夾在中間）：
+//
+//	增加 10 連擊 (Ex. Combo)
+//	增加 3 連擊 (Combo、Ex. Combo)
+//	額外增加 30 個 Ex. Combo
+//	連擊 (Ex. Combo) 數目增加 3
+var reExComboAdd = regexp.MustCompile(`增加[^，。；;\n◆▍▶]{0,12}?Ex\.Combo|Ex\.Combo[^，。；;\n◆▍▶]{0,12}?增加`)
+
+// reBlessingRuneAdd 比對「添加為／附加為／轉化為／掉落…加護符石」的製造敘述。
+// 只認製造動詞，讓「場上每新增 1 粒加護符石」「場上有加護符石」「增加護盾」等
+// 被動／無關字串不會誤中（新增只出現在被動偵測條件，故不列入動詞）。
+var reBlessingRuneAdd = regexp.MustCompile(`(?:添加為|附加為|轉化為|掉落)[^，。；;\n◆▍▶⓵⓶⓷⓸⓹]{0,12}加護`)
+
+// reIgnoreHolyFruit 比對「無視…不朽聖果／毒蝕聖果」的隊伍技寫法。
+var reIgnoreHolyFruit = regexp.MustCompile(`無視[^，。；;\n]{0,20}(?:不朽聖果|毒蝕聖果)`)
 
 // ── 進攻 ──
 
@@ -121,6 +290,7 @@ var ruleOffense = []TagRule{
 	{Tag: "recovery-up", All: []string{"回復力"}, Any: []string{"倍", "提升"}, Not: []string{"敵人", "回復力變0", "回復力歸零", "回復力減少", "回復力下降"}},
 	{Tag: "damage-reduction", Any: []string{"所受傷害減少", "受到傷害減少", "減少所受傷害", "受到的傷害減少", "所受傷害降低"}},
 	{Tag: "hard-reduction", Any: []string{"所受傷害減至0", "受到的傷害減至0", "傷害無效"}},
+	{Tag: "enemy-skill-dmg-zero", Any: []string{"敵技減傷至0"}},
 	{Tag: "undying", Any: []string{"不會死亡", "不會使你死亡"}},
 	{Tag: "dodge", Any: []string{"迴避"}},
 	{Tag: "heal", Any: []string{"回復生命", "生命力回復", "回復自身", "回復隊伍", "回復我方"}},
@@ -138,7 +308,7 @@ var ruleOffense = []TagRule{
 	{Tag: "extra-hit-light", All: []string{"追打"}, Any: []string{"光屬性"}},
 	{Tag: "extra-hit-dark", All: []string{"追打"}, Any: []string{"暗屬性"}},
 	{Tag: "extra-hit-none", All: []string{"追打"}, Any: []string{"無屬性"}},
-	{Tag: "extra-hit-five", Any: []string{"五屬追打", "五種屬性追打"}},
+	{Tag: "extra-hit-five", Any: []string{"五屬追打", "五種屬性追打", "追打五屬", "追打五屬性", "追打五種屬性"}},
 	{Tag: "extra-hit-self", All: []string{"追打"}, Any: []string{"自身"}},
 	{Tag: "extra-hit-team", All: []string{"追打"}, Any: []string{"全隊", "所有成員"}},
 	{Tag: "damage-inherit", Any: []string{"攻擊力與此回合相同", "攻擊力為此回合"}},
@@ -151,7 +321,7 @@ var ruleOffense = []TagRule{
 	{Tag: "enemy-petrify", Any: []string{"石化敵方", "石化敵人"}},
 	{Tag: "enemy-electrify", Any: []string{"電擊敵方", "電擊敵人"}},
 	{Tag: "parasite", Any: []string{"寄生"}},
-	{Tag: "poison-enemy", Any: []string{"使敵人中毒", "敵人中毒", "令敵人中毒"}},
+	{Tag: "poison-enemy", Any: []string{"使敵人中毒", "敵人中毒", "令敵人中毒", "敵方全體中毒", "敵全體中毒"}},
 	{Tag: "delay", Any: []string{"延遲敵方", "使敵人延遲", "延遲所有敵人", "延遲敵人"}},
 	{Tag: "immobilize", Any: []string{"使敵人無法行動", "敵人無法行動"}},
 	{Tag: "charm-enemy", Any: []string{"魅惑"}},
@@ -172,10 +342,11 @@ var ruleOffense = []TagRule{
 var ruleBoard = []TagRule{
 	{Tag: "rune-convert", All: []string{"符石"}, Any: []string{"轉化為", "轉換為", "變成"}},
 	{Tag: "rune-enhance", Any: []string{"強化符石", "符石強化", "添加為強化"}},
+	{Tag: "blessing-rune-create", Re: reBlessingRuneAdd},
 	{Tag: "board-five-attr-heart", Any: []string{"五屬及心", "五屬性及心", "水火木光暗及心"}},
 	{Tag: "board-five-attr", Any: []string{"五屬", "五種屬性"}, Not: []string{"屬盾"}},
 	{Tag: "fixed-board", Any: []string{"固定版面", "版面固定", "將版面固定", "固定成", "指定版面", "固定數量"}},
-	{Tag: "restore-board", Any: []string{"還原版面", "將版面還原", "還原所有符石"}},
+	{Tag: "restore-board", Any: []string{"還原版面", "將版面還原", "還原所有符石", "變回原始模樣"}},
 	{Tag: "record-board", Any: []string{"記錄符石", "變回發動技能時"}},
 	{Tag: "free-arrange", Any: []string{"任意移動符石", "排珠", "不會發動消除"}},
 	{Tag: "move-time-extend", All: []string{"移動符石時間"}, Any: []string{"延長"}},
@@ -200,7 +371,7 @@ var ruleBoard = []TagRule{
 
 var ruleTempo = []TagRule{
 	{Tag: "add-combo", Any: []string{"增加連擊", "增加Combo", "提升Combo", "Combo數增加"}, Not: []string{"Ex"}},
-	{Tag: "add-ex-combo", Any: []string{"增加Ex.Combo", "增加ExCombo", "增加ExCombo"}},
+	{Tag: "add-ex-combo", Any: []string{"增加Ex.Combo", "增加ExCombo", "Ex.Combo數目增加", "Ex.Combo數目額外增加"}, Re: reExComboAdd},
 	{Tag: "cd-reduce", Any: []string{"CD減少", "CD降低", "減少CD", "技能CD減少", "冷卻時間減少"}},
 	{Tag: "ep-recover", Any: []string{"EP增加", "EP回復", "回復EP", "EP提升"}},
 	{Tag: "ep-cost-reduce", Any: []string{"EP消耗減少", "EP減少"}},
@@ -218,31 +389,31 @@ var ruleTempo = []TagRule{
 // ── 無視（硬解詞彙；slug 直接作為解盾對照的鍵） ──
 
 var ruleIgnore = []TagRule{
-	{Tag: "ignore-enhanced-shield", Any: []string{"無視強化盾"}},
-	{Tag: "ignore-enhanced-break", Any: []string{"無視強化突破"}},
+	{Tag: "ignore-enhanced-shield", Any: []string{"無視強化盾", "強化突破"}},
+	{Tag: "ignore-enhanced-break", Any: []string{"無視強化突破", "強化突破敵技"}},
 	{Tag: "ignore-accumulated-rune-shield", Any: []string{"無視累積符石盾", "無視累積符石"}},
 	{Tag: "ignore-puzzle-shield", Any: []string{"無視拼圖盾", "無視指定形狀盾"}},
-	{Tag: "ignore-cross-shield", Any: []string{"無視十字盾"}},
-	{Tag: "ignore-l-shield", Any: []string{"無視L字盾"}},
-	{Tag: "ignore-t-shield", Any: []string{"無視T字盾"}},
-	{Tag: "ignore-number-shield", Any: []string{"無視數字盾"}},
+	{Tag: "ignore-cross-shield", Any: []string{"無視十字盾", "十字限盾"}},
+	{Tag: "ignore-l-shield", Any: []string{"無視L字盾", "L字限盾"}},
+	{Tag: "ignore-t-shield", Any: []string{"無視T字盾", "T字限盾"}},
+	{Tag: "ignore-number-shield", Any: []string{"無視數字盾", "首消粒數盾"}},
 	{Tag: "ignore-fixed-combo-shield", Any: []string{"無視固定連擊盾"}},
 	{Tag: "ignore-equal-combo-shield", Any: []string{"無視連擊相等盾"}},
-	{Tag: "ignore-combo-seal", Any: []string{"無視連擊法印"}},
-	{Tag: "ignore-attack-count-shield", Any: []string{"無視攻擊次數盾"}},
+	{Tag: "ignore-combo-seal", Any: []string{"無視連擊法印", "指定連擊法印"}},
+	{Tag: "ignore-attack-count-shield", Any: []string{"無視攻擊次數盾", "連擊護盾"}},
 	{Tag: "ignore-first-kill-shield", Any: []string{"無視首殺盾"}},
 	{Tag: "ignore-pre-attack-shield", Any: []string{"無視攻前盾"}},
 	{Tag: "ignore-two-attr-shield", Any: []string{"無視二屬盾"}},
 	{Tag: "ignore-three-attr-shield", Any: []string{"無視三屬盾"}},
 	{Tag: "ignore-four-attr-shield", Any: []string{"無視四屬盾"}},
 	{Tag: "ignore-five-attr-shield", Any: []string{"無視五屬盾"}},
-	{Tag: "ignore-reverse-first-clear-shield", Any: []string{"無視反首消盾"}},
-	{Tag: "ignore-full-first-clear-shield", Any: []string{"無視全首消盾"}},
-	{Tag: "ignore-first-clear-full-board-shield", Any: []string{"無視首消全版盾"}},
-	{Tag: "ignore-first-clear-group-attr-shield", Any: []string{"無視首消組數屬性盾"}},
-	{Tag: "ignore-first-clear-same-type-shield", Any: []string{"無視首消相同種類盾"}},
-	{Tag: "ignore-first-clear-different-type-shield", Any: []string{"無視首消不同種類盾"}},
-	{Tag: "ignore-chase-zero", Any: []string{"無視追擊零化"}},
+	{Tag: "ignore-reverse-first-clear-shield", Any: []string{"無視反首消盾", "反首消符石盾"}},
+	{Tag: "ignore-full-first-clear-shield", Any: []string{"無視全首消盾", "全消盾"}},
+	{Tag: "ignore-first-clear-full-board-shield", Any: []string{"無視首消全版盾", "全版消除盾"}},
+	{Tag: "ignore-first-clear-group-attr-shield", Any: []string{"無視首消組數屬性盾", "首消組數屬性符石盾", "組屬性符石盾"}},
+	{Tag: "ignore-first-clear-same-type-shield", Any: []string{"無視首消相同種類盾", "首消相同種類盾"}},
+	{Tag: "ignore-first-clear-different-type-shield", Any: []string{"無視首消不同種類盾", "首消不同種類盾"}},
+	{Tag: "ignore-chase-zero", Any: []string{"無視追擊零化", "符石連擊零化"}},
 	{Tag: "ignore-force-mark", Any: []string{"無視力的印記"}},
 	{Tag: "ignore-yang-qi", Any: []string{"無視陽之氣"}},
 	{Tag: "ignore-flame-qi", Any: []string{"無視炎之氣"}},
@@ -250,7 +421,7 @@ var ruleIgnore = []TagRule{
 	{Tag: "ignore-instant-eternal", Any: []string{"無視即效永生"}},
 	{Tag: "ignore-blessing-law", Any: []string{"無視佑律"}},
 	{Tag: "ignore-buff-strip", Any: []string{"無視附加消除"}},
-	{Tag: "ignore-rune-ban", Any: []string{"無視符石禁消"}},
+	{Tag: "ignore-rune-ban", Any: []string{"無視符石禁消", "符石禁咒"}},
 	{Tag: "ignore-first-clear-only", Any: []string{"無視只能首消"}},
 	{Tag: "ignore-stone-prison", Any: []string{"無視石牢"}},
 	{Tag: "ignore-heal-reversal", Any: []string{"無視回復顛倒"}},
@@ -272,16 +443,19 @@ var ruleIgnore = []TagRule{
 	{Tag: "ignore-character-rune-terrain", Any: []string{"無視角色符石地型"}},
 	{Tag: "ignore-defense-terrain", Any: []string{"無視防禦地型"}},
 	{Tag: "ignore-enemy-damage-reduction", Any: []string{"無視敵身減傷", "無視敵人減傷", "無視敵方減傷", "無視敵人的減傷"}},
-	{Tag: "ignore-damage-reduction-resistance", Any: []string{"無視減傷抗性"}},
-	{Tag: "ignore-skill-hp-cost", Any: []string{"無視開技扣血"}},
+	{Tag: "ignore-damage-reduction-resistance", Any: []string{"無視減傷抗性", "指定減傷抗性敵技"}},
+	{Tag: "ignore-skill-hp-cost", Any: []string{"無視開技扣血", "開技消耗代價"}},
 	{Tag: "ignore-ability-point-cost", Any: []string{"無視能力點消耗"}},
 	{Tag: "ignore-two-phase-cost", Any: []string{"無視兩相消耗"}},
+	{Tag: "ignore-holy-fruit", Re: reIgnoreHolyFruit},
 	{Tag: "ignore-traffic-light", Any: []string{"無視紅綠燈"}},
 	{Tag: "ignore-step-limit", Any: []string{"無視步數限制"}},
 	{Tag: "ignore-shadow-shift", Any: []string{"無視移形換影"}},
-	{Tag: "ignore-percent-shield", Any: []string{"無視%數盾", "無視%盾", "無視％數盾"}},
+	{Tag: "ignore-percent-shield", Any: []string{"無視%數盾", "無視%盾", "無視％數盾", "%防禦盾", "％防禦盾"}},
+	{Tag: "ignore-start-end", Any: []string{"無視起結有序", "起結有序"}},
+	{Tag: "ignore-multiplier-and-enemy-skill", Any: []string{"無視加乘及敵人技能"}},
 	{Tag: "ignore-status-slot-damage-down", Any: []string{"無視效果欄狀態減攻"}},
-	{Tag: "unlock", Any: []string{"解除被封鎖", "解除所有封鎖", "此技能無視封鎖", "解鎖"}},
+	{Tag: "unlock", Any: []string{"解除被封鎖", "解除所有封鎖", "此技能無視封鎖", "解鎖", "解除技能封鎖", "無視技能封鎖"}},
 	{Tag: "lock-protect", Any: []string{"不會被封鎖", "不受封鎖", "防鎖"}},
 }
 
@@ -297,20 +471,20 @@ var ruleHandle = []TagRule{
 	{Tag: "condensed-rune-handle", All: []string{"凝結符石"}, Any: []string{"轉化", "消除", "移除", "引爆"}},
 	{Tag: "bomb-rune-handle", Any: []string{"爆破炸彈"}},
 	{Tag: "foam-rune-handle", Any: []string{"泡沫符石"}},
-	{Tag: "crack-restore", Any: []string{"還原碎裂", "碎裂還原"}},
-	{Tag: "blackwhite-restore", Any: []string{"還原黑白", "黑白還原"}},
+	{Tag: "crack-restore", Any: []string{"還原碎裂", "碎裂還原", "還原所有碎裂的位置", "解除碎裂"}},
+	{Tag: "blackwhite-restore", Any: []string{"還原黑白", "黑白還原", "將黑白符石變回原來色調"}},
 	{Tag: "poison-protect", Any: []string{"不受中毒", "防毒"}},
 	{Tag: "counter-protect", Any: []string{"防反擊"}},
 	{Tag: "feedback-protect", Any: []string{"防反饋"}},
 	{Tag: "shock-protect", Any: []string{"防觸電"}},
 	{Tag: "dark-protect", Any: []string{"防漆黑"}},
 	{Tag: "fatigue-remove", Any: []string{"解除疲憊"}},
-	{Tag: "sleep-remove", Any: []string{"解除休眠"}},
+	{Tag: "sleep-remove", Any: []string{"解除休眠", "解除自身休眠"}},
 	{Tag: "wind-pressure-remove", Any: []string{"解除風壓"}},
 	{Tag: "paralysis-remove", Any: []string{"解除麻痺", "解除痲痺"}},
 	{Tag: "silence-remove", Any: []string{"解除沉默"}},
 	{Tag: "pulse-seal-remove", Any: []string{"解除封脈"}},
-	{Tag: "selfdestruct-remove", Any: []string{"解除自爆"}},
+	{Tag: "selfdestruct-remove", Any: []string{"解除自爆", "解除亡命爆擊"}},
 	{Tag: "hp-prison-remove", Any: []string{"解除血量囚錮", "解除生命力囚錮"}},
 	{Tag: "countdown-remove", Any: []string{"解除終結倒數"}},
 	{Tag: "death-cycle-remove", Any: []string{"解除殞命輪迴"}},
@@ -320,6 +494,8 @@ var ruleHandle = []TagRule{
 	{Tag: "storm-remove", Any: []string{"解除暴風"}},
 	{Tag: "shot-remove", Any: []string{"解除射擊"}},
 	{Tag: "barrier-remove", Any: []string{"解除結界地型"}},
+	{Tag: "light-prison-remove", Any: []string{"解除連環光牢"}},
+	{Tag: "confined-remove", Any: []string{"解除幽閉空間"}},
 	{Tag: "fog-remove", Any: []string{"解除迷霧"}},
 	{Tag: "stealth-remove", Any: []string{"解除隱身"}},
 	{Tag: "decay-resistance", Any: []string{"崩壞值抗性"}},
@@ -380,4 +556,27 @@ var EnemySkillRules = RuleSet{
 // CardSkillRules 是卡片層級的合併規則（主動技 + 隊長技 + 昇華）。
 var CardSkillRules = RuleSet{
 	Static: concatRules(ActiveSkillRules.Static, LeaderSkillRules.Static),
+}
+
+// TeamSkillTags 從隊伍技能描述（team_skills.description）抽取標籤。
+// 隊伍技能寫法混合主動技（解盾、版面、狀態）與隊長技（生存、Combo、掉珠）語彙，
+// 因此兩套規則都套用，並保序去重。供 db/toolapi/scraper 等下游套件共用。
+func TeamSkillTags(desc string) []string {
+	if strings.TrimSpace(desc) == "" {
+		return nil
+	}
+	tags := ActiveSkillRules.Extract(desc)
+	for _, t := range LeaderSkillRules.Extract(desc) {
+		dup := false
+		for _, x := range tags {
+			if x == t {
+				dup = true
+				break
+			}
+		}
+		if !dup {
+			tags = append(tags, t)
+		}
+	}
+	return tags
 }

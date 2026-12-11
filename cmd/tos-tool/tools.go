@@ -18,17 +18,23 @@ import (
 )
 
 // mcpInstructions 會隨 initialize 回應送給 client（LLM 的系統提示補充）。
-const mcpInstructions = `神魔之塔攻略資料庫（資料來自繁體中文維基，每週增量更新）。
+const mcpInstructions = `神魔之塔攻略資料庫（資料來自繁體中文維基、巴哈神魔板與 tos-tools 社群資料，每週增量更新）。
 使用建議：
-1. 先 tos_get_stage / tos_search 確認關卡與敵人技能的正確名稱。
-2. 以 tos_counters 查詢敵技家族的破解手段（硬解卡片標籤＋軟解策略）。
-3. 以 tos_find_cards_by_tag / tos_search 找出實際可用的卡片，注意屬性、種族、空間限制。
-4. 組隊建議務必核對：卡片是否存在於資料庫、技能是否對應敵技、隊伍限制是否滿足。
-5. 需要圖卡時呼叫 tos_render_image（kind=card|enemy|stage），回傳 SVG 路徑、資料版本與內容雜湊；卡片會嵌入維基角色圖。需要可直接分享的點陣圖時帶 png:true（結果含 png_file；轉檔失敗時 png_error 說明原因，SVG 仍有效）。
+1. 先 tos_get_stage / tos_search 確認關卡、敵技正確名稱；tos_get_stage 已自動附帶整關摘要 briefing（所需解盾標籤、建議時光牌、雙血／隨機／起結有序警告）與 scene_skills 場景技。
+2. 以 tos_counters 查詢敵技破解手段：結果同時涵蓋主動／隊長解盾（counter_cards）、**隊伍技解盾（team_skill_counters，必核對 activate 發動條件）**、**時光牌對策（time_card_counters／time_cards）**與**龍刻／武裝對策（dragonware_counters／dragonware）**。支援「始終盾 / 紅綠燈」「禁消」「加護珠」「聖果」「兩相消耗 / 機制殺」「%盾」等玩家統稱。
+3. 以 tos_find_cards_by_tag / tos_search 找出實際可用的卡片、時光牌（kind=chronon）或龍刻武裝（kind=dragonware）；tos_get_card 會自動附上 variants（同角色高星／現代變體提醒）、synergy（進化／變身／合體／切換形態 switch_forms／造型／羈絆／推薦龍刻）、transformed_skills、已解析的 dragonware 詳情與適配 time_cards。
+4. 神魔戰術校準：
+   - 絕對核對卡號、卡名、技能與發動條件，不可憑記憶捏造；破防不等於無視強化／拼圖／連擊／形狀盾。
+   - **兩相消耗／機制殺 vs 反饋傷害**：兩相消耗／敵攻消耗是機制殺（傳統減傷與意志無效），需靠「敵技減傷至 0」或「無視兩相消耗」（如 #11307/#11308 黑金伊登）；不可與反饋傷害（防反饋／硬減傷／意志）混為一談。毒蝕／不朽聖果同樣為 #11307/#11308 隊伍技獨佔無視對象。
+   - **加護符石盾**：須以「添加／轉化／掉落為加護符石」技能補充加護珠數量（避免帶會引爆加護符石的技能），或以無視加乘及敵人技能硬解。
+   - 時光牌每隊限 1 張（最高 3★、L5 數值與 FP 消耗為準）。
+   - 無縫技能循環必須實際確認冷卻 CD／EP 與跳技來源；雙血／三血與「隨機」波次不可誤當成同場多敵。
+   - 「起結有序（紅綠燈）」需依指示起手與停珠順序，或改用無視起結有序／對應時光牌處理。
+5. 需要圖卡時呼叫 tos_render_image（kind=card|enemy|stage），回傳 SVG 路徑、資料版本與內容雜湊，並附上 SVG 圖檔本體（MCP image content；支援的 client 會直接顯示圖卡）。卡片會嵌入維基角色圖。需要可直接分享的點陣圖時帶 png:true（結果含 png_file；轉檔失敗時 png_error 說明原因，SVG 仍有效）。
 6. 需要「實際通關隊伍」時用 tos_extreme_rank（巴哈彙整串＋Google 試算表的極限通關投稿）。同名挑戰任務每月各一筆，直接用 stage_id 最準（refresh 回傳的 thread.stage_id 以字串傳；用名稱查會挑彙整資料最多的月份）。資料可能落後：使用者貼上新的「通關隊長彙整」討論串、或查無近期關卡時，先用 tos_extreme_refresh thread=討論串編號或網址 即時更新，再查 tos_extreme_rank。refresh 會等到抓取完成才回傳、keyword 模式可能數分鐘（期間其他工具仍可用；可取消）；updated=false 表示有錯誤（見 summary.errors；thread.error 標示試算表抓取失敗的串）；thread.status=no_sheet／no_stage 表示該串沒有試算表或關卡尚未對位，rank 查不到，需先更新關卡資料。
-7. 使用者已在本機登入健檢中心（checkup login／import）時，用 tos_checkup_profile 看背包、tos_checkup_rank 看「我的背包能組出哪些極限通關隊伍」；tos_checkup_popular 查常用隊長與建議組合（免登入；回傳的 count 是名次，不是次數）。驗證碼只在使用者手上，勿代為登入。
+7. 背包健檢（checkup login／import）：用 tos_checkup_profile 看背包，支援 attr／race／tag／min_star／query 過濾（高星過多時請帶條件篩選，避免 6★ 核心隊員被 limit 截斷）；tos_checkup_rank 會比對進化／切換形態／造型等效卡（matched_id／match_kind="equiv"）、納入金變身後形態與隊伍技標籤進行缺卡替代候選推薦（substitutes），並檢核純色／純種族／雙隊長／指定隊員等隊伍技條件（activation_warnings）；tos_checkup_popular 查常用隊長與建議組合（免登入；count 是名次不是次數）。驗證碼只在使用者手上，勿代為登入。
 8. 社群知識（巴哈神魔板，本機已收錄文章）：玩家黑話用語先查 tos_terms；轉珠／組隊技巧、當前版本玩法與隊伍類型、活動攻略心得用 tos_forum_search 檢索、tos_forum_get 讀第一樓全文。板上新文章或查無資料時，先用 tos_forum_refresh（同步、可取消，每次 0.6～0.8 秒／串，預設只抓最新幾頁）再查。社群內容是玩家觀點、新舊混雜：機制與數值以 tos_get_stage／tos_counters 為準，引用時標注新舊（文章時間、術語的現行／歷史分類）。
-9. 隊伍技（維基 DB 未收錄，本機 team_skills 由 tos-tools 社群資料補上）：組隊或解盾前先 tos_team_skill card=<隊長或關鍵成員> 讀原文與發動條件，或 query=<關鍵字>（玩家統稱如「無視拼圖盾」與官方名稱如「指定形狀盾」「轉化」都搜得到；檢索結果會合併同內容技能，代表卡取現行版本、其他卡列 also_on）。隊伍技常在條件成立時內建解掉多個盾——先確認哪些盾已被隊伍技解決，避免重複配卡；發動條件（隊長／戰友／成員／系列）必須逐條核對，tos_get_card 也會附帶 team_skills 與相關筆記。
+9. 隊伍技（維基 DB 未收錄，本機 team_skills 由 tos-tools 社群資料補上）：組隊或解盾前先 tos_team_skill card=<隊長或關鍵成員> 讀原文與發動條件，或 query=<關鍵字>（檢索結果會合併同內容技能，代表卡取現行版本、其他卡列 also_on）。隊伍技常在條件成立時內建解掉多個盾——先確認哪些盾已被隊伍技解決，避免重複配卡；發動條件（隊長／戰友／成員／系列）必須逐條核對，tos_get_card 也會附帶 team_skills 與相關筆記。
 10. 自我學習：學到新知識、發現資料有誤、或使用者親自確認了某件事時，用 tos_remember 寫入（kind/key/text；使用者確認設 status=confirmed，來源會自動標日期）；回答前可用 tos_recall 召回先前的筆記，避免重複犯錯。tos_get_card 會自動附上與該卡相關的筆記。筆記是本機累積的知識，非官方資料，衝突時仍以遊戲內文字為準。`
 
 // ───────────────────────── 工具結構定義 ─────────────────────────
@@ -80,11 +86,11 @@ func mcpTools(api *toolapi.API) []mcp.Tool {
 		{
 			Name:     "tos_search",
 			ReadOnly: true,
-			Description: "全文檢索神魔之塔資料庫的卡片、技能與關卡。支援中文關鍵字（卡片名、技能名、關卡名、效果內文）" +
-				"以及屬性/種族/星數/空間過濾。用於：確認名稱、找符合條件的卡片、找含特定效果的技能。",
+			Description: "全文檢索神魔之塔資料庫的卡片、技能、關卡、時光牌與龍刻／龍刻武裝。支援中文關鍵字（卡名／技能效果／隊伍技／社群統稱自動展開，如「始終盾」「強化突破」「流光牌」「破影魔刀」「#7157」）" +
+				"以及屬性/種族/星數/空間過濾。用於：確認名稱、找符合條件的卡片／時光牌／龍刻武裝、找含特定效果的技能。",
 			InputSchema: obj(map[string]any{
 				"query":    strProp("搜尋關鍵字（中文），可與過濾條件併用"),
-				"kind":     strProp("限制類型：card | skill | stage（預設全部）"),
+				"kind":     strProp("限制類型：card | skill | stage | chronon | dragonware（預設全部；chronon 為時光牌、dragonware 為龍刻／武裝）"),
 				"attr":     strProp("屬性：水/火/木/光/暗/無（僅作用於卡片）"),
 				"race":     strProp("種族：人類/獸類/妖精類/龍類/神族/魔族/機械族"),
 				"min_star": intProp("最低星數（僅卡片）"),
@@ -94,8 +100,8 @@ func mcpTools(api *toolapi.API) []mcp.Tool {
 			Handler: func(args map[string]any) (any, error) {
 				query := argStr(args, "query")
 				kind := argStr(args, "kind")
-				if kind != "" && kind != "card" && kind != "skill" && kind != "stage" {
-					return nil, fmt.Errorf("kind 只能是 card、skill 或 stage")
+				if kind != "" && kind != "card" && kind != "skill" && kind != "stage" && kind != "chronon" && kind != "dragonware" && kind != "dragoncore" {
+					return nil, fmt.Errorf("kind 只能是 card、skill、stage、chronon 或 dragonware")
 				}
 				if strings.TrimSpace(query) == "" &&
 					argStr(args, "attr") == "" && argStr(args, "race") == "" &&
@@ -116,7 +122,8 @@ func mcpTools(api *toolapi.API) []mcp.Tool {
 		{
 			Name:     "tos_get_card",
 			ReadOnly: true,
-			Description: "取得單一卡片完整資料：編號、屬性、種族、星數、空間、滿等三圍、主動技、隊長技、功能標籤、取得方式。" +
+			Description: "取得單一卡片完整資料：基本屬性與三圍、主動／隊長／隊伍技、同角色現代高星變體提醒（variants）、" +
+				"進化／變身／合體／造型／羈絆／推薦龍刻（synergy）、適配時光牌（time_cards）與筆記。" +
 				"輸入可為卡片編號（如 1234）、正式名稱或維基別名。",
 			InputSchema: obj(map[string]any{
 				"card": strProp("卡片編號、名稱或別名"),
@@ -147,10 +154,9 @@ func mcpTools(api *toolapi.API) []mcp.Tool {
 			},
 		},
 		{
-			Name:     "tos_get_stage",
-			ReadOnly: true,
-			Description: "取得關卡完整資料：分類、體力、層數、入場限制、系列、獎勵，以及逐波敵人（HP/ATK/DEF/CD/屬性）" +
-				"與每一波的敵人技能（自動解析效果說明）。為攻略關卡的第一步。",
+			Name:        "tos_get_stage",
+			ReadOnly:    true,
+			Description: "取得關卡完整資料：分類、體力、層數、入場限制、獎勵、逐波敵人與敵技解析，並附帶整關機制總覽（briefing：所需解盾標籤與注意事項）與場景技（scene_skills）。為攻略關卡的第一步。",
 			InputSchema: obj(map[string]any{
 				"stage": strProp("關卡名稱或維基頁面名（可模糊）"),
 			}, "stage"),
@@ -193,8 +199,9 @@ func mcpTools(api *toolapi.API) []mcp.Tool {
 		{
 			Name:     "tos_counters",
 			ReadOnly: true,
-			Description: "解盾對照查詢：給定敵技名稱或家族（可模糊），回傳機制說明、硬解（可破解的卡片功能標籤與範例卡片）、" +
-				"軟解策略（打法思路）與家族成員。組隊解盾的核心工具。",
+			Description: "解盾對照查詢：給定敵技名稱、玩家統稱（如「紅綠燈」「始終盾」「禁消」「自爆」「強化突破」）或家族，" +
+				"回傳主動／隊長解盾卡（counter_cards）、透過隊伍技解盾與發動條件（team_skill_counters）、" +
+				"可直接處理的時光牌（time_card_counters／time_cards）與對策策略。組隊解盾的核心工具。",
 			InputSchema: obj(map[string]any{
 				"enemy": strProp("敵技名稱、家族或關鍵字（如 首消水符石盾、拼圖盾、中毒）"),
 				"limit": intProp("命中上限（預設 10）"),
@@ -227,8 +234,10 @@ func mcpTools(api *toolapi.API) []mcp.Tool {
 		{
 			Name:     "tos_render_image",
 			ReadOnly: true,
+			Timeout:  2 * time.Minute,
 			Description: "把卡片、敵人技能或關卡渲染成攻略圖卡（SVG，可加 PNG），寫入輸出目錄並以 manifest 記錄資料版本與內容雜湊；" +
-				"相同資料重複呼叫會回傳快取。卡片嵌入維基角色圖，關卡嵌入 BOSS 代表圖（抓不到時改用屬性色塊）。" +
+				"相同資料重複呼叫會回傳快取。結果附上 SVG 圖檔本體（MCP image content，支援的 client 直接顯示）；png:true 時 PNG 也會一併附上。" +
+				"卡片嵌入維基角色圖，關卡嵌入 BOSS 代表圖（抓不到時改用屬性色塊）。" +
 				"輸出目錄可用環境變數 TOS_IMG_DIR 指定（預設 assets/generated）。",
 			InputSchema: obj(map[string]any{
 				"kind":  strProp("card | enemy | stage"),
@@ -237,7 +246,7 @@ func mcpTools(api *toolapi.API) []mcp.Tool {
 				"image": map[string]any{"type": "boolean", "description": "卡片／關卡是否嵌入維基圖片（預設 true；false 改用屬性色塊）"},
 				"png":   map[string]any{"type": "boolean", "description": "同時輸出 PNG（需本機有 rsvg-convert／Inkscape 或 Chrome／Edge／Firefox）"},
 			}, "kind", "key"),
-			Handler: func(args map[string]any) (any, error) {
+			ContextHandler: func(ctx context.Context, args map[string]any) (any, error) {
 				kind := argStr(args, "kind")
 				if kind != "card" && kind != "enemy" && kind != "stage" {
 					return nil, fmt.Errorf("kind 只能是 card、enemy 或 stage")
@@ -252,9 +261,40 @@ func mcpTools(api *toolapi.API) []mcp.Tool {
 					withImage = v
 				}
 				png, _ := args["png"].(bool)
-				return api.Render(kind, key, toolapi.RenderOptions{
+				select {
+				case renderImageSem <- struct{}{}:
+					defer func() { <-renderImageSem }()
+				case <-ctx.Done():
+					return nil, fmt.Errorf("圖卡生成逾時或已取消：%w", ctx.Err())
+				}
+				res, err := api.Render(kind, key, toolapi.RenderOptions{
 					OutDir: os.Getenv("TOS_IMG_DIR"), Force: force, WithImage: withImage, PNG: png,
+					Context: ctx,
 				})
+				if err != nil {
+					return nil, err
+				}
+				// 圖檔本體以 MCP image content 一併回傳：支援的 client（go-agent／
+				// 聊天）可直接顯示圖卡；讀不到或超過上限時在結果標明原因。
+				var images []mcp.ImageContent
+				if data, rerr := os.ReadFile(res.File); rerr != nil {
+					res.ImageError = "讀取 SVG 失敗：" + rerr.Error()
+				} else if len(data) > mcp.MaxToolImageBytes {
+					res.ImageError = fmt.Sprintf("SVG 超過 %d MiB，未隨結果附上", mcp.MaxToolImageBytes>>20)
+				} else {
+					images = append(images, mcp.ImageContent{MIMEType: "image/svg+xml", Data: data})
+				}
+				if res.PNGFile != "" {
+					if pngData, perr := os.ReadFile(res.PNGFile); perr == nil && len(pngData) <= mcp.MaxToolImageBytes {
+						images = append(images, mcp.ImageContent{MIMEType: "image/png", Data: pngData})
+					} else if perr != nil && res.PNGError == "" {
+						res.PNGError = "讀取 PNG 失敗：" + perr.Error()
+					}
+				}
+				if len(images) == 0 {
+					return res, nil
+				}
+				return mcp.MediaResult{Result: res, Images: images}, nil
 			},
 		},
 		{
@@ -358,22 +398,29 @@ func mcpTools(api *toolapi.API) []mcp.Tool {
 		{
 			Name:     "tos_checkup_profile",
 			ReadOnly: true,
-			Description: "讀取已匯入本機的健檢中心背包快照：玩家暱稱、卡片數、滿等張數與卡片清單（含等級／技能／昇華）。" +
+			Description: "讀取已匯入本機的健檢中心背包快照：玩家暱稱、背包張數（copy_count）、卡片種類數（card_count）、滿等張數與卡片清單（含等級／技能／昇華）。" +
+				"支援依屬性／種族／星數／標籤（含隊伍技）／關鍵字篩選，避免 6★ 核心隊員被高星清單截斷。" +
 				"需先由使用者在終端機執行 tos-tool checkup login 與 tos-tool checkup import（驗證碼只在使用者手上）。",
 			InputSchema: obj(map[string]any{
-				"uid":   intProp("玩家 UID（預設登入帳號）"),
-				"limit": intProp("顯示卡片數（預設 30，最大 200）"),
+				"uid":      intProp("玩家 UID（預設登入帳號）"),
+				"attr":     strProp("過濾屬性：水/火/木/光/暗"),
+				"race":     strProp("過濾種族：人類/神族/魔族/獸類/龍類/妖精類/機械族"),
+				"min_star": intProp("最低星數"),
+				"max_star": intProp("最高星數"),
+				"tag":      strProp("依功能標籤或隊伍技關鍵字篩選（如 無視拼圖盾、強化突破）"),
+				"query":    strProp("依卡名、系列或卡號關鍵字篩選"),
+				"only_max": boolProp("只列滿等卡（level_max=true）"),
+				"limit":    intProp("顯示卡片數（預設 30，最大 200）"),
 			}),
 			Handler: func(args map[string]any) (any, error) {
-				return mcpCheckupProfile(api, int64(argInt(args, "uid", 0)), argInt(args, "limit", 30))
+				return mcpCheckupProfile(api, int64(argInt(args, "uid", 0)), args)
 			},
 		},
 		{
 			Name:     "tos_checkup_rank",
 			ReadOnly: true,
-			Description: "個人化極限通關排行：把玩家背包與指定關卡的彙整隊伍比對，回傳「投稿列出的卡片皆持有」的隊長／隊伍、" +
-				"以及缺卡最少的隊長與缺哪幾張。戰友不計入需求（可借用）。投稿常只列關鍵卡片，" +
-				"card_count 是投稿張數、record_complete 才表示列滿 4 名隊員；需先匯入背包。",
+			Description: "個人化極限通關排行：把玩家背包與指定關卡的彙整隊伍比對，自動納入進化鏈／造型等效卡（matched_id／match_kind=\"equiv\"），" +
+				"回傳可組出的隊長／隊伍，以及缺卡隊伍與背包中同功能標籤的替代候選（substitutes）。戰友不計入需求（可借用）。需先匯入背包。",
 			InputSchema: obj(map[string]any{
 				"stage": strProp("關卡名稱或編號"),
 				"uid":   intProp("玩家 UID（預設登入帳號）"),
@@ -429,6 +476,10 @@ func mcpTools(api *toolapi.API) []mcp.Tool {
 
 // newExtremeClient 可被測試替換，指向假的巴哈／試算表站台。
 var newExtremeClient = extreme.NewClient
+
+// renderImageSem 限制同時進行的圖卡生成（抓圖＋寫檔＋點陣化都很吃資源）。
+// 伺服器上同時來兩三個 render 會讓抓圖佇列與記憶體一起爆掉。
+var renderImageSem = make(chan struct{}, 1)
 
 // argThread 讀取 thread 參數：接受字串（編號或網址）或 JSON 數字。
 // 有給但無效（非字串或數字、"0"、負數）一律報錯，避免靜默改跑 keyword 全量匯入。
@@ -575,42 +626,12 @@ func mcpCheckupUID(uid int64) (int64, error) {
 	return s.UID, nil
 }
 
-func mcpCheckupProfile(api *toolapi.API, uid int64, limit int) (any, error) {
+func mcpCheckupProfile(api *toolapi.API, uid int64, args map[string]any) (any, error) {
 	uid, err := mcpCheckupUID(uid)
 	if err != nil {
 		return nil, err
 	}
-	prof, err := api.DB.CheckupProfile(uid)
-	if err != nil {
-		return nil, fmt.Errorf("找不到 UID %d 的背包快照（先執行 tos-tool checkup import）", uid)
-	}
-	if limit <= 0 {
-		limit = 30
-	}
-	if limit > 200 {
-		limit = 200
-	}
-	cards := append([]db.CheckupCard(nil), prof.Cards...)
-	sort.SliceStable(cards, func(i, j int) bool {
-		if cards[i].Star != cards[j].Star {
-			return cards[i].Star > cards[j].Star
-		}
-		return cards[i].CardID > cards[j].CardID
-	})
-	levelMax := 0
-	for _, c := range prof.Cards {
-		if c.LevelMax {
-			levelMax++
-		}
-	}
-	n := len(cards)
-	if n > limit {
-		n = limit
-	}
-	return map[string]any{
-		"player": prof.Player, "card_count": len(prof.Cards), "level_max": levelMax,
-		"shown": n, "cards": cards[:n],
-	}, nil
+	return queryCheckupProfile(api, uid, args, "找不到 UID %d 的背包快照（先執行 tos-tool checkup import）")
 }
 
 func mcpCheckupRank(api *toolapi.API, stageArg string, uid int64, top int) (any, error) {
@@ -618,67 +639,56 @@ func mcpCheckupRank(api *toolapi.API, stageArg string, uid int64, top int) (any,
 	if err != nil {
 		return nil, err
 	}
-	prof, err := api.DB.CheckupProfile(uid)
-	if err != nil {
-		return nil, fmt.Errorf("找不到 UID %d 的背包快照（先執行 tos-tool checkup import）", uid)
-	}
-	stage, err := resolveStageArg(api.DB, stageArg)
-	if err != nil {
-		return nil, err
-	}
-	teams, err := api.DB.ExtremeTeamsForStage(stage.ID)
-	if err != nil {
-		return nil, err
-	}
-	if len(teams) == 0 {
-		return nil, fmt.Errorf("關卡 %s（stage %d）尚無極限通關彙整資料", stage.Name, stage.ID)
-	}
-	if top <= 0 {
-		top = 2
-	}
-	owned := checkup.OwnedByCardID(prof.Cards)
-	buildable, lacking := checkup.RankStage(teams, owned, top)
-	var ids []int64
-	for _, g := range append(append([]checkup.LeaderCoverage{}, buildable...), lacking...) {
-		ids = append(ids, g.LeaderCardID)
-		for _, t := range g.Teams {
-			if t.HelperCardID > 0 {
-				ids = append(ids, t.HelperCardID)
-			}
-			for _, r := range t.Required {
-				ids = append(ids, r.CardID)
-			}
-		}
-	}
-	levelMax := 0
-	for _, c := range owned {
-		if c.LevelMax {
-			levelMax++
-		}
-	}
-	fullTeams := 0
-	for _, g := range buildable {
-		fullTeams += g.FullTeams
-	}
-	return map[string]any{
-		"stage": stage, "uid": uid, "card_count": len(owned), "level_max": levelMax,
-		"team_count": len(teams), "full_teams": fullTeams,
-		"buildable": buildable, "lacking": lacking,
-		"names": checkupNameMap(api, ids),
-	}, nil
+	return queryCheckupRank(api, stageArg, uid, top, "找不到 UID %d 的背包快照（先執行 tos-tool checkup import）")
 }
 
-// hostedCheckupProfile 供 hosted serve 使用：只讀取綁定 UID 的背包快照。
-func hostedCheckupProfile(api *toolapi.API, uid int64, limit int) (any, error) {
+// hostedCheckupProfile 供 hosted serve 使用：只讀取綁定 UID 的背包快照（支援條件過濾）。
+func hostedCheckupProfile(api *toolapi.API, uid int64, args map[string]any) (any, error) {
+	return queryCheckupProfile(api, uid, args, "找不到 UID %d 的背包快照；請到 https://tos-ai.app/account/checkup 按「立即更新」或重新綁定")
+}
+
+// hostedCheckupRank 供 hosted serve 使用：以綁定 UID 的背包做個人化排行。
+func hostedCheckupRank(api *toolapi.API, stageArg string, uid int64, top int) (any, error) {
+	return queryCheckupRank(api, stageArg, uid, top, "找不到 UID %d 的背包快照；請到 https://tos-ai.app/account/checkup 按「立即更新」或重新綁定")
+}
+
+func queryCheckupProfile(api *toolapi.API, uid int64, args map[string]any, emptyErrFmt string) (any, error) {
 	prof, err := api.DB.CheckupProfile(uid)
 	if err != nil {
-		return nil, fmt.Errorf("找不到 UID %d 的背包快照；請到 https://tos-ai.app/account/checkup 按「立即更新」或重新綁定", uid)
+		return nil, fmt.Errorf(emptyErrFmt, uid)
 	}
+	limit := argInt(args, "limit", 30)
 	if limit <= 0 {
 		limit = 30
 	}
 	if limit > 200 {
 		limit = 200
+	}
+	onlyMax, _ := args["only_max"].(bool)
+	opt := db.CheckupFilterOptions{
+		Attr:    argStr(args, "attr"),
+		Race:    argStr(args, "race"),
+		MinStar: argInt(args, "min_star", 0),
+		MaxStar: argInt(args, "max_star", 0),
+		Tag:     argStr(args, "tag"),
+		Query:   argStr(args, "query"),
+		OnlyMax: onlyMax,
+		Limit:   limit,
+	}
+	hasFilter := opt.Attr != "" || opt.Race != "" || opt.MinStar > 0 || opt.MaxStar > 0 || opt.Tag != "" || opt.Query != "" || opt.OnlyMax
+	if hasFilter {
+		filtered, matchedCount, levelMax, ferr := api.DB.CheckupCardsFiltered(uid, opt)
+		if ferr != nil {
+			return nil, ferr
+		}
+		if filtered == nil {
+			filtered = []db.CheckupCard{}
+		}
+		return map[string]any{
+			"player": prof.Player, "card_count": len(prof.Cards), "copy_count": prof.Copies,
+			"level_max": levelMax, "matched_count": matchedCount,
+			"shown": len(filtered), "cards": filtered,
+		}, nil
 	}
 	cards := append([]db.CheckupCard(nil), prof.Cards...)
 	sort.SliceStable(cards, func(i, j int) bool {
@@ -698,16 +708,27 @@ func hostedCheckupProfile(api *toolapi.API, uid int64, limit int) (any, error) {
 		n = limit
 	}
 	return map[string]any{
-		"player": prof.Player, "card_count": len(prof.Cards), "level_max": levelMax,
+		"player": prof.Player, "card_count": len(prof.Cards), "copy_count": prof.Copies, "level_max": levelMax,
 		"shown": n, "cards": cards[:n],
 	}, nil
 }
 
-// hostedCheckupRank 供 hosted serve 使用：以綁定 UID 的背包做個人化排行。
-func hostedCheckupRank(api *toolapi.API, stageArg string, uid int64, top int) (any, error) {
+func tacticalTagsOnly(tags []string) []string {
+	var out []string
+	for _, t := range tags {
+		switch t {
+		case "attack-up", "hp-up", "recovery-up", "damage-up", "combo-damage-up":
+			continue
+		}
+		out = append(out, t)
+	}
+	return out
+}
+
+func queryCheckupRank(api *toolapi.API, stageArg string, uid int64, top int, emptyErrFmt string) (any, error) {
 	prof, err := api.DB.CheckupProfile(uid)
 	if err != nil {
-		return nil, fmt.Errorf("找不到 UID %d 的背包快照；請到 https://tos-ai.app/account/checkup 按「立即更新」或重新綁定", uid)
+		return nil, fmt.Errorf(emptyErrFmt, uid)
 	}
 	stage, err := resolveStageArg(api.DB, stageArg)
 	if err != nil {
@@ -724,7 +745,108 @@ func hostedCheckupRank(api *toolapi.API, stageArg string, uid int64, top int) (a
 		top = 2
 	}
 	owned := checkup.OwnedByCardID(prof.Cards)
-	buildable, lacking := checkup.RankStage(teams, owned, top)
+
+	reqIDSet := map[int64]bool{}
+	var reqIDs []int64
+	addReq := func(id int64) {
+		if id > 0 && id < 90000 && !reqIDSet[id] {
+			reqIDSet[id] = true
+			reqIDs = append(reqIDs, id)
+		}
+	}
+	helperSet := map[int64]bool{}
+	var helperIDs []int64
+	for _, t := range teams {
+		addReq(t.LeaderCardID)
+		if t.HelperCardID > 0 && t.HelperCardID < 90000 && !helperSet[t.HelperCardID] {
+			helperSet[t.HelperCardID] = true
+			helperIDs = append(helperIDs, t.HelperCardID)
+		}
+		for _, mid := range t.MemberIDs {
+			addReq(mid)
+		}
+	}
+	equivMap, _ := api.DB.EquivalentCardMap(reqIDs)
+	reqTagMap, _ := api.DB.CardTacticalTagsByIDs(reqIDs)
+	missingTags := make(map[int64][]string, len(reqTagMap))
+	for id, ts := range reqTagMap {
+		if tt := tacticalTagsOnly(ts); len(tt) > 0 {
+			missingTags[id] = tt
+		}
+	}
+	ownedIDs := make([]int64, 0, len(prof.Cards))
+	cardStars := make(map[int64]int, len(prof.Cards)+len(reqIDs))
+	cardNames := make(map[int64]string, len(prof.Cards)+len(reqIDs))
+	for _, c := range prof.Cards {
+		ownedIDs = append(ownedIDs, c.CardID)
+		if c.Star > 0 {
+			cardStars[c.CardID] = c.Star
+		}
+		if c.Name != "" {
+			cardNames[c.CardID] = c.Name
+		}
+	}
+	boxRawTags, _ := api.DB.CardTacticalTagsByIDs(ownedIDs)
+	boxTags := make(map[int64][]string, len(boxRawTags))
+	for id, ts := range boxRawTags {
+		if tt := tacticalTagsOnly(ts); len(tt) > 0 {
+			boxTags[id] = tt
+		}
+	}
+
+	var metaIDs []int64
+	metaIDs = append(metaIDs, reqIDs...)
+	metaIDs = append(metaIDs, helperIDs...)
+	for _, eqs := range equivMap {
+		metaIDs = append(metaIDs, eqs...)
+	}
+	cardMeta := make(map[int64]checkup.CardMeta, len(metaIDs))
+	if metas, err := api.DB.CardsMetaByIDs(metaIDs); err == nil {
+		for id, m := range metas {
+			if m.Name != "" {
+				cardNames[id] = m.Name
+			}
+			if m.Star > cardStars[id] {
+				cardStars[id] = m.Star
+			}
+			cardMeta[id] = checkup.CardMeta{
+				ID: id, Name: m.Name, Attr: m.Attr, Race: m.Race, Series: m.Series, Star: m.Star,
+			}
+		}
+	}
+	teamSkillRules := make(map[int64][]checkup.TeamSkillRule)
+	if tssByCard, err := api.DB.TeamSkillsForCards(metaIDs); err == nil {
+		for id, rows := range tssByCard {
+			for _, ts := range rows {
+				if strings.TrimSpace(ts.Activate) == "" {
+					continue
+				}
+				name := ts.CardName
+				if name == "" {
+					name = cardNames[id]
+				}
+				teamSkillRules[id] = append(teamSkillRules[id], checkup.TeamSkillRule{
+					OwnerCardID:   id,
+					OwnerCardName: name,
+					Activate:      ts.Activate,
+					Description:   ts.Description,
+				})
+			}
+		}
+	}
+
+	opts := checkup.RankOptions{
+		EquivIDs:        equivMap,
+		MissingCardTags: missingTags,
+		BoxCardTags:     boxTags,
+		CardNames:       cardNames,
+		CardStars:       cardStars,
+		MaxSubstitutes:  3,
+		CardMeta:        cardMeta,
+		TeamSkillRules:  teamSkillRules,
+	}
+	buildable, lacking := checkup.RankStageWithOptions(teams, owned, top, opts)
+
 	var ids []int64
 	for _, g := range append(append([]checkup.LeaderCoverage{}, buildable...), lacking...) {
 		ids = append(ids, g.LeaderCardID)
@@ -734,6 +856,12 @@ func hostedCheckupRank(api *toolapi.API, stageArg string, uid int64, top int) (a
 			}
 			for _, r := range t.Required {
 				ids = append(ids, r.CardID)
+				if r.MatchedID > 0 {
+					ids = append(ids, r.MatchedID)
+				}
+				for _, sub := range r.Substitutes {
+					ids = append(ids, sub.CardID)
+				}
 			}
 		}
 	}

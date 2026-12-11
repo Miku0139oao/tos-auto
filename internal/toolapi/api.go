@@ -122,14 +122,19 @@ func (a *API) tagNames(slugs []string) []string {
 
 // CardView 是卡片詳情視圖。
 type CardView struct {
-	Card         model.Card      `json:"card"`
-	TagNames     []string        `json:"tag_names,omitempty"`
-	ActiveSkill  *SkillBrief     `json:"active_skill,omitempty"`
-	ActiveSkill2 *SkillBrief     `json:"active_skill2,omitempty"`
-	LeaderSkill  *SkillBrief     `json:"leader_skill,omitempty"`
-	TeamSkills   []TeamSkillView `json:"team_skills,omitempty"`
-	Notes        []db.AgentNote  `json:"notes,omitempty"`      // Agent 筆記（tos_remember 寫入）
-	MatchedBy    string          `json:"matched_by,omitempty"` // id / name / alias / fuzzy
+	Card              model.Card        `json:"card"`
+	TagNames          []string          `json:"tag_names,omitempty"`
+	ActiveSkill       *SkillBrief       `json:"active_skill,omitempty"`
+	ActiveSkill2      *SkillBrief       `json:"active_skill2,omitempty"`
+	LeaderSkill       *SkillBrief       `json:"leader_skill,omitempty"`
+	TeamSkills        []TeamSkillView   `json:"team_skills,omitempty"`
+	Variants          []CardMini        `json:"variants,omitempty"`           // 同角色較現代／高星變體提醒
+	Synergy           *db.CardSynergy   `json:"synergy,omitempty"`            // 進化／變身／合體／造型／羈絆／切換形態／推薦龍刻
+	TransformedSkills []SkillBrief      `json:"transformed_skills,omitempty"` // 變身目標形態主動／隊長技摘要
+	Dragonware        []DragonwareEntry `json:"dragonware,omitempty"`         // 已解析的推薦／專屬龍刻武裝詳情
+	TimeCards         []TimeCard        `json:"time_cards,omitempty"`         // 條件契合的推薦時光牌
+	Notes             []db.AgentNote    `json:"notes,omitempty"`              // Agent 筆記（tos_remember 寫入）
+	MatchedBy         string            `json:"matched_by,omitempty"`         // id / name / alias / fuzzy
 }
 
 // Card 解析並組合卡片詳情。
@@ -166,6 +171,41 @@ func (a *API) Card(ident string) (*CardView, error) {
 		if views, err := a.buildTeamSkillViews(rows); err == nil {
 			v.TeamSkills = views
 		}
+	}
+	if _, numErr := strconv.Atoi(strings.TrimSpace(ident)); numErr != nil {
+		if vars, err := a.DB.FindCardVariants(ident, c.ID, 4); err == nil {
+			for _, vc := range vars {
+				v.Variants = append(v.Variants, miniFromCard(vc))
+			}
+		}
+	}
+	if syn, err := a.DB.LoadCardSynergy(c); err == nil && syn != nil {
+		v.Synergy = syn
+	}
+	if c.TransformTo > 0 {
+		if tc, _, err := a.DB.GetCard(strconv.Itoa(c.TransformTo)); err == nil && tc != nil {
+			addTransformed := func(name, kind string) {
+				if name == "" {
+					return
+				}
+				if sk, err := a.DB.GetSkill(name, kind); err == nil && sk != nil {
+					v.TransformedSkills = append(v.TransformedSkills, *BriefFromSkill(sk))
+				}
+			}
+			addTransformed(tc.ActiveSkill, "")
+			addTransformed(tc.ActiveSkill2, "")
+			addTransformed(tc.LeaderSkill, "leader")
+		}
+	}
+	var preferredDW []db.DragonwareHint
+	if v.Synergy != nil {
+		preferredDW = v.Synergy.PreferredDragonware
+	}
+	if dws := DragonwareForCard(int64(c.ID), preferredDW); len(dws) > 0 {
+		v.Dragonware = dws
+	}
+	if tcs := TimeCardsForCard(c, 4); len(tcs) > 0 {
+		v.TimeCards = tcs
 	}
 	v.Notes = a.NotesForCard(c.ID, c.Name)
 	return v, nil
@@ -250,8 +290,10 @@ type WaveView struct {
 
 // StageView 是關卡詳情視圖。
 type StageView struct {
-	Stage model.Stage `json:"stage"`
-	Waves []WaveView  `json:"waves"`
+	Stage       model.Stage    `json:"stage"`
+	Briefing    *StageBriefing `json:"briefing,omitempty"`     // 整關機制摘要、解盾建議與警告
+	SceneSkills []SkillBrief   `json:"scene_skills,omitempty"` // 場景技（若有）
+	Waves       []WaveView     `json:"waves"`
 }
 
 // Stage 解析並組合關卡詳情（同名多子關卡會全部回傳）。
@@ -331,6 +373,7 @@ func (a *API) Stage(ident string, limit int) ([]StageView, error) {
 			}
 			sv.Waves = append(sv.Waves, wv)
 		}
+		a.enrichStageBriefing(st, &sv)
 		views = append(views, sv)
 	}
 	return views, nil
@@ -340,22 +383,30 @@ func (a *API) Stage(ident string, limit int) ([]StageView, error) {
 
 // CounterMatch 是一個敵技家族/標籤的破解對照。
 type CounterMatch struct {
-	Tag          model.Tag             `json:"tag"`
-	EnemySkills  []SkillBrief          `json:"enemy_skills,omitempty"`  // 家族代表成員
-	CounterCards map[string][]CardMini `json:"counter_cards,omitempty"` // 卡片標籤 slug → 範例卡
+	Tag                model.Tag             `json:"tag"`
+	EnemySkills        []SkillBrief          `json:"enemy_skills,omitempty"`        // 家族代表成員
+	CounterCards       map[string][]CardMini `json:"counter_cards,omitempty"`       // 卡片標籤 slug → 範例卡（主動/隊長/昇華）
+	TeamSkillCounters  []TeamSkillCounter    `json:"team_skill_counters,omitempty"` // 透過隊伍技解盾（附發動條件）
+	TimeCardCounters   []TimeCard            `json:"time_card_counters,omitempty"`  // 可直接解決此類敵技的時光牌（L5）
+	DragonwareCounters []DragonwareEntry     `json:"dragonware_counters,omitempty"` // 可解決此類敵技的龍刻／武裝
 }
 
 // CounterView 是解盾查詢結果。
 type CounterView struct {
-	Query   string         `json:"query"`
-	Matches []CounterMatch `json:"matches"`
+	Query      string             `json:"query"`
+	Matches    []CounterMatch     `json:"matches"`
+	TeamSkills []TeamSkillCounter `json:"team_skills,omitempty"` // 隊伍技補充命中
+	TimeCards  []TimeCard         `json:"time_cards,omitempty"`  // 對應時光牌推薦
+	Dragonware []DragonwareEntry  `json:"dragonware,omitempty"`  // 對應龍刻／武裝推薦
 }
 
-// Counters 查詢敵技的破解手段：先對標籤定義，找不到時以敵技名稱/家族反推。
+// Counters 查詢敵技的破解手段：先對標籤定義，精準家族未命中時才以敵技反推，
+// 並同時結合隊伍技與時光牌對策。
 func (a *API) Counters(query string, limit int) (*CounterView, error) {
 	if limit <= 0 || limit > 50 {
 		limit = 10
 	}
+	expanded := a.expandQueryWithDB(query)
 	cv := &CounterView{Query: query}
 	// 先取寬一點的候選（至少 20 個），再做「敵技家族優先」與截斷；
 	// 否則 limit 很小時，第一列若是卡片標籤，家族 counters 永遠不會出現。
@@ -411,27 +462,59 @@ func (a *API) Counters(query string, limit int) (*CounterView, error) {
 				m.CounterCards[ctr.Value] = append(m.CounterCards[ctr.Value], miniFromCard(c))
 			}
 		}
+		if tcs := a.teamSkillCountersForMatch(t, query, 6); len(tcs) > 0 {
+			m.TeamSkillCounters = tcs
+		}
+		tcTerms := append([]string{t.Name, t.Family}, expanded...)
+		if chs := SearchTimeCards(expandTerms(tcTerms...), 4); len(chs) > 0 {
+			m.TimeCardCounters = chs
+		}
+		dwTerms := []string{t.Name, t.Family}
+		if t.Name != "" {
+			dwTerms = append(dwTerms, "無視"+t.Name)
+		}
+		for _, ctr := range t.Counters {
+			if ctr.Type == "card_tag" && ctr.Note != "" {
+				dwTerms = append(dwTerms, ctr.Note)
+			}
+		}
+		dwTerms = append(dwTerms, expanded...)
+		if dws := DragonwareCounterMatches(dwTerms, 4); len(dws) > 0 {
+			m.DragonwareCounters = dws
+		}
 		matches = append(matches, m)
 	}
 	for _, t := range tags {
 		addMatch(t)
 	}
-	// 以敵技名稱搜尋，把命中敵技的家族也納入（含 DetectFamilies 產生的家族標籤）；
-	// 查詢會展開社群統稱（如「紅綠燈」→「起結有序」）。
-	skills, err := a.enemySkillsExpanded(query, "", 12)
-	if err != nil {
-		return nil, err
-	}
-	for _, s := range skills {
-		candidates := append([]string{}, s.Tags...)
-		if s.Family != "" {
-			candidates = append(candidates, s.Family)
+	// 僅在未命中策展標籤時（或補足少量），才以敵技反推家族；
+	// 且若該敵技名稱/家族與查詢相符，優先取 t.Family 避免複合技拖出 8–10 個無關家族。
+	if len(matches) == 0 {
+		skills, err := a.enemySkillsExpanded(query, "", 12)
+		if err != nil {
+			return nil, err
 		}
-		for _, cand := range candidates {
-			if ftags, err := a.DB.FindTags(cand, 3); err == nil {
-				for _, t := range ftags {
-					if t.Kind == "enemy" {
-						addMatch(t)
+		for _, s := range skills {
+			var candidates []string
+			if s.Family != "" {
+				candidates = append(candidates, s.Family)
+			}
+			if skillTextRelevant(s, expanded) {
+				for _, tg := range s.Tags {
+					if tg == s.Family || strings.Contains(strings.ToLower(tg), strings.ToLower(query)) {
+						candidates = append(candidates, tg)
+					}
+				}
+				if len(candidates) == 0 {
+					candidates = append(candidates, s.Tags...)
+				}
+			}
+			for _, cand := range candidates {
+				if ftags, err := a.DB.FindTags(cand, 2); err == nil {
+					for _, t := range ftags {
+						if t.Kind == "enemy" {
+							addMatch(t)
+						}
 					}
 				}
 			}
@@ -441,16 +524,114 @@ func (a *API) Counters(query string, limit int) (*CounterView, error) {
 		matches = matches[:limit]
 	}
 	cv.Matches = matches
+	// 頂層補充時光牌、龍刻與隊伍技：就算玩家搜「強化突破」／「流光牌」／「破影魔刀」仍能立刻給對策。
+	if tcs := SearchTimeCards(expanded, 5); len(tcs) > 0 {
+		cv.TimeCards = tcs
+	}
+	if dws := DragonwareCounterMatches(expanded, 4); len(dws) > 0 {
+		cv.Dragonware = dws
+	}
+	if len(matches) == 0 {
+		if ts := a.searchTeamSkillCounters(expanded, 6); len(ts) > 0 {
+			cv.TeamSkills = ts
+		}
+	}
 	return cv, nil
 }
 
 // ───────────────────────── 其他 ─────────────────────────
 
-// Search 直接轉發資料庫檢索（無命中時回傳空陣列而非 null）。
+// Search 執行資料庫檢索，並自動做社群統稱展開與時光牌／龍刻武裝合併搜尋。
 func (a *API) Search(opt db.SearchOptions) ([]db.Hit, error) {
+	limit := opt.Limit
+	if limit <= 0 {
+		limit = 20
+	} else if limit > 100 {
+		limit = 100
+	}
+	if opt.Kind == "chronon" {
+		tcs := SearchTimeCards(a.expandQueryWithDB(opt.Query), limit)
+		out := make([]db.Hit, 0, len(tcs))
+		for i, tc := range tcs {
+			out = append(out, db.Hit{Kind: "chronon", ID: int64(i + 1), Name: tc.Name, Star: tc.Star, Extra: tc.Summary()})
+		}
+		return out, nil
+	}
+	if opt.Kind == "dragonware" || opt.Kind == "dragoncore" {
+		dws := SearchDragonware(a.expandQueryWithDB(opt.Query), limit)
+		out := make([]db.Hit, 0, len(dws))
+		for _, dw := range dws {
+			out = append(out, db.Hit{
+				Kind: "dragoncore", ID: dw.FirstFeverID(), Name: dw.Name, Star: dw.Star,
+				Category: dw.KindLabel(), Extra: dw.Summary(),
+			})
+		}
+		return out, nil
+	}
 	hits, err := a.DB.Search(opt)
 	if err != nil {
 		return nil, err
+	}
+	seen := make(map[string]bool, len(hits))
+	for _, h := range hits {
+		seen[h.Kind+"\x00"+h.Name] = true
+	}
+	if strings.TrimSpace(opt.Query) != "" && len(hits) < limit {
+		for _, alt := range a.expandQueryWithDB(opt.Query) {
+			if alt == strings.TrimSpace(opt.Query) {
+				continue
+			}
+			subOpt := opt
+			subOpt.Query = alt
+			more, merr := a.DB.Search(subOpt)
+			if merr != nil {
+				continue
+			}
+			for _, h := range more {
+				k := h.Kind + "\x00" + h.Name
+				if seen[k] {
+					continue
+				}
+				seen[k] = true
+				hits = append(hits, h)
+				if len(hits) >= limit {
+					break
+				}
+			}
+			if len(hits) >= limit {
+				break
+			}
+		}
+	}
+	// 全類檢索（且未套卡片篩選）時附上匹配的時光牌與龍刻／武裝
+	if opt.Kind == "" && opt.Attr == "" && opt.Race == "" && opt.MinStar == 0 && opt.MaxStar == 0 && opt.MaxCost == 0 && strings.TrimSpace(opt.Query) != "" {
+		expandedQ := a.expandQueryWithDB(opt.Query)
+		tcs := SearchTimeCards(expandedQ, 4)
+		for i, tc := range tcs {
+			if len(hits) >= limit {
+				break
+			}
+			k := "chronon\x00" + tc.Name
+			if seen[k] {
+				continue
+			}
+			seen[k] = true
+			hits = append(hits, db.Hit{Kind: "chronon", ID: int64(i + 1), Name: tc.Name, Star: tc.Star, Extra: tc.Summary()})
+		}
+		for _, dw := range SearchDragonware(expandedQ, 3) {
+			if len(hits) >= limit {
+				break
+			}
+			k := "dragoncore\x00" + dw.Name
+			if seen[k] {
+				continue
+			}
+			seen[k] = true
+			hits = append(hits, db.Hit{
+				Kind: "dragoncore", ID: dw.FirstFeverID(), Name: dw.Name, Star: dw.Star,
+				Category: dw.KindLabel(), Extra: dw.Summary(),
+			})
+		}
 	}
 	if hits == nil {
 		hits = []db.Hit{}
@@ -515,11 +696,23 @@ func (a *API) Tag(query string) (*TagDetail, error) {
 // Stats 轉發資料庫統計。
 func (a *API) Stats() (map[string]any, error) { return a.DB.Stats() }
 
-// CardsByTag 依功能標籤找卡片（回傳最小識別資訊）。
+// CardsByTag 依功能標籤找卡片（支援別名展開，回傳最小識別資訊，熱門現代卡優先）。
 func (a *API) CardsByTag(tag string, limit int) ([]CardMini, error) {
 	cards, err := a.DB.CardsByTag(tag, limit)
 	if err != nil {
 		return nil, err
+	}
+	if len(cards) == 0 {
+		for _, alt := range a.expandQueryWithDB(tag) {
+			if alt == strings.TrimSpace(tag) {
+				continue
+			}
+			more, merr := a.DB.CardsByTag(alt, limit)
+			if merr == nil && len(more) > 0 {
+				cards = more
+				break
+			}
+		}
 	}
 	out := make([]CardMini, 0, len(cards))
 	for _, c := range cards {

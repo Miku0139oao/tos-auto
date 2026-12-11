@@ -13,7 +13,7 @@ import (
 	"github.com/Miku0139oao/tos-auto/internal/toolapi"
 )
 
-// cmdTeamSkill 查詢隊伍技；子命令 fetch 抓取資料、import 匯入 JSON。
+// cmdTeamSkill 查詢隊伍技；子命令 fetch 抓取資料、import 匯入 JSON、sync-cards 補齊空白卡片技能。
 func cmdTeamSkill(args []string) error {
 	if len(args) > 0 {
 		switch args[0] {
@@ -21,6 +21,8 @@ func cmdTeamSkill(args []string) error {
 			return cmdTeamSkillFetch(args[1:])
 		case "import":
 			return cmdTeamSkillImport(args[1:])
+		case "sync-cards":
+			return cmdTeamSkillSyncCards(args[1:])
 		}
 	}
 	fs, dbPath, jsonOut := newFlagSet("team-skill")
@@ -189,5 +191,37 @@ func cmdTeamSkillFetch(args []string) error {
 	if imported >= 0 {
 		fmt.Printf("已匯入 %d 條隊伍技（資料庫：%s）\n", imported, *dbPath)
 	}
+	return nil
+}
+
+func cmdTeamSkillSyncCards(args []string) error {
+	fs, dbPath, jsonOut := newFlagSet("team-skill sync-cards")
+	monFile := fs.String("monster", "", "本地 monsterData.tsx 路徑（預設讀 data/tos-tools/monsterData.tsx 或線上抓取）")
+	ldrFile := fs.String("leader", "", "本地 leaderData.tsx 路徑（預設線上抓取）")
+	if err := parseFlags(fs, args); err != nil {
+		return err
+	}
+	monsterRaw, leaderRaw, err := teamskill.LoadCardSkillSources(context.Background(), teamskill.CardSyncOptions{
+		MonsterFile: *monFile,
+		LeaderFile:  *ldrFile,
+	})
+	if err != nil {
+		return err
+	}
+	d, err := openAPIWrite(*dbPath)
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+
+	res, err := teamskill.SyncBlankCardSkills(d, monsterRaw, leaderRaw)
+	if err != nil {
+		return err
+	}
+	if *jsonOut {
+		return printJSON(res)
+	}
+	fmt.Printf("已比對 %d 張卡：補齊卡片 %d 張，新增技能 %d 筆，補齊空效果 %d 筆，補齊關聯 %d 筆（資料庫：%s）\n",
+		res.CardsChecked, res.CardsUpdated, res.SkillsAdded, res.SkillsFilled, res.SkillsLinked, *dbPath)
 	return nil
 }

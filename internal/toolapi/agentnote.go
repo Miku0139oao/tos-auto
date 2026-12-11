@@ -46,7 +46,7 @@ func (a *API) RememberSharedNote(n db.AgentNote) (int, error) {
 	return a.DB.SaveAgentNoteFor(0, n)
 }
 
-// RecallNotes 檢索筆記（共享層＋自己，confirmed 優先），並累計被召回次數。
+// RecallNotes 檢索筆記（共享層＋自己，confirmed 優先），並盡力累計被召回次數（唯讀連線時略過遞增）。
 func (a *API) RecallNotes(query, kind string, limit int) ([]db.AgentNote, error) {
 	notes, err := a.DB.SearchAgentNotesFor(a.userID, query, kind, limit)
 	if err != nil {
@@ -56,7 +56,7 @@ func (a *API) RecallNotes(query, kind string, limit int) ([]db.AgentNote, error)
 	for i, n := range notes {
 		ids[i] = n.ID
 	}
-	if err := a.DB.IncrementAgentNoteHits(ids); err != nil {
+	if err := a.DB.IncrementAgentNoteHits(ids); err != nil && !strings.Contains(strings.ToLower(err.Error()), "readonly") {
 		return nil, err
 	}
 	return notes, nil

@@ -60,21 +60,25 @@ func TestServeRememberSharedRole(t *testing.T) {
 	adminAPI := base.ForUser(1, toolapi.DefaultLimits)
 
 	userTools := serveToolsFor(userAPI, false)
-	if len(userTools) != 18 {
-		t.Fatalf("一般使用者可見工具數 = %d，預期 18", len(userTools))
+	if len(userTools) != 19 {
+		t.Fatalf("一般使用者可見工具數 = %d，預期 19", len(userTools))
 	}
 	adminTools := serveToolsFor(adminAPI, true)
-	if len(adminTools) != 23 {
-		t.Fatalf("管理員可見工具數 = %d，預期 23", len(adminTools))
+	if len(adminTools) != 24 {
+		t.Fatalf("管理員可見工具數 = %d，預期 24", len(adminTools))
 	}
-	// 一般使用者清單不得含 AdminOnly（5 個）與 ServerDisabled（tos_render_image）工具。
+	// 一般使用者清單不得含 AdminOnly（5 個）工具。
 	for _, name := range []string{
 		"tos_extreme_refresh", "tos_forum_refresh", "tos_db_stats",
-		"tos_note_promote", "tos_note_demote", "tos_render_image",
+		"tos_note_promote", "tos_note_demote",
 	} {
 		if findTool(userTools, name) != nil {
 			t.Fatalf("一般使用者不應看得到 %s", name)
 		}
+	}
+	// 圖卡渲染已在遠端服務開放（2026-12-12）：一般使用者也要看得到。
+	if findTool(userTools, "tos_render_image") == nil {
+		t.Fatal("一般使用者應看得到 tos_render_image")
 	}
 	// 健檢三工具的 hosted 行為（可見性、未綁定 bound:false、租戶隔離）見 TestServeCheckupToolsHosted。
 

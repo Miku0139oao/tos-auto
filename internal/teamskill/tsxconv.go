@@ -14,11 +14,21 @@ import (
 
 // ConvertMonsterData 將 monsterData.tsx 轉成 JSON 位元組。
 func ConvertMonsterData(raw []byte) ([]byte, error) {
-	marker := bytes.Index(raw, []byte("export const monsterData"))
-	if marker < 0 {
-		return nil, fmt.Errorf("找不到 monsterData 標記（格式可能已變更）")
+	return ConvertExportArray(raw, "monsterData")
+}
+
+// ConvertExportArray 將 tos-tools 的 `export const <marker>: IObject[] = [...]`
+// 資料字面量轉成 JSON 位元組。marker 是資料名（如 "monsterData"、"craftData"），
+// 掃描器以 `export const <marker>` 定位宣告，再取其後第一個陣列。
+func ConvertExportArray(raw []byte, marker string) ([]byte, error) {
+	if marker == "" {
+		return nil, fmt.Errorf("marker 不可為空")
 	}
-	rest := raw[marker:]
+	markerIdx := bytes.Index(raw, []byte("export const "+marker))
+	if markerIdx < 0 {
+		return nil, fmt.Errorf("找不到 %s 標記（格式可能已變更）", marker)
+	}
+	rest := raw[markerIdx:]
 	eq := bytes.IndexByte(rest, '=')
 	if eq < 0 {
 		return nil, fmt.Errorf("找不到賦值符號（格式可能已變更）")
@@ -27,7 +37,7 @@ func ConvertMonsterData(raw []byte) ([]byte, error) {
 	if start < 0 {
 		return nil, fmt.Errorf("找不到資料陣列（格式可能已變更）")
 	}
-	i := marker + eq + start
+	i := markerIdx + eq + start
 
 	p := &tsxParser{raw: raw, i: i}
 	var out bytes.Buffer

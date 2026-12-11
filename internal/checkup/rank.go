@@ -20,6 +20,42 @@ type CardRef struct {
 	SkillLevel   int    `json:"skill_level,omitempty"`
 	EnhanceLevel int    `json:"enhance_level,omitempty"`
 	LevelMax     bool   `json:"level_max,omitempty"`
+	// MatchedID 是實際滿足需求的卡片編號：與 CardID 不同時代表以進化／造型等
+	// 等效卡（RankOptions.EquivIDs）匹配。MatchKind 為 "equiv"。
+	MatchedID int64  `json:"matched_id,omitempty"`
+	MatchKind string `json:"match_kind,omitempty"`
+	// Substitutes 是缺少此卡時，背包中依戰術標籤重疊度排名的替代候選。
+	Substitutes []SubstituteCandidate `json:"substitutes,omitempty"`
+}
+
+// SubstituteCandidate 是一張可替代缺卡的持有卡片候選。
+type SubstituteCandidate struct {
+	CardID      int64    `json:"card_id"`
+	Name        string   `json:"name,omitempty"`
+	MatchedTags []string `json:"matched_tags,omitempty"` // 與需求卡重疊的戰術標籤
+	Score       int      `json:"score"`                  // 重疊標籤數
+	Level       int      `json:"level,omitempty"`
+	SkillLevel  int      `json:"skill_level,omitempty"`
+	LevelMax    bool     `json:"level_max,omitempty"`
+}
+
+// RankOptions 是排行時的選配資料；零值（RankOptions{}）與舊 RankStage 行為完全相同。
+type RankOptions struct {
+	// EquivIDs 是需求卡的等效替代編號（進化鏈／造型等），依偏好順序排列。
+	EquivIDs map[int64][]int64
+	// MissingCardTags 是需求卡的關鍵戰術標籤（如「無視拼圖盾」）。
+	MissingCardTags map[int64][]string
+	// BoxCardTags 是玩家背包中卡片的戰術標籤。
+	BoxCardTags map[int64][]string
+	// CardNames 是顯示用名稱（等效卡／替代候選）。
+	CardNames map[int64]string
+	// CardStars 是替代候選的稀有度平手排序依據（大者優先）。
+	CardStars map[int64]int
+	// MaxSubstitutes 是每張缺卡最多附上的替代候選數；<=0 時預設 3。
+	MaxSubstitutes int
+	// CardMeta 與 TeamSkillRules 皆提供時，會對實際湊出的陣容（含等效匹配後卡號）檢核隊伍技條件。
+	CardMeta       map[int64]CardMeta
+	TeamSkillRules map[int64][]TeamSkillRule
 }
 
 // TeamCoverage 是一支極限通關隊伍對玩家背包的覆蓋率。
@@ -39,10 +75,13 @@ type TeamCoverage struct {
 	RequiredCount  int       `json:"required_count"`
 	OwnedCount     int       `json:"owned_count"`
 	LevelMaxCount  int       `json:"level_max_count"`
-	// Full 表示投稿列出的隊長與隊員全部持有；未列出的隊員不在資料中。
-	Full       bool   `json:"full"`
-	RecordType string `json:"record_type,omitempty"`
-	Note       string `json:"note,omitempty"`
+	// Full 表示投稿列出的隊長與隊員全部持有（含等效卡匹配）；未列出的隊員不在資料中。
+	Full bool `json:"full"`
+	// HasEquivMatch 表示這隊至少有一張需求卡是靠等效卡滿足的。
+	HasEquivMatch      bool     `json:"has_equiv_match,omitempty"`
+	ActivationWarnings []string `json:"activation_warnings,omitempty"`
+	RecordType         string   `json:"record_type,omitempty"`
+	Note               string   `json:"note,omitempty"`
 }
 
 // LeaderCoverage 是一位隊長的隊伍覆蓋率彙總。
@@ -99,45 +138,210 @@ func RequiredCardIDs(t db.ExtremeTeam) []int64 {
 	return out
 }
 
-// teamCoverage 計算單一隊伍的覆蓋率。
+// teamCoverage 計算單一隊伍的覆蓋率（不含等效卡與替代候選）。
 func teamCoverage(t db.ExtremeTeam, owned map[int64]db.CheckupCard) TeamCoverage {
+	return teamCoverageWithOptions(t, owned, RankOptions{})
+}
+
+// teamCoverageWithOptions 計算單一隊伍的覆蓋率，支援等效卡匹配與替代候選。
+func teamCoverageWithOptions(t db.ExtremeTeam, owned map[int64]db.CheckupCard, opts RankOptions) TeamCoverage {
 	ids := RequiredCardIDs(t)
+	maxSubs := opts.MaxSubstitutes
+	if maxSubs <= 0 {
+		maxSubs = 3
+	}
+	teamSet := make(map[int64]bool, len(ids))
+	for _, id := range ids {
+		teamSet[id] = true
+	}
+
 	cov := TeamCoverage{
 		Floor: t.Floor, Section: t.Section, LeaderCardID: t.LeaderCardID,
 		HelperCardID: t.HelperCardID, RequiredCount: len(ids),
 		CardCount: t.CardCount, TimeCards: t.TimeCards, RecordComplete: len(t.MemberIDs) >= 4,
 		RecordType: t.RecordType, Note: t.Note,
 	}
+	resolvedID := make(map[int64]int64, len(ids))
 	for _, id := range ids {
-		ref := CardRef{CardID: id}
+		ref := CardRef{CardID: id, Name: opts.CardNames[id]}
 		if c, ok := owned[id]; ok {
 			ref.Owned = true
 			ref.Level, ref.SkillLevel, ref.EnhanceLevel = c.Level, c.SkillLevel, c.EnhanceLevel
 			ref.LevelMax = c.LevelMax
+			resolvedID[id] = id
 			cov.OwnedCount++
 			if c.LevelMax {
 				cov.LevelMaxCount++
 			}
+		} else if eqID, c, ok := matchEquivalent(id, owned, opts.EquivIDs); ok {
+			// 進化／造型等等效卡：需求編號仍是投稿原編號，僅標記實際匹配的卡。
+			ref.Owned = true
+			ref.MatchedID = eqID
+			ref.MatchKind = "equiv"
+			ref.Level, ref.SkillLevel, ref.EnhanceLevel = c.Level, c.SkillLevel, c.EnhanceLevel
+			ref.LevelMax = c.LevelMax
+			resolvedID[id] = eqID
+			if ref.Name == "" {
+				ref.Name = opts.CardNames[eqID]
+			}
+			cov.OwnedCount++
+			cov.HasEquivMatch = true
+			if c.LevelMax {
+				cov.LevelMaxCount++
+			}
+		} else {
+			resolvedID[id] = id
+			ref.Substitutes = rankSubstitutes(id, owned, teamSet, opts, maxSubs)
 		}
 		cov.Required = append(cov.Required, ref)
 	}
 	cov.Full = cov.RequiredCount > 0 && cov.OwnedCount == cov.RequiredCount
+	if len(opts.TeamSkillRules) > 0 && len(opts.CardMeta) > 0 {
+		cov.ActivationWarnings = collectActivationWarnings(t, resolvedID, opts)
+	}
 	return cov
+}
+
+func collectActivationWarnings(t db.ExtremeTeam, resolved map[int64]int64, opts RankOptions) []string {
+	resolveMeta := func(origID int64) CardMeta {
+		if origID <= 0 || origID >= sentinelCardID {
+			return CardMeta{}
+		}
+		actualID := origID
+		if rid, ok := resolved[origID]; ok && rid > 0 {
+			actualID = rid
+		}
+		if m, ok := opts.CardMeta[actualID]; ok {
+			return m
+		}
+		return CardMeta{ID: actualID, Name: opts.CardNames[actualID]}
+	}
+
+	leaderMeta := resolveMeta(t.LeaderCardID)
+	helperMeta := resolveMeta(t.HelperCardID)
+	var memberMetas []CardMeta
+	for _, mid := range t.MemberIDs {
+		if m := resolveMeta(mid); m.ID > 0 {
+			memberMetas = append(memberMetas, m)
+		}
+	}
+
+	var rules []TeamSkillRule
+	seenCard := map[int64]bool{}
+	addCardRules := func(cid int64) {
+		if cid <= 0 || seenCard[cid] {
+			return
+		}
+		seenCard[cid] = true
+		rules = append(rules, opts.TeamSkillRules[cid]...)
+	}
+	addCardRules(leaderMeta.ID)
+	addCardRules(helperMeta.ID)
+	for _, m := range memberMetas {
+		addCardRules(m.ID)
+	}
+	return ValidateTeamActivation(leaderMeta, helperMeta, memberMetas, rules)
+}
+
+// matchEquivalent 依偏好順序尋找玩家持有中的第一張等效卡。
+func matchEquivalent(id int64, owned map[int64]db.CheckupCard, equiv map[int64][]int64) (int64, db.CheckupCard, bool) {
+	for _, eqID := range equiv[id] {
+		if eqID <= 0 || eqID >= sentinelCardID {
+			continue
+		}
+		if c, ok := owned[eqID]; ok {
+			return eqID, c, true
+		}
+	}
+	return 0, db.CheckupCard{}, false
+}
+
+// rankSubstitutes 依戰術標籤重疊度為缺卡挑選持有中的替代候選。
+// 排序：重疊數 DESC → 滿等 DESC → 星數 DESC → 卡片編號 DESC。
+func rankSubstitutes(id int64, owned map[int64]db.CheckupCard, teamSet map[int64]bool, opts RankOptions, max int) []SubstituteCandidate {
+	want := opts.MissingCardTags[id]
+	if len(want) == 0 || max <= 0 {
+		return nil
+	}
+	var out []SubstituteCandidate
+	for cid, card := range owned {
+		if cid <= 0 || cid >= sentinelCardID || teamSet[cid] {
+			continue
+		}
+		matched := intersectTags(want, opts.BoxCardTags[cid])
+		if len(matched) == 0 {
+			continue
+		}
+		out = append(out, SubstituteCandidate{
+			CardID: cid, Name: opts.CardNames[cid], MatchedTags: matched,
+			Score: len(matched), Level: card.Level, SkillLevel: card.SkillLevel, LevelMax: card.LevelMax,
+		})
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		a, b := out[i], out[j]
+		if a.Score != b.Score {
+			return a.Score > b.Score
+		}
+		if a.LevelMax != b.LevelMax {
+			return a.LevelMax
+		}
+		if sa, sb := opts.CardStars[a.CardID], opts.CardStars[b.CardID]; sa != sb {
+			return sa > sb
+		}
+		return a.CardID > b.CardID
+	})
+	if len(out) > max {
+		out = out[:max]
+	}
+	return out
+}
+
+// intersectTags 回傳 want 中同時出現在 have 的標籤（保留 want 的順序、去重）。
+func intersectTags(want, have []string) []string {
+	if len(want) == 0 || len(have) == 0 {
+		return nil
+	}
+	haveSet := make(map[string]bool, len(have))
+	for _, t := range have {
+		haveSet[t] = true
+	}
+	var out []string
+	for _, t := range want {
+		if haveSet[t] {
+			out = appendUniqueTag(out, t)
+		}
+	}
+	return out
+}
+
+func appendUniqueTag(list []string, v string) []string {
+	for _, x := range list {
+		if x == v {
+			return list
+		}
+	}
+	return append(list, v)
 }
 
 // RankStage 依玩家背包把某關卡的極限通關隊伍分組排行。
 // buildable：至少有一隊可完整組出（隊長與隊員皆持有）；lacking：還缺卡。
 // topTeams>0 時，每位隊長只保留前 topTeams 隊（依完整度排序）。
 func RankStage(teams []db.ExtremeTeam, owned map[int64]db.CheckupCard, topTeams int) (buildable, lacking []LeaderCoverage) {
+	return RankStageWithOptions(teams, owned, topTeams, RankOptions{})
+}
+
+// RankStageWithOptions 與 RankStage 相同，但可用 RankOptions 啟用等效卡匹配與替代候選。
+// LeaderCoverage.LeaderCardID 一律保留投稿的隊長編號，分組統計與舊行為一致。
+func RankStageWithOptions(teams []db.ExtremeTeam, owned map[int64]db.CheckupCard, topTeams int, opts RankOptions) (buildable, lacking []LeaderCoverage) {
 	groups := map[int64]*LeaderCoverage{}
 	for _, t := range teams {
 		if t.LeaderCardID <= 0 || t.LeaderCardID >= sentinelCardID {
 			continue
 		}
-		cov := teamCoverage(t, owned)
+		cov := teamCoverageWithOptions(t, owned, opts)
 		g := groups[t.LeaderCardID]
 		if g == nil {
-			g = &LeaderCoverage{LeaderCardID: t.LeaderCardID}
+			g = &LeaderCoverage{LeaderCardID: t.LeaderCardID, LeaderName: opts.CardNames[t.LeaderCardID]}
 			groups[t.LeaderCardID] = g
 		}
 		g.TotalTeams++
@@ -197,6 +401,13 @@ func betterCoverage(a, b TeamCoverage) bool {
 	}
 	if a.LevelMaxCount != b.LevelMaxCount {
 		return a.LevelMaxCount > b.LevelMaxCount
+	}
+	// 同為完整隊時，無隊伍技條件告警與完全正解（無等效卡）優先。
+	if (len(a.ActivationWarnings) == 0) != (len(b.ActivationWarnings) == 0) {
+		return len(a.ActivationWarnings) == 0
+	}
+	if a.HasEquivMatch != b.HasEquivMatch {
+		return !a.HasEquivMatch
 	}
 	if a.Floor != b.Floor {
 		if a.Floor == 0 {

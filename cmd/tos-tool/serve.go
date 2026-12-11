@@ -198,15 +198,13 @@ func serveToolsFor(api *toolapi.API, admin bool) []mcp.Tool {
 	tools := append(mcpTools(api), noteAdminMCPTools(api)...)
 	for i := range tools {
 		switch tools[i].Name {
-		case "tos_render_image":
-			tools[i].ServerDisabled = true
 		case "tos_checkup_profile", "tos_checkup_rank":
 			// hosted：需在帳號中心綁定健檢；工具永遠可見，未綁定時回引導訊息。
 			name := tools[i].Name
 			if name == "tos_checkup_profile" {
-				tools[i].Description = "讀取你在健檢中心綁定的背包快照（暱稱、卡片數、滿等張數與卡片清單）。需先在 https://tos-ai.app/account/checkup 以 UID 與活動驗證碼綁定。"
+				tools[i].Description = "讀取你在健檢中心綁定的背包快照（暱稱、背包張數 copy_count、卡片種類數 card_count、滿等張數與卡片清單；支援 attr／race／tag／min_star／query 過濾避免 6★ 核心卡被截斷）。需先在 https://tos-ai.app/account/checkup 以 UID 與活動驗證碼綁定。"
 			} else {
-				tools[i].Description = "個人化極限通關排行：把你的背包與指定關卡的彙整隊伍比對，列出可組出的隊長／隊伍與缺卡最少的候選。需先在 https://tos-ai.app/account/checkup 綁定健檢中心。"
+				tools[i].Description = "個人化極限通關排行：把你的背包與指定關卡的彙整隊伍比對，自動納入進化／造型等效卡與缺卡同標籤替代推薦（substitutes）。需先在 https://tos-ai.app/account/checkup 綁定健檢中心。"
 			}
 			tools[i].Handler = func(args map[string]any) (any, error) {
 				uid, ok := api.DB.CheckupBindingUID(api.UserID())
@@ -217,7 +215,7 @@ func serveToolsFor(api *toolapi.API, admin bool) []mcp.Tool {
 					}, nil
 				}
 				if name == "tos_checkup_profile" {
-					return hostedCheckupProfile(api, uid, argInt(args, "limit", 30))
+					return hostedCheckupProfile(api, uid, args)
 				}
 				stageArg := strings.TrimSpace(argStr(args, "stage"))
 				if stageArg == "" {
@@ -249,12 +247,12 @@ func serveToolsFor(api *toolapi.API, admin bool) []mcp.Tool {
 // serveMCPInstructions 是遠端多租戶服務隨 initialize 回覆給 client 的系統提示（design-spec §6、integration-spec §5）。
 const serveMCPInstructions = `神魔之塔攻略資料庫（tos-ai.app 遠端多租戶服務；資料來自繁體中文維基、巴哈姆特神魔板與 tos-tools 社群資料，定期自動更新）。
 使用建議：
-1. 先 tos_get_stage / tos_search 確認關卡與敵人技能的正確名稱。
-2. 以 tos_counters 查詢敵技家族的破解手段（硬解卡片標籤＋軟解策略）。
-3. 以 tos_find_cards_by_tag / tos_search 找出實際可用的卡片，注意屬性、種族、空間限制。
-4. 組隊建議務必核對：卡片是否存在於資料庫、技能是否對應敵技、隊伍限制是否滿足。
-5. 攻略圖卡生成僅限本機版提供；個人背包健檢已在遠端服務開放——tos_checkup_profile／tos_checkup_rank 需先請使用者到 https://tos-ai.app/account/checkup 以 UID 與活動驗證碼綁定（僅能查自己的背包），tos_checkup_popular 免綁定即可查全體統計。若使用者需要生成圖卡，再指引使用本機版 tos-tool CLI／本機 MCP。
-6. 需要「實際通關隊伍」時用 tos_extreme_rank（巴哈彙整串＋Google 試算表的極限通關投稿）。同名挑戰任務每月各一筆，直接用 stage_id 最準。
-7. 社群知識（巴哈神魔板）：玩家黑話用語先查 tos_terms；轉珠／組隊技巧、當前版本玩法與隊伍類型、活動攻略心得用 tos_forum_search 檢索、tos_forum_get 讀第一樓全文。社群內容是玩家觀點、新舊混雜：機制與數值以 tos_get_stage／tos_counters 為準，引用時標注文章時間或現行／歷史分類。
-8. 隊伍技（team_skills）：組隊或解盾前先 tos_team_skill card=<隊長或關鍵成員> 讀原文與發動條件，或 query=<關鍵字>；發動條件（隊長／戰友／成員／系列）必須逐條核對，tos_get_card 也會附帶 team_skills 與相關筆記。
+1. 先 tos_get_stage / tos_search 確認關卡與敵技正確名稱；tos_get_stage 已附帶整關摘要 briefing（所需解盾標籤、建議時光牌、雙血／隨機／起結有序警告）與 scene_skills 場景技。
+2. 以 tos_counters 查詢敵技破解：結果同時包含主動／隊長解盾卡（counter_cards）、**隊伍技解盾與發動條件（team_skill_counters）**、**時光牌對策（time_card_counters／time_cards）**與**龍刻／武裝對策（dragonware_counters／dragonware）**；支援「始終盾 / 紅綠燈」「禁消」「加護珠」「聖果」「兩相消耗 / 機制殺」「%盾」等玩家統稱。
+3. 以 tos_find_cards_by_tag / tos_search 找可用卡、時光牌（kind=chronon）或龍刻武裝（kind=dragonware）；tos_get_card 會附帶 variants（同角色高星變體提醒）、synergy（進化／變身／合體／切換形態 switch_forms／造型／推薦龍刻）、transformed_skills、已解析 dragonware 詳情與適配 time_cards。
+4. 神魔戰術校準：絕不捏造卡名／技名；「破防」不等於無視強化／拼圖／連擊／形狀盾；**兩相消耗／機制殺（傳統減傷／意志無效，須「敵技減傷至 0」或「無視兩相消耗」，如 #11307/#11308）不可與反饋傷害混淆**；加護符石盾須以製造／掉落加護珠技能補充並避開引爆加護珠；時光牌全隊限 1 張（最高 3★、L5 與 FP 消耗為準）；無縫循環必核對 CD／EP 與跳技來源；雙血／三血與隨機波次不可誤判為同時多敵；起結有序（紅綠燈）需依序轉停或開無視起結有序／時光牌。
+5. 攻略圖卡與健檢：需要圖卡用 tos_render_image；tos_checkup_profile／tos_checkup_rank 需先於 https://tos-ai.app/account/checkup 綁定（僅查自己背包）——高星卡過多時請帶 attr／race／tag／query 過濾 profile 以防 6★ 核卡被截斷，rank 已自動支援進化／切換形態／造型等效、含變身與隊伍技標籤的替代建議（substitutes）及隊伍技條件告警（activation_warnings）；tos_checkup_popular 免綁定（count 是名次不是次數）。
+6. 需要「實際通關隊伍」時用 tos_extreme_rank（巴哈彙整串＋試算表投稿）。同名挑戰任務每月各一筆，直接用 stage_id 最準。
+7. 社群知識（巴哈神魔板）：玩家黑話用語先查 tos_terms；轉珠／組隊技巧、版本玩法、活動攻略用 tos_forum_search 檢索、tos_forum_get 讀第一樓全文。社群內容新舊混雜，機制與數值以 tos_get_stage／tos_counters 為準並標注時效。
+8. 隊伍技（team_skills）：組隊或解盾前先 tos_team_skill card=<隊長或關鍵成員> 核對發動條件（隊長／戰友／成員／系列），避免重複配卡。
 9. 多租戶記憶規則：tos_remember 寫入的筆記屬於**呼叫者個人私有**（與其他使用者完全隔離）；tos_recall 與 tos_get_card 附註可讀取**共用知識層＋自己的私有筆記**，一般使用者對共用層僅唯讀（管理員可用 shared=true 或 tos_note_promote 維護）。學到新知識、發現資料有誤或使用者親自確認事實時可用 tos_remember 記錄（使用者確認設 status=confirmed）；筆記非官方資料，衝突時以遊戲內文字為準。`

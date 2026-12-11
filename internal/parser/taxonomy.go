@@ -53,7 +53,7 @@ var EnemyFamilies = []EnemyFamily{
 		Slug: "attr-rune-shield", Name: "屬性符石盾", Group: "A",
 		Mechanic: "消除一組 ≥4 粒指定屬性符石後，該屬性的攻擊傷害無效（只計消除符石）",
 		Keywords: []string{"符石盾", "屬性符石"},
-		Anti:     []string{"反首消"},
+		Anti:     []string{"反首消", "首消", "組數", "全消"},
 		Links:    []string{"屬性符石盾", "水符石盾", "火符石盾", "木符石盾", "光符石盾", "暗符石盾", "心符石盾", "屬性符石防禦盾", "4+屬性符石防禦盾"},
 		Counters: []model.Counter{
 			{Type: "card_tag", Value: "direct-damage", Note: "直傷繞過符石條件"},
@@ -105,7 +105,7 @@ var EnemyFamilies = []EnemyFamily{
 	{
 		Slug: "letter-shape-shield", Name: "十字／L字／T字盾", Group: "A",
 		Mechanic: "需消除指定形狀的 ≥N 組符石才造成傷害",
-		Keywords: []string{"十字盾", "L字盾", "T字盾"},
+		Keywords: []string{"十字盾", "L字盾", "T字盾", "【十】字盾", "【T】字盾", "【L】字盾", "【一】字盾", "【｜】字盾"},
 		Counters: []model.Counter{
 			{Type: "card_tag", Value: "ignore-cross-shield", Note: "無視十字盾"},
 			{Type: "card_tag", Value: "ignore-l-shield", Note: "無視L字盾"},
@@ -117,7 +117,8 @@ var EnemyFamilies = []EnemyFamily{
 	{
 		Slug: "number-shield", Name: "粒數／數字盾", Group: "A",
 		Mechanic: "首消必須剛好／至少／至多 N 粒符石（或數屬各 N 粒），否則傷害無效",
-		Keywords: []string{"數字盾", "粒數盾", "顆符石盾", "首消指定符石盾", "首消≤", "首消≥"},
+		Keywords: []string{"數字盾", "粒數盾", "顆符石盾", "首消指定符石盾", "首消≤", "首消≥", "符石追擊盾"},
+		Anti:     []string{"組", "Combo", "法印"},
 		Links:    []string{"數字盾"},
 		Counters: []model.Counter{
 			{Type: "card_tag", Value: "ignore-number-shield", Note: "無視數字盾"},
@@ -260,7 +261,7 @@ var EnemyFamilies = []EnemyFamily{
 		Slug: "family-defense", Name: "種族／屬性防禦", Group: "A",
 		Mechanic: "對特定種族或屬性來源的傷害大幅減免；「屬性外」=該屬性以外全部減免",
 		Keywords: []string{"防禦", "獸外", "龍外", "神外", "魔外", "妖外", "機外", "人外", "木外", "火外", "光外", "暗外", "水外", "同屬防禦", "屬性外防禦"},
-		Anti:     []string{"強化防禦", "防禦地型", "啟動防禦盾"},
+		Anti:     []string{"強化防禦", "防禦地型", "啟動防禦盾", "%盾", "％盾", "%】", "％】", "晶硬化", "屬性符石防禦"},
 		Links:    []string{"屬性外防禦盾", "防禦某些種族的攻擊傷害"},
 		Counters: []model.Counter{
 			{Type: "card_tag", Value: "ignore-enemy-damage-reduction", Note: "無視敵身減傷"},
@@ -882,6 +883,25 @@ var EnemyFamilies = []EnemyFamily{
 		},
 	},
 
+	{
+		Slug: "step-limit", Name: "步數限制", Group: "D",
+		Mechanic: "每回合只能移動 N 步，步數用盡即停止移動符石",
+		Keywords: []string{"步限制"},
+		Counters: []model.Counter{
+			{Type: "card_tag", Value: "ignore-step-limit", Note: "無視步數限制"},
+			{Type: "card_tag", Value: "free-arrange", Note: "排珠"},
+			{Type: "strategy", Value: "先規劃最短路線再起手；固定版面／排珠類技能可繞過步數壓力"},
+		},
+	},
+	{
+		Slug: "heart-throbbing-threshold", Name: "心動臨界", Group: "D",
+		Mechanic: "悸動指數需 ≥ 門檻才能發動龍刻脈動、主動技能及龍刻技能；開技扣指數、首批消除指定心符石回升",
+		Keywords: []string{"心動臨界", "悸動指數"},
+		Counters: []model.Counter{
+			{Type: "strategy", Value: "控制開技次數；每回合首批消除 1 組 ≥5 粒心符石維持悸動指數 ≥50"},
+		},
+	},
+
 	// ───────────────────── E. 特殊機制／行為類 ─────────────────────
 	{
 		Slug: "scaling-attack", Name: "越戰越強（動態倍率）", Group: "E",
@@ -900,7 +920,7 @@ var EnemyFamilies = []EnemyFamily{
 		Slug: "combo-attack", Name: "連擊", Group: "E",
 		Mechanic: "敵人一次攻擊多段（連擊 N 下）",
 		Keywords: []string{"連擊", "狂擊"},
-		Anti:     []string{"盾", "法印"},
+		Anti:     []string{"盾", "法印", "首消", "Combo】"},
 		Links:    []string{"連擊"},
 		Counters: []model.Counter{
 			{Type: "card_tag", Value: "hard-reduction", Note: "硬減傷"},
@@ -1043,7 +1063,7 @@ var EnemyFamilies = []EnemyFamily{
 	{
 		Slug: "summon-minion", Name: "召喚小怪", Group: "E",
 		Mechanic: "戰鬥中召喚小怪",
-		Keywords: []string{"召喚"},
+		Keywords: []string{"召喚小怪", "召喚出", "召喚同伴"},
 		Links:    []string{"召喚小怪"},
 		Counters: []model.Counter{
 			{Type: "card_tag", Value: "direct-damage", Note: "群體直傷"},
@@ -1167,6 +1187,263 @@ var EnemyFamilies = []EnemyFamily{
 			{Type: "strategy", Value: "減傷/意志扛反擊；控制攻擊次數與時機"},
 		},
 	},
+
+	{
+		Slug: "two-phase-consume", Name: "兩相消耗／機制消耗", Group: "E",
+		Mechanic: "敵方消耗自身生命或發動攻擊時，按比例消耗召喚師生命力；屬機制殺，非反饋傷害",
+		Keywords: []string{"兩相消耗", "敵攻⏵消耗", "敵攻消耗", "消耗召喚師"},
+		Counters: []model.Counter{
+			{Type: "card_tag", Value: "ignore-two-phase-cost", Note: "無視兩相消耗"},
+			{Type: "card_tag", Value: "enemy-skill-dmg-zero", Note: "敵技減傷至 0"},
+			{Type: "strategy", Value: "屬機制殺而非反饋傷害；傳統減傷（含意志）無效，需帶『無視兩相消耗』或『敵技減傷至 0』技能"},
+		},
+	},
+	{
+		Slug: "feedback-damage", Name: "反饋傷害", Group: "E",
+		Mechanic: "違反條件或敵人受擊／死亡時，按攻擊力百分比反打我方（反饋／垂死反饋／連續反饋）",
+		Keywords: []string{"反饋", "垂死反饋"},
+		Counters: []model.Counter{
+			{Type: "card_tag", Value: "feedback-protect", Note: "防反饋"},
+			{Type: "card_tag", Value: "hard-reduction", Note: "硬減傷"},
+			{Type: "card_tag", Value: "dodge", Note: "迴避"},
+			{Type: "card_tag", Value: "undying", Note: "意志"},
+			{Type: "card_tag", Value: "damage-reduction", Note: "減傷"},
+			{Type: "strategy", Value: "吻合條件避免觸發；防反饋最穩，否則以硬減傷／意志／迴避扛反打；注意反饋%數與次數"},
+		},
+	},
+	{
+		Slug: "life-drain-lp", Name: "生命枯竭【LP／靈魂值】", Group: "E",
+		Mechanic: "敵人攻擊時扣除召喚師的 LP／靈魂值，歸 0 即死亡",
+		Keywords: []string{"生命枯竭", "靈魂值【"},
+		Counters: []model.Counter{
+			{Type: "card_tag", Value: "delay", Note: "延遲敵人（減少攻擊次數）"},
+			{Type: "card_tag", Value: "immobilize", Note: "使敵人無法行動"},
+			{Type: "card_tag", Value: "dodge", Note: "迴避攻擊"},
+			{Type: "strategy", Value: "速殺或延遲／無法行動敵人以減少扣 LP 次數；靈魂值型注意進場配置的初始點數"},
+		},
+	},
+	{
+		Slug: "destruction-wheel", Name: "破壞輪", Group: "E",
+		Mechanic: "隊長出現破壞輪圖示，敵人死亡後引爆，按 % 扣除召喚師生命力",
+		Keywords: []string{"破壞輪"},
+		Counters: []model.Counter{
+			{Type: "card_tag", Value: "enemy-skill-dmg-zero", Note: "敵技減傷至 0"},
+			{Type: "card_tag", Value: "hard-reduction", Note: "硬減傷"},
+			{Type: "card_tag", Value: "dodge", Note: "迴避"},
+			{Type: "card_tag", Value: "undying", Note: "意志"},
+			{Type: "card_tag", Value: "heal", Note: "回血"},
+			{Type: "strategy", Value: "控制擊殺順序與時機，先在血線安全時引爆；百分比扣除需硬減傷／敵技減傷至 0 或高回復撐過"},
+		},
+	},
+	{
+		Slug: "shape-curse", Name: "形之詛咒", Group: "E",
+		Mechanic: "以指定形狀首批消除 ≥5 粒符石時，按 % 扣除召喚師生命力",
+		Keywords: []string{"形之詛咒"},
+		Counters: []model.Counter{
+			{Type: "strategy", Value: "避免以【十】／【一】／【｜】等指定形狀首批消除 ≥5 粒；改以其他形狀消珠"},
+		},
+	},
+	{
+		Slug: "space-quake", Name: "空間震", Group: "E",
+		Mechanic: "隊中缺少指定成員時，進場按 % 扣除召喚師生命力",
+		Keywords: []string{"空間震"},
+		Counters: []model.Counter{
+			{Type: "strategy", Value: "帶上卡面指定的成員（如「五河士道」）避免進場扣血；否則進場前確認血線"},
+		},
+	},
+
+	// ───────────── 2026-12 現代敵技補齊（依 data/tos.db 實抓名稱核對） ─────────────
+	{
+		Slug: "start-end-shield", Name: "始終盾／起結有序", Group: "A",
+		Mechanic: "轉珠必須從指定位置起手、並在指定位置結束，否則傷害無效",
+		Keywords: []string{"始終盾", "起結有序", "紅綠燈", "起手盾"},
+		Links:    []string{"始終盾", "起結有序"},
+		Counters: []model.Counter{
+			{Type: "card_tag", Value: "ignore-start-end", Note: "無視起結有序"},
+			{Type: "card_tag", Value: "free-arrange", Note: "排珠控制起點與終點"},
+			{Type: "strategy", Value: "依「起→結」標記規劃路線；排珠卡可精準控制首尾位置"},
+		},
+	},
+	{
+		Slug: "first-clear-full-board-shield", Name: "全版消除盾", Group: "A",
+		Mechanic: "首批消除必須覆蓋整版（消盡全版符石）才造成傷害",
+		Keywords: []string{"全版消除盾", "首消全版盾", "全版消除"},
+		Links:    []string{"全版消除盾"},
+		Counters: []model.Counter{
+			{Type: "card_tag", Value: "ignore-first-clear-full-board-shield", Note: "無視首消全版盾"},
+			{Type: "card_tag", Value: "fixed-board", Note: "固定版面一次全消"},
+			{Type: "card_tag", Value: "free-arrange", Note: "排珠覆蓋全版"},
+			{Type: "strategy", Value: "排珠讓首批消除覆蓋全版；固定版面最穩"},
+		},
+	},
+	{
+		Slug: "first-clear-group-attr-shield", Name: "首消組數屬性盾", Group: "A",
+		Mechanic: "首批消除指定屬性符石需達 N 組（首消≥N組屬性符石盾）",
+		Keywords: []string{"首消組數屬性符石盾", "組數屬性符石盾", "組屬性符石盾", "組屬性符石", "組屬盾", "組數"},
+		Counters: []model.Counter{
+			{Type: "card_tag", Value: "ignore-first-clear-group-attr-shield", Note: "無視首消組數屬性盾"},
+			{Type: "card_tag", Value: "free-arrange", Note: "排珠湊組數"},
+			{Type: "card_tag", Value: "fixed-board", Note: "固定版面預排組數"},
+			{Type: "strategy", Value: "先數指定屬性顆數再排成 ≥N 組；避免多餘消除打亂組數"},
+		},
+	},
+	{
+		Slug: "first-clear-same-type-shield", Name: "首消相同種類盾", Group: "A",
+		Mechanic: "首批消除的每組符石必須是相同種類（同屬性）",
+		Keywords: []string{"首消相同種類盾", "相同種類"},
+		Counters: []model.Counter{
+			{Type: "card_tag", Value: "ignore-first-clear-same-type-shield", Note: "無視首消相同種類盾"},
+			{Type: "card_tag", Value: "free-arrange", Note: "排珠控制每組種類"},
+			{Type: "strategy", Value: "排珠確保每組首消符石同種類；避開混合消"},
+		},
+	},
+	{
+		Slug: "first-clear-different-type-shield", Name: "首消不同種類盾", Group: "A",
+		Mechanic: "首批消除的每組符石必須是不同種類（不同屬性）",
+		Keywords: []string{"首消不同種類盾", "不同種類"},
+		Counters: []model.Counter{
+			{Type: "card_tag", Value: "ignore-first-clear-different-type-shield", Note: "無視首消不同種類盾"},
+			{Type: "card_tag", Value: "free-arrange", Note: "排珠控制每組種類"},
+			{Type: "strategy", Value: "排珠讓首消各組屬性互不相同"},
+		},
+	},
+	{
+		Slug: "percent-shield", Name: "百分比防禦盾", Group: "A",
+		Mechanic: "敵人對所有傷害減免固定百分比（20%盾、晶硬化95%）",
+		Keywords: []string{"%盾", "％盾", "晶硬化", "%防禦盾", "％防禦盾", "【防禦盾"},
+		Links:    []string{"%防禦盾"},
+		Counters: []model.Counter{
+			{Type: "card_tag", Value: "ignore-percent-shield", Note: "無視%數盾"},
+			{Type: "card_tag", Value: "damage-up", Note: "高倍率硬破"},
+			{Type: "card_tag", Value: "direct-damage", Note: "直傷繞過"},
+			{Type: "strategy", Value: "用無視%數盾或直傷；否則只能以倍率硬打"},
+		},
+	},
+	{
+		Slug: "stealth", Name: "隱身", Group: "A",
+		Mechanic: "敵人隱身，需解除或特定條件才會現身",
+		Keywords: []string{"隱身"},
+		Links:    []string{"隱身"},
+		Counters: []model.Counter{
+			{Type: "card_tag", Value: "stealth-remove", Note: "解除隱身"},
+			{Type: "card_tag", Value: "direct-damage", Note: "直傷"},
+			{Type: "strategy", Value: "帶解除隱身卡或先撐過隱身回合"},
+		},
+	},
+	{
+		Slug: "damage-reduction-resistance", Name: "減傷抗性", Group: "A",
+		Mechanic: "敵人帶減傷，需「無視減傷抗性／指定減傷抗性敵技」才穿透",
+		Keywords: []string{"首消多種減傷盾", "替罪山羊", "減傷抗性"},
+		Counters: []model.Counter{
+			{Type: "card_tag", Value: "ignore-damage-reduction-resistance", Note: "無視減傷抗性"},
+			{Type: "card_tag", Value: "ignore-enemy-damage-reduction", Note: "無視敵身減傷"},
+			{Type: "card_tag", Value: "direct-damage", Note: "直傷"},
+			{Type: "strategy", Value: "以無視減傷抗性卡或直傷穿透；一般增傷無效"},
+		},
+	},
+	{
+		Slug: "convert-skill-nullify", Name: "轉珠技無效", Group: "A",
+		Mechanic: "敵技令轉珠（符石轉化）類技能無效",
+		Keywords: []string{"轉珠技無效"},
+		Counters: []model.Counter{
+			{Type: "card_tag", Value: "direct-damage", Note: "直傷不依賴轉珠"},
+			{Type: "card_tag", Value: "free-arrange", Note: "排珠手動處理版面"},
+			{Type: "strategy", Value: "改用不靠轉珠技的輸出（直傷/排珠）"},
+		},
+	},
+	{
+		Slug: "seal-stone-array", Name: "封界石陣", Group: "B",
+		Mechanic: "封界石陣佔據指定格數，限制可消除範圍",
+		Keywords: []string{"封界石陣", "惡夢的鐵檻"},
+		Counters: []model.Counter{
+			{Type: "card_tag", Value: "free-arrange", Note: "排珠避開被封格"},
+			{Type: "strategy", Value: "在剩餘格內排珠；被封格數愈多愈需精算路線"},
+		},
+	},
+	{
+		Slug: "soul-stun", Name: "魂暈／拘魂", Group: "D",
+		Mechanic: "對我方成員附加魂暈／魂離／怨念／拘魂等靈魂狀態",
+		Keywords: []string{"魂暈", "魂離", "怨念", "拘魂"},
+		Counters: []model.Counter{
+			{Type: "card_tag", Value: "excited-status", Note: "亢奮狀態覆蓋"},
+			{Type: "card_tag", Value: "heal", Note: "回血維持"},
+			{Type: "strategy", Value: "速殺縮短狀態回合；以亢奮/解狀態卡覆蓋"},
+		},
+	},
+	{
+		Slug: "mana-pulse", Name: "脈流", Group: "D",
+		Mechanic: "脈流鎖定發動技能成員的屬性（機制待驗證）",
+		Keywords: []string{"脈流"},
+		Counters: []model.Counter{
+			{Type: "strategy", Value: "依脈流屬性調整輸出成員；機制細節待驗證"},
+		},
+	},
+	{
+		Slug: "spirit-shield", Name: "靈罩", Group: "A",
+		Mechanic: "靈罩需以指定形狀（正方 3x3）消除 N 重才能破除",
+		Keywords: []string{"靈罩"},
+		Counters: []model.Counter{
+			{Type: "card_tag", Value: "free-arrange", Note: "排珠湊正方 3x3"},
+			{Type: "card_tag", Value: "fixed-board", Note: "固定版面預排形狀"},
+			{Type: "strategy", Value: "依【正方 3x3】排珠；每重靈罩需各破一次"},
+		},
+	},
+	{
+		Slug: "ability-point-cost", Name: "能力點／戰力點代價", Group: "D",
+		Mechanic: "開技需消耗能力點／戰力點，點數耗盡則禁開技",
+		Keywords: []string{"能力點代價", "戰力點", "點能力點", "能力點上限"},
+		Counters: []model.Counter{
+			{Type: "card_tag", Value: "ignore-ability-point-cost", Note: "無視能力點消耗"},
+			{Type: "strategy", Value: "節省開技次數，或帶無視能力點消耗卡"},
+		},
+	},
+	{
+		Slug: "skill-count-limit", Name: "技能霜禁", Group: "D",
+		Mechanic: "限制每回合／每層可發動技能次數",
+		Keywords: []string{"技能霜禁"},
+		Counters: []model.Counter{
+			{Type: "strategy", Value: "精簡開技，重要技能留給關鍵回合"},
+		},
+	},
+	{
+		Slug: "accumulated-rune-barrier", Name: "符石護盾", Group: "A",
+		Mechanic: "需累積消除指定屬性符石達 N 粒才能破盾",
+		Keywords: []string{"符石護盾"},
+		Counters: []model.Counter{
+			{Type: "card_tag", Value: "ignore-accumulated-rune-shield", Note: "無視累積符石盾"},
+			{Type: "card_tag", Value: "free-arrange", Note: "排珠累積消除數"},
+			{Type: "strategy", Value: "累積消除指定屬性至門檻；注意跨回合是否重置"},
+		},
+	},
+	{
+		Slug: "blessing-rune-shield", Name: "加護符石盾", Group: "A",
+		Mechanic: "場上必須有加護符石才能對敵人造成傷害；加護符石不能引爆，敵人每回合轉化／添加加護符石",
+		Keywords: []string{"加護"},
+		Anti:     []string{"增加護盾", "大魔女的加護"},
+		Counters: []model.Counter{
+			{Type: "card_tag", Value: "blessing-rune-create", Note: "添加或掉落加護符石"},
+			{Type: "card_tag", Value: "ignore-multiplier-and-enemy-skill", Note: "此傷害無視加乘及敵人技能"},
+			{Type: "strategy", Value: "以主動技／隊伍技添加或掉落加護符石覆蓋版面；手轉避開引爆並保留場上加護符石，否則對敵人傷害變 1"},
+		},
+	},
+	{
+		Slug: "holy-fruit-shield", Name: "毒蝕／不朽聖果", Group: "A",
+		Mechanic: "場上需有 ≥N 個「毒蝕聖果」或「不朽聖果」才能對敵人造成傷害；聖果由場景條件凝實",
+		Keywords: []string{"毒蝕聖果", "不朽聖果", "毒果凝實", "聖果凝實"},
+		Counters: []model.Counter{
+			{Type: "card_tag", Value: "ignore-holy-fruit", Note: "無視不朽／毒蝕聖果敵技"},
+			{Type: "card_tag", Value: "free-arrange", Note: "排珠達成場景條件"},
+			{Type: "strategy", Value: "依場景技條件（如【正方 3x3】首批消除 ≥9 粒指定屬性）累積聖果；或帶『全隊無視不朽／毒蝕聖果敵技』的隊伍（伊登／尼德霍格）直接無視"},
+		},
+	},
+	{
+		Slug: "temperature-critical", Name: "温律臨界", Group: "A",
+		Mechanic: "温度需維持在指定區間（如 35–65°C）才可造成傷害；首批消除水符石降温、火符石升温",
+		Keywords: []string{"温律臨界"},
+		Counters: []model.Counter{
+			{Type: "strategy", Value: "依卡面區間控制水／火符石首批消除粒數，讓温度留在有效範圍；偏離區間時全隊攻擊力變 0"},
+		},
+	},
 }
 
 // familyBySlug 是 EnemyFamilies 的索引。
@@ -1228,7 +1505,9 @@ func DetectFamilies(name, link, effect string) []string {
 	if normLink != "" {
 		for i := range EnemyFamilies {
 			f := &EnemyFamilies[i]
-			if f.matchLink(normLink) {
+			// link 是家族頁，但卡面名稱若帶 Anti 特徵（如「首消水符石盾」掛在
+			// 屬性符石盾家族頁下）仍應以名稱語意為準，避免連結頁把誤判帶回來。
+			if f.matchLink(normLink) && !f.matchAnti(normName) {
 				add(f.Slug)
 			}
 		}
@@ -1245,14 +1524,21 @@ func DetectFamilies(name, link, effect string) []string {
 	return out
 }
 
+func (f *EnemyFamily) matchAnti(norm string) bool {
+	for _, anti := range f.Anti {
+		if strings.Contains(norm, matchNorm(anti)) {
+			return true
+		}
+	}
+	return false
+}
+
 func (f *EnemyFamily) matchKeywords(norm string) bool {
 	if norm == "" || len(f.Keywords) == 0 {
 		return false
 	}
-	for _, anti := range f.Anti {
-		if strings.Contains(norm, matchNorm(anti)) {
-			return false
-		}
+	if f.matchAnti(norm) {
+		return false
 	}
 	for _, kw := range f.Keywords {
 		if strings.Contains(norm, matchNorm(kw)) {
@@ -1289,6 +1575,7 @@ var CardTagDefs = []model.Tag{
 	cardTag("move-time-reduce", "減少轉珠時間", "減少移動符石時間（負面）"),
 	cardTag("rune-convert", "符石轉化", "把符石轉化為指定屬性"),
 	cardTag("rune-enhance", "符石強化", "製造強化符石"),
+	cardTag("blessing-rune-create", "加護符石製造", "添加或掉落加護符石"),
 	cardTag("explode", "引爆", "引爆符石"),
 	cardTag("rune-remove", "移除符石", "移除符石"),
 	cardTag("mass-board-convert", "大幅轉版", "大範圍轉化版面"),
@@ -1315,6 +1602,7 @@ var CardTagDefs = []model.Tag{
 	cardTag("recovery-up", "增回", "回復力倍化"),
 	cardTag("damage-reduction", "減傷", "所受傷害減少"),
 	cardTag("hard-reduction", "硬減傷", "所受傷害減至 0（含%扣血）"),
+	cardTag("enemy-skill-dmg-zero", "敵技減傷至 0", "獲得「敵技減傷」至 0（可擋機制消耗類敵技）"),
 	cardTag("undying", "意志", "首次致命傷害不死"),
 	cardTag("dodge", "迴避", "迴避敵人攻擊"),
 	cardTag("heal", "回血", "回復生命力"),
@@ -1434,10 +1722,13 @@ var CardTagDefs = []model.Tag{
 	cardTag("ignore-skill-hp-cost", "無視開技扣血", "無視開技扣血"),
 	cardTag("ignore-ability-point-cost", "無視能力點消耗", "無視能力點消耗"),
 	cardTag("ignore-two-phase-cost", "無視兩相消耗", "無視兩相消耗"),
+	cardTag("ignore-holy-fruit", "無視聖果敵技", "無視「不朽聖果」及「毒蝕聖果」敵技"),
 	cardTag("ignore-traffic-light", "無視紅綠燈", "無視紅綠燈"),
 	cardTag("ignore-step-limit", "無視步數限制", "無視步數限制"),
 	cardTag("ignore-shadow-shift", "無視移形換影", "無視移形換影"),
 	cardTag("ignore-percent-shield", "無視%數盾", "無視%數盾"),
+	cardTag("ignore-start-end", "無視起結有序", "無視起結有序（始終盾）"),
+	cardTag("ignore-multiplier-and-enemy-skill", "無視加乘及敵人技能", "此傷害無視加乘及敵人技能"),
 	cardTag("ignore-status-slot-damage-down", "無視效果欄狀態減攻", "無視效果欄狀態減攻"),
 	cardTag("unlock", "解鎖", "解除被封鎖的技能"),
 	cardTag("lock-protect", "防鎖", "不會被封鎖"),
@@ -1474,6 +1765,8 @@ var CardTagDefs = []model.Tag{
 	cardTag("storm-remove", "解除暴風", "解除暴風"),
 	cardTag("shot-remove", "解除射擊", "解除射擊"),
 	cardTag("barrier-remove", "解除結界地型", "解除結界地型"),
+	cardTag("light-prison-remove", "解除連環光牢", "解除連環光牢"),
+	cardTag("confined-remove", "解除幽閉空間", "解除幽閉空間"),
 	cardTag("fog-remove", "解除迷霧", "解除迷霧"),
 	cardTag("stealth-remove", "解除隱身", "解除隱身"),
 	cardTag("decay-resistance", "崩壞值抗性", "減緩崩壞值累積"),

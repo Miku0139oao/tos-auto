@@ -32,14 +32,14 @@ description: 神魔之塔（Tower of Saviors）繁中版攻略技能：當使用
 
 | 工具 | 用途 | 關鍵參數 |
 |---|---|---|
-| `tos_search` | 全文檢索卡片／技能／關卡 | `query`、`kind=card\|skill\|stage`、`attr`（水/火/木/光/暗/無）、`race`、`min_star`、`max_cost`、`limit`（預設 15，上限 100） |
-| `tos_get_card` | 單卡完整資料＋功能標籤 | `card`（編號／名稱／別名，如 `001`、`莫莉`） |
+| `tos_search` | 全文檢索卡片／技能／關卡／時光牌／龍刻武裝（支援統稱展開） | `query`、`kind=card\|skill\|stage\|chronon\|dragonware`、`attr`（水/火/木/光/暗/無）、`race`、`min_star`、`max_cost`、`limit`（預設 15，上限 100） |
+| `tos_get_card` | 單卡完整資料＋隊伍技＋變身後技＋變體提醒＋synergy（含切換形態 switch_forms）＋龍刻詳情＋適配時光牌 | `card`（編號／名稱／別名，如 `001`、`莫莉`） |
 | `tos_get_skill` | 技能全文（含敵技 effect/detail） | `skill`、`kind=active\|leader\|combo\|enemy\|team` |
-| `tos_get_stage` | 關卡＋逐波敵人＋敵技解析 | `stage`（名稱或頁名，可模糊） |
+| `tos_get_stage` | 關卡＋逐波敵人＋敵技解析＋整關摘要 `briefing`＋場景技 `scene_skills` | `stage`（名稱或頁名，可模糊） |
 | `tos_list_stages` | 列關卡（含更新時間），掌握每週新關 | `category`（如 `地獄`）、`since`（RFC3339）、`limit`（預設 30） |
 | `tos_enemy_skills` | 敵技檢索（名稱／效果／家族） | `query`、`family`、`limit`（預設 20） |
-| `tos_counters` | 解盾對照：機制＋硬解標籤＋軟解＋範例卡 | `enemy`（敵技名或家族，如 `首消水符石盾`、`拼圖盾`）、`limit` |
-| `tos_find_cards_by_tag` | 依功能標籤找卡 | `tag`（中文名或 slug，如 `無視拼圖盾`）、`limit`（預設 20） |
+| `tos_counters` | 解盾對照：機制＋主動/隊長卡＋隊伍技解盾＋時光牌／龍刻武裝對策（支援統稱） | `enemy`（敵技名、玩家統稱如 `紅綠燈`/`始終盾`/`兩相消耗`/`加護珠`/`聖果` 或家族）、`limit` |
+| `tos_find_cards_by_tag` | 依功能標籤找卡（依實戰極限熱度與現代高星優先排序） | `tag`（中文名或 slug，如 `無視拼圖盾`）、`limit`（預設 20） |
 | `tos_db_stats` | 資料庫概況與新鮮度 | 無 |
 | `tos_render_image` | 生成攻略圖卡（SVG，可同時輸出 PNG；卡片嵌角色圖、關卡嵌 BOSS 代表圖） | `kind=card\|enemy\|stage`、`key`（卡片編號／名稱、敵技名或關卡名）、`force`（略過快取）、`image`（是否嵌維基圖片，預設 true）、`png`（同時轉 PNG，預設 false）；輸出目錄讀 `TOS_IMG_DIR`，預設 `assets/generated` |
 | `tos_extreme_rank` | 極限通關彙整排行（巴哈「通關隊長彙整」＋Google 試算表） | `stage`（名稱或編號）、`global`（全域隊長排行）、`card`（查某卡出現的關卡）、`limit` |
@@ -51,14 +51,15 @@ description: 神魔之塔（Tower of Saviors）繁中版攻略技能：當使用
 | `tos_team_skill` | 隊伍技原文與發動條件（來源 tos-tools，約 4,900 條）：無視盾、增傷、轉化、擋死等 | `card`（編號／名稱／別名，查該卡全部隊伍技）、`query`（關鍵字檢索描述與條件；同內容技能會合併，代表卡取現行版本）、`limit` |
 | `tos_remember` | 寫入 Agent 筆記（本機知識庫）：學到的機制、更正、使用者確認 | `kind`、`key`（卡號／卡名／關卡／術語）、`text`、`source`、`status`（confirmed／unverified）、`ref`、`id`（更新既有筆記） |
 | `tos_recall` | 召回 Agent 筆記（confirmed 優先；每次召回累計 hits） | `query`、`kind`、`limit`（預設 20） |
-| `tos_checkup_profile` | 已匯入本機的健檢中心背包快照 | `uid`（預設登入帳號）、`limit`（預設 30） |
-| `tos_checkup_rank` | 背包 × 極限通關隊伍：投稿列出卡片皆持有的隊長／隊伍與缺卡 | `stage`、`uid`、`top`（每位隊長保留的隊伍數） |
+| `tos_checkup_profile` | 已匯入本機的健檢中心背包快照（支援條件過濾，避免 6★ 卡被截斷） | `uid`、`attr`、`race`、`min_star`、`max_star`、`tag`、`query`、`only_max`、`limit`（預設 30） |
+| `tos_checkup_rank` | 背包 × 極限通關隊伍：含進化/切換形態/造型等效卡、含變身與隊伍技標籤的缺卡同標籤替代推薦 `substitutes`，以及隊伍技條件告警 `activation_warnings` | `stage`、`uid`、`top`（每位隊長保留的隊伍數） |
 | `tos_checkup_popular` | 全體玩家常用隊長、常見隊員、建議關卡／隊伍 | `action=leaders\|members\|floors\|teams`、`leader_id`、`floor_id`、`limit` |
 
 **CLI 對照**（同一份查詢邏輯；`--json` 取結構化輸出；`--db` 或環境變數 `TOS_DB` 指定資料庫）：
 
 ```text
-tos-tool search <關鍵字> [--kind card|skill|stage] [--attr 水] [--race 人類] [--min-star N] [--max-cost N] [--limit N] --json
+tos-tool search <關鍵字> [--kind card|skill|stage|chronon|dragonware] [--attr 水] [--race 人類] [--min-star N] [--max-cost N] [--limit N] --json
+tos-tool retag [--dry-run] [--json]                                                # 依最新 parser 規則離線重算 tags／skill_tags／card_tags／FTS（免重爬維基）
 tos-tool card <編號|名稱|別名> --json
 tos-tool skill <技能名> [--kind active|leader|combo|enemy|team] --json
 tos-tool enemy [關鍵字] [--family 家族] --json
@@ -145,7 +146,7 @@ tos-tool checkup status|show|logout --json                                      
 
 **2. 讀關卡**
 - `tos_get_stage stage=<關卡名或頁名>`；同名多子關卡會全部回傳（地獄級／Extra／夢魘級分開），先確認要打哪一個。
-- 看 `stage`：`category`、`battles`（層數）、`stamina`、`limit_text`（入場限制原文）、`series`、`open_record`。
+- 看 `stage`：`category`、`battles`（層數）、`stamina`、`limit_text`（入場限制原文）、`series`、`open_record`；**先看自動摘要 `briefing`**（`gimmicks` 整關敵技家族、`counter_tags` 所需解盾標籤、`suggested_time_cards`、`warnings` 雙血／隨機／起結有序警告）與 `scene_skills`（由 `{{關卡數據注釋}}` 或 10xxx 敵技關聯出的場景技）。
 - 看 `waves[]`：`idx`、`enemy_name`、`card_id`、`attr`／`card_attr`、`hp`、`damage`、`def`、`cd`、`flags`、`es_ids`、`es_names`、`note`。`hp/damage/def/cd` 是保留原始格式的字串（可能含標記），比較前先解析數值，勿自行換算。
 - 每波帶回的 `skills[].effect` 可直接用；需要 `detail` 原文再 `tos_get_skill`。
 
@@ -160,12 +161,12 @@ tos-tool checkup status|show|logout --json                                      
 - 單一敵技最多回報 10 個家族；`link=敵人技能/NNN` 屬轉引、不帶家族語意，勿據此判家族。
 
 **5. 硬解與軟解**
-- `tos_counters enemy=<敵技全名或家族>`：取 `matches[].tag.counters[]`——`type=card_tag` 為硬解標籤（附 `note` 中文名）、`strategy` 為軟解；`counter_cards` 是範例卡。
+- `tos_counters enemy=<敵技全名、統稱或家族>`：取 `matches[].tag.counters[]`——`type=card_tag` 為硬解標籤（附 `note` 中文名）、`strategy` 為軟解；`counter_cards` 是主動／隊長範例卡、**`team_skill_counters` 是隊伍技解盾（含發動條件 `activate`）**、**`time_card_counters`／`time_cards` 是可直接處理此盾的 L5 時光牌**。
 - 硬解落地：`tos_find_cards_by_tag tag=<標籤中文名>`（如 `無視拼圖盾`、`固定版面`、`解鎖`），再用 `tos_get_card` 逐張核對。
 - 同族不同參數用 `effect` 原文決定軟解方向（Combo 4+ 要拉高、上限型 ≤14 反要壓低）。
 
 **6. 組隊**
-- 對每張候選卡 `tos_get_card`：`attr`、`race`、`star`、`cost`、`max_level`、`active_skill`／`leader_skill` 的 `effect` 與 CD/EP。
+- 對每張候選卡 `tos_get_card`：`attr`、`race`、`star`、`cost`、`max_level`、`active_skill`／`leader_skill` 的 `effect` 與 CD/EP，並一併核對自動附帶的 `variants`（同角色現代高星變體提醒）、`synergy`（進化／變身／合體／造型／羈絆／推薦龍刻）與條件適配 `time_cards`（每隊限帶 1 張）。
 - 核對：屬性相剋（水剋火、火剋木、木剋水、光暗互剋）、種族／屬性／星數限制（`limit_text`）、空間合計 ≤ 玩家上限、不可重複同編號、變身／合體鏈完整（`transform_to`／`merge_from`）。
 - **先查隊伍技，再配解盾**：隊伍技不在維基資料庫（`skills.kind` 無 team），但本機 `team_skills` 表已收錄（來源 tos-tools，約 4,900 條）：先 `tos_team_skill card=<隊長或關鍵成員>` 讀原文與發動條件，或用 `tos_team_skill query=<關鍵字>`（如「無視拼圖盾」「轉化」）找哪些卡內建解盾。注意社群統稱與官方名稱不同（玩家「拼圖盾」＝官方「指定形狀盾」；「塗珠」＝官方「轉化」），標籤欄用的是玩家詞、內文用官方詞，兩邊都可搜；相同技能的進化型態會合併為一筆（代表卡取現行版本，其他卡列 `also_on`）。檢查哪些盾其實由隊伍技解決（例：司波深雪「以司波深雪作隊長＋【魔法科高中的劣等生】戰友」時，移動符石會轉化觸碰符石並無視攻前盾／固定連擊盾／反首消盾等），避免重複配卡或把不成立的硬解算進去——**發動條件（隊長／戰友／成員）必須逐條核對**。查無資料再 `tos_forum_search`／`tos_terms` 或問使用者；`references/cases.md` 有個案示範。
 - **查筆記再作答，學到就寫回**：回答前可 `tos_recall` 召回本機 Agent 筆記（先前的更正與使用者確認）；學到新機制、發現資料有誤、或使用者親自確認某件事時，用 `tos_remember` 寫回（使用者確認設 `status=confirmed`，來源自動標日期；其餘 `unverified`）。`tos_get_card` 會自動附上該卡相關筆記。筆記是累積知識、非官方資料，衝突時以遊戲內文字為準。
@@ -244,6 +245,10 @@ tos-tool checkup status|show|logout --json                                      
 | 突擊／先攻（`surprise-attack`） | E | 進場立即攻擊一次（傷害 10%–100%），無視我方行動 | 意志、硬減傷、迴避、減傷 | 高血線進場；先制盾／意志；減少進場前的損血 |
 | 自爆／完爆（`self-destruct`） | E | 敵人死亡或攻擊時自爆造成大量固定傷害（2000–40000），無視減傷與意志，並附帶電擊 | 解除自爆、直傷 | 控制擊殺時機（避開血線）；防爆隊伍技；直傷擊殺 |
 | 反擊／反彈（`enemy-counter`） | E | 敵人受擊或攻擊時反打我方（含反彈傷害） | 硬減傷、迴避、意志、減傷 | 減傷／意志扛反擊；控制攻擊次數與時機 |
+| 反饋傷害（`feedback-damage`） | E | 違反條件或敵人受擊／死亡時按攻擊力百分比反打（反饋／垂死反饋） | 防反饋、硬減傷、迴避、意志、減傷 | 吻合條件免觸發；帶防反饋或硬減傷／意志／迴避扛下 |
+| 兩相消耗／機制消耗（`two-phase-consume`） | E | 敵方發動或攻後按比例消耗召喚師生命力；**屬機制殺，傳統減傷與意志皆無效** | 無視兩相消耗、敵技減傷至 0 | 非反饋傷害：僅黑金伊登 `#11307/#11308`（敵技減傷至 0／無視兩相消耗）等對應機制可解 |
+| 加護符石盾（`blessing-rune-shield`） | A | 需場上／首批消除指定數量加護符石，或未達條件僅受少許傷害 | 製造加護符石、無視加乘及敵人技能 | 以主動技／隊伍技添加或掉落加護符石，避開引爆加護珠的技能 |
+| 毒蝕／不朽聖果（`holy-fruit-shield`） | A | 高額防禦護盾敵技（聖果與毒龍版本機制） | 無視不朽／毒蝕聖果 | 僅 `#11307/#11308` 隊伍技可全隊無視（需以其作隊長） |
 
 表外仍有同名變體與新機制（如溢補盾、首殺盾、連擊相等盾、強化突破、攻擊次數盾、凝護盾、絕對領域、隱藏／黑白／問號符石、爆破炸彈、化血符石、圍城、屬性轉換／敵轉X、CD干擾、龍脈干擾、終結倒數、殞命輪迴、生命囚錮、復活、能力繼承、地型、場地災害、場景技能等）：直接以 `tos_counters` 查名稱或關鍵字，回傳同為「機制＋硬解標籤＋軟解策略＋家族成員」。完整 100+ 家族見 `references/mechanics.md`。
 
@@ -304,12 +309,13 @@ tos-tool checkup status|show|logout --json                                      
 - **只看敵技名不看 effect**：同名不同參數（中毒 30% vs 90%、Combo 4+ vs 上限型 ≤14）結論可能完全相反。
 - **雙血誤判**：`flags` 雙血＝同一敵人第二條血（緊接的 stage 空行），不是新的一波；第二段常換技。
 - **組合模板漏判**：以「 ‧ 」切段逐段判家族（最多 10 個），只解第一段會翻車。
-- **用普通減傷扛「無視減傷」**：百分比扣血（無視減傷與意志）→ 只有硬減傷可擋；自爆／完爆同樣無視減傷與意志（硬減傷、意志皆無效）→ 靠防爆隊伍技、直傷擊殺或控制擊殺時機。
-- **龍刻脈動踩鎖定珠**：龍刻脈動視同消除鎖定符石（每粒 −10% 攻），別在鎖定關無腦開龍刻。
+- **用普通減傷扛「無視減傷」或將「兩相消耗」誤當反饋**：百分比扣血（無視減傷與意志）→ 只有硬減傷可擋；自爆／完爆同樣無視減傷與意志（硬減傷、意志皆無效）→ 靠防爆隊伍技、直傷擊殺或控制擊殺時機；**兩相消耗／敵攻消耗**則屬機制殺（傳統減傷與意志無效），不可混為反饋傷害，須帶 `enemy-skill-dmg-zero` 或 `ignore-two-phase-cost`（如黑金伊登 `#11307/#11308`）。
+- **加護符石盾帶了引爆卻沒造加護珠**：面對 `blessing-rune-shield` 需依靠 `blessing-rune-create`（添加為／轉化為／掉落加護符石）補珠，切忌攜帶會誤爆或清除場上加護符石的技能。
+- **龍刻脈動踩鎖定珠**：龍刻脈動視同消除鎖定符石（每粒 −10% 攻），別在鎖定關無腦開龍刻；選配龍刻武裝時記得分辨「脈動技能」與「武裝常駐能力」。
 - **敵技家族 slug 當卡片標籤**：家族 slug（如 `enhanced-shield`）不是卡片能力；硬解是 `ignore-*` 類標籤（如「無視強化盾」）。
 - **「獸外防禦」方向搞反**：X 外防禦＝對 X 以外全部減傷 → 要用 X 族（或 X 屬）輸出，不是避開 X。
 - **模糊命中當確認**：`tos_get_card` 的 `matched_by=fuzzy` 必須再核對名稱與編號。
 - **隊伍技用 `tos_team_skill` 查，但仍要核對條件**：維基 `skills.kind` 只有 active／leader／combo／enemy；隊伍技在本機 `team_skills`（來源 tos-tools，非官方）。原文出現「隊長及戰友均為…」「隊中有…」等閘門時，逐條核對實際隊長／戰友組合——經典誤判：把雙達也才成立的「無視砲」算進單達也或深雪帶隊。社群資料與遊戲內文字衝突時以遊戲內為準，不可臆造。
 - **2 卡不是極限操作**：彙整的 `card_count=2` 是遊戲最低隊形（隊長＋戰友），不是「碰到下限」；`card_count` 少也可能只是投稿只列關鍵卡（見 `record_complete`）。
-- **場景技能漏看**：關卡層級技能（id 10xxx）不掛在波次 `es`，需看 `limit_text`／注記；目前支援有限，遇到時明說（待驗證）。
+- **場景技能與注記**：`tos_get_stage` 現會嘗試由 `{{關卡數據注釋}}` 與 `src_id >= 10000` 的敵技自動組出 `scene_skills` 與 `briefing`；若目標關卡是舊快照且無注記，仍需人工確認 `limit_text` 或遊戲內場景規則，勿臆測。
 - **換皮＋改名**：官方復刻或推「新模式」多為換皮＋改名（機制沿用、名稱與獎勵更換；使用者確認 2026-12-11，如輪迴、戰慄不定期以新名目回歸）。遇到表上沒有的關卡／模式名，先比對結構與已知模式，別因名字陌生就當成全新機制。

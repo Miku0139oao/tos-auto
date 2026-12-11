@@ -20,7 +20,105 @@ var (
 	reBraceOrTag = regexp.MustCompile(`\{\{[^{}]*\}\}|<[^>]*>`)
 	reNoteES     = regexp.MustCompile(`\{\{\s*ES\s*\|?\s*(\d+)`)
 	reAttrCode   = regexp.MustCompile(`\{\{[Aa]\|([^}|]+)\}\}`)
+	// 關卡數據注釋中的裸 ES10xxx 形標記（如「R1-R3 ES10964」）。
+	reBareESID = regexp.MustCompile(`\bES\s*(\d{3,6})\b`)
 )
+
+// stageAnnotation 是單一子關卡的關卡層級注記（{{關卡數據注釋}}／場景技能標記）。
+// 僅在頁面出現注記時才會序列化進 model.Stage.Raw；否則 Raw 保持空字串。
+type stageAnnotation struct {
+	Notes      []string `json:"notes,omitempty"`
+	SceneESIDs []string `json:"scene_es_ids,omitempty"`
+	// ESIDs 是注記中以 {{ES|n}}／ES<id> 形式引用的敵技 id（與場景技能 id 不同命名空間）。
+	ESIDs []string `json:"es_ids,omitempty"`
+}
+
+// JSON 回傳緊湊 JSON；沒有任何內容時回傳空字串。
+func (a stageAnnotation) JSON() string {
+	if len(a.Notes) == 0 && len(a.SceneESIDs) == 0 && len(a.ESIDs) == 0 {
+		return ""
+	}
+	b, err := json.Marshal(a)
+	if err != nil {
+		return ""
+	}
+	return string(b)
+}
+
+// addAnnotationTemplate 解析一個 {{關卡數據注釋|…}} 模板並累積注記。
+// 位置參數可含巢狀 {{特性|技能|<id>}}（場景技能／<id>）、{{場景技能|<id>}}、
+// {{ES|<id>}} 與裸「ES<id>」文字；其餘文字正規化後作為可讀注記。
+func (a *stageAnnotation) addAnnotationTemplate(tp *Template) {
+	params := tp.Positional()
+	if len(params) == 0 {
+		for _, p := range tp.Params {
+			params = append(params, strings.TrimSpace(p.Value))
+		}
+	}
+	for _, param := range params {
+		text := param
+		for _, raw := range FindTemplates(param) {
+			inner := ParseTemplateBody(raw[2:len(raw)-2], raw)
+			if inner == nil {
+				continue
+			}
+			switch inner.Name {
+			case "特性":
+				pos := inner.Positional()
+				if len(pos) >= 2 && isSceneSkillKind(pos[0]) {
+					if id := numericID(pos[1]); id != "" {
+						a.SceneESIDs = appendUnique(a.SceneESIDs, id)
+					}
+				}
+				text = strings.ReplaceAll(text, raw, strings.Join(pos, " "))
+			case "場景技能", "場地技能", "場景技":
+				pos := inner.Positional()
+				for _, p := range pos {
+					if id := numericID(p); id != "" {
+						a.SceneESIDs = appendUnique(a.SceneESIDs, id)
+					}
+				}
+				text = strings.ReplaceAll(text, raw, strings.Join(pos, " "))
+			case "ES":
+				for _, p := range inner.Positional() {
+					if id := numericID(p); id != "" {
+						a.ESIDs = appendUnique(a.ESIDs, id)
+					}
+				}
+				text = strings.ReplaceAll(text, raw, "")
+			}
+		}
+		for _, m := range reBareESID.FindAllStringSubmatch(param, -1) {
+			a.ESIDs = appendUnique(a.ESIDs, m[1])
+		}
+		if note := strings.TrimSpace(parser.NormalizeWikiText(text)); note != "" {
+			a.Notes = appendUnique(a.Notes, note)
+		}
+	}
+}
+
+// addSceneSkillMarker 解析頂層的 {{場景技能|…}}／{{場地技能|…}}／{{場景技|…}} 標記。
+func (a *stageAnnotation) addSceneSkillMarker(tp *Template) {
+	for _, p := range tp.Positional() {
+		if id := numericID(p); id != "" {
+			a.SceneESIDs = appendUnique(a.SceneESIDs, id)
+		}
+	}
+}
+
+// isSceneSkillKind 判斷 {{特性|kind|id}} 的 kind 是否指向場景技能。
+func isSceneSkillKind(kind string) bool {
+	switch strings.TrimSpace(kind) {
+	case "技能", "場景技能", "場地技能", "場景技":
+		return true
+	}
+	return false
+}
+
+// numericID 取出字串中的第一段數字（容忍前導空白／「場景技能/<id>」等寫法）。
+func numericID(s string) string {
+	return reDigitRuns.FindString(s)
+}
 
 // ───────────────────────── 卡片 ─────────────────────────
 
@@ -287,10 +385,13 @@ func ParseStagePage(pc PageContent) ([]model.Stage, error) {
 	var curPrefixes []string
 	var pendingMetas []*model.Stage // 外層子關卡列：頁面頂部會先全部出現，內層再依序出現
 	var openRecords []map[string]string
+	var ann stageAnnotation // 目前段落的關卡層級注記／場景技能
 	rewards := map[string][]any{}
 	heading := ""
 
 	closeStage := func() {
+		rawAnnotations := ann.JSON()
+		ann = stageAnnotation{}
 		if cur == nil {
 			curPrefixes = nil
 			return
@@ -335,6 +436,9 @@ func ParseStagePage(pc PageContent) ([]model.Stage, error) {
 		if len(rewards) > 0 {
 			cur.Rewards = mergeRewards(cur.Rewards, rewards)
 			rewards = map[string][]any{}
+		}
+		if rawAnnotations != "" {
+			cur.Raw = rawAnnotations
 		}
 		stages = append(stages, *cur)
 		cur = nil
@@ -452,6 +556,11 @@ func ParseStagePage(pc PageContent) ([]model.Stage, error) {
 				st := ensure()
 				st.LimitText = appendLimit(st.LimitText, "回合上限 "+strings.TrimSpace(v))
 			}
+		case "關卡數據注釋", "关卡数据注释":
+			// 關卡層級注記（場景技能標記、機制說明），不佔波次。
+			ann.addAnnotationTemplate(tp)
+		case "場景技能", "場地技能", "場景技":
+			ann.addSceneSkillMarker(tp)
 		case "關卡數據":
 			st := ensure()
 			w, prefix, err := parseWave(tp)

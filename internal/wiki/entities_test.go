@@ -618,6 +618,105 @@ func TestParseStageLimits(t *testing.T) {
 	}
 }
 
+func TestParseStageAnnotations(t *testing.T) {
+	// {{關卡數據注釋}} 引用場景技能（{{特性|技能|<id>}}）與敵技（{{ES|n}}）。
+	text := `{{地下城子關卡數據|name=注記 災厄級|sta=60|battle=4}}
+{{地下城信息|sta=60|battle=4}}
+{{關卡數據注釋|R1-R3 {{特性|技能|10964}}}}
+{{關卡數據|100|stage=1|damage=1|turn=1|hp=1}}
+{{關卡數據|101|stage=2|damage=1|turn=1|hp=1}}
+{{關卡數據注釋|R4 {{特性|技能|10965}}|{{ES|842}} 進場額外注記}}
+{{關卡數據|102|stage=3|damage=1|turn=1|hp=1}}
+{{關卡數據|103|stage=4|damage=1|turn=1|hp=1}}`
+	stages, err := ParseStagePage(page("注記關卡", text))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(stages) != 1 {
+		t.Fatalf("子關卡數 = %d，期望 1", len(stages))
+	}
+	st := stages[0]
+	if len(st.Waves) != 4 {
+		t.Fatalf("注記不得佔用波次：波次 = %d", len(st.Waves))
+	}
+	if st.Raw == "" {
+		t.Fatal("含注記的關卡 Raw 不應為空")
+	}
+	var ann struct {
+		Notes      []string `json:"notes"`
+		SceneESIDs []string `json:"scene_es_ids"`
+		ESIDs      []string `json:"es_ids"`
+	}
+	if err := json.Unmarshal([]byte(st.Raw), &ann); err != nil {
+		t.Fatalf("Raw 不是合法 JSON：%v（%q）", err, st.Raw)
+	}
+	if len(ann.SceneESIDs) != 2 || ann.SceneESIDs[0] != "10964" || ann.SceneESIDs[1] != "10965" {
+		t.Errorf("場景技能 id = %v，期望 [10964 10965]", ann.SceneESIDs)
+	}
+	if len(ann.ESIDs) != 1 || ann.ESIDs[0] != "842" {
+		t.Errorf("注記敵技 id = %v，期望 [842]", ann.ESIDs)
+	}
+	joined := strings.Join(ann.Notes, "｜")
+	if !strings.Contains(joined, "R1-R3") || !strings.Contains(joined, "10964") {
+		t.Errorf("第一段注記 = %v", ann.Notes)
+	}
+	if !strings.Contains(joined, "進場額外注記") {
+		t.Errorf("第二段注記 = %v", ann.Notes)
+	}
+}
+
+func TestParseStageAnnotationMarkers(t *testing.T) {
+	// 頂層場景技能標記、裸 ES<id> 文字，以及注記不得累積到下一段。
+	text := `{{地下城子關卡數據|name=甲 地獄級|sta=50|battle=1}}
+{{地下城信息|sta=50|battle=1}}
+{{場景技能|11001}}
+{{關卡數據注釋|開場壓力 ES10999}}
+{{關卡數據|1|stage=1|damage=1|turn=1|hp=1}}
+{{地下城子關卡數據|name=乙 夢魘級|sta=60|battle=1}}
+{{地下城信息|sta=60|battle=1}}
+{{關卡數據|2|stage=1|damage=1|turn=1|hp=1}}`
+	stages, err := ParseStagePage(page("標記關卡", text))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(stages) != 2 {
+		t.Fatalf("子關卡數 = %d，期望 2", len(stages))
+	}
+	var first struct {
+		Notes      []string `json:"notes"`
+		SceneESIDs []string `json:"scene_es_ids"`
+		ESIDs      []string `json:"es_ids"`
+	}
+	if err := json.Unmarshal([]byte(stages[0].Raw), &first); err != nil {
+		t.Fatalf("第一段 Raw = %q（%v）", stages[0].Raw, err)
+	}
+	if len(first.SceneESIDs) != 1 || first.SceneESIDs[0] != "11001" {
+		t.Errorf("場景技能標記 = %v", first.SceneESIDs)
+	}
+	if len(first.ESIDs) != 1 || first.ESIDs[0] != "10999" {
+		t.Errorf("裸 ES 標記 = %v", first.ESIDs)
+	}
+	if !strings.Contains(strings.Join(first.Notes, "｜"), "開場壓力") {
+		t.Errorf("注記 = %v", first.Notes)
+	}
+	if stages[1].Raw != "" {
+		t.Errorf("第二段不應繼承第一段注記：%q", stages[1].Raw)
+	}
+}
+
+func TestParseStageWithoutAnnotations(t *testing.T) {
+	text := `{{地下城子關卡數據|name=無注記|sta=10|battle=1}}
+{{地下城信息|sta=10|battle=1}}
+{{關卡數據|1|stage=1|damage=1|turn=1|hp=1}}`
+	stages, err := ParseStagePage(page("無注記頁", text))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stages[0].Raw != "" {
+		t.Errorf("無注記關卡的 Raw 應為空，得到 %q", stages[0].Raw)
+	}
+}
+
 func TestParseCardInvalid(t *testing.T) {
 	_, err := ParseCard(page("Template:123", "{{技能|name=X}}"))
 	if err == nil {

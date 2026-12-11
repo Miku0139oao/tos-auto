@@ -53,7 +53,12 @@ func TestServeCheckupToolsHosted(t *testing.T) {
 	}
 	if err := base.DB.SaveCheckupProfile(
 		&db.CheckupPlayer{UID: 123456, Nickname: "測試玩家"},
-		[]db.CheckupCard{{CardID: 1001, Level: 99}, {CardID: 1002, Level: 1}}, "{}"); err != nil {
+		[]db.CheckupCard{{CardID: 1001, Level: 99}, {CardID: 1002, Level: 1}},
+		[]db.CheckupCardCopy{
+			{Index: 1, CardID: 1001, Level: 99},
+			{Index: 2, CardID: 1001, Level: 1},
+			{Index: 3, CardID: 1002, Level: 1},
+		}, "{}"); err != nil {
 		t.Fatalf("SaveCheckupProfile: %v", err)
 	}
 	out, err := findTool(userTools, "tos_checkup_profile").Handler(map[string]any{"limit": float64(1)})
@@ -62,7 +67,7 @@ func TestServeCheckupToolsHosted(t *testing.T) {
 	}
 	m, _ := out.(map[string]any)
 	shown, _ := m["cards"].([]db.CheckupCard)
-	if m["card_count"] != 2 || m["level_max"] != 1 || m["shown"] != 1 || len(shown) != 1 {
+	if m["card_count"] != 2 || m["copy_count"] != 3 || m["level_max"] != 1 || m["shown"] != 1 || len(shown) != 1 {
 		t.Fatalf("profile 回應 = %#v", m)
 	}
 	if p, _ := m["player"].(db.CheckupPlayer); p.Nickname != "測試玩家" {

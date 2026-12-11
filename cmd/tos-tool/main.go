@@ -43,6 +43,10 @@ func main() {
 		err = cmdTag(args)
 	case "tags":
 		err = cmdTags(args)
+	case "retag":
+		err = cmdRetag(args)
+	case "seed-notes":
+		err = cmdSeedNotes(args)
 	case "counters":
 		err = cmdCounters(args)
 	case "stats":
@@ -69,6 +73,8 @@ func main() {
 		err = cmdAdmin(args)
 	case "refresh":
 		err = cmdRefresh(args)
+	case "official":
+		err = cmdOfficial(args)
 	case "cron":
 		err = cmdCron(args)
 	case "version", "--version", "-v":
@@ -95,8 +101,8 @@ func usage() {
   tos-tool <子命令> [參數...] [--db 路徑] [--json]
 
 子命令：
-  search <關鍵字...>     全文檢索卡片/技能/關卡（--kind card|skill|stage、--attr 水、--race 人類、--min-star N、--max-cost N、--limit N）
-  card <編號|名稱|別名>  卡片詳情（含主動技/隊長技/標籤）
+  search <關鍵字...>     全文檢索卡片/技能/關卡/時光牌/龍刻（--kind card|skill|stage|chronon|dragonware、--attr 水、--race 人類、--min-star N、--max-cost N、--limit N）
+  card <編號|名稱|別名>  卡片詳情（含主動技/隊長技/標籤/龍刻/切換形態）
   skill <技能名>         技能詳情（--kind active|leader|enemy|team）
   enemy [關鍵字]         敵人技能檢索（--family 家族、--limit N）
   families               敵技家族清單（依成員數排序）
@@ -104,6 +110,8 @@ func usage() {
   stages                 關卡列表（--category 地獄、--since 2026-12-01、--limit N）
   tag <名稱|slug>        標籤詳情（定義、解盾對策、持有卡片/技能）
   tags                   標籤清單（--kind card|enemy|leader|team）
+  retag                  依最新規則離線重算 tags／skill_tags／card_tags／FTS（--dry-run、--json）
+  seed-notes             冪等寫入共用記憶庫預設高價值戰術筆記（user_id=0）
   counters <敵技關鍵字>  解盾對照查詢（敵技家族 → 可用卡片標籤與策略）
   stats                  資料庫統計與資料新鮮度
   site-stats             產生行銷站即時資料 JSON（供固定週期更新）
@@ -138,8 +146,13 @@ func usage() {
   admin invite create    產生邀請碼（--uses、--expires、--note、--by）
   admin token revoke     撤銷使用者 token（--username、--id；省略 --id 撤銷全部）
   admin stats            使用者／筆記／token 統計
-  refresh weekly         每週資料刷新（維基增量→隊伍技→論壇；--forum-pages N、--skip-cards/--skip-stages/--skip-forum/--skip-team、--json）
-  cron                   長駐排程器：每週 04:30 執行 refresh、每日 06:30 巴哈 canary（失敗 → Discord webhook）、開機補跑
+  refresh weekly         每週資料刷新（維基增量→官方 gameAsset→隊伍技→論壇；--forum-pages N、--skip-cards/--skip-stages/--skip-forum/--skip-team/--skip-official、--official-version K、--json）
+  official fetch         抓取官方 gameAsset 資料並匯入（--source URL|DIR、--out DIR、--import=false、--version、--version-key、--all、--force）
+  official list          列出官方表狀態與版本
+  official show <表> [id] 檢視官方原始列（--limit N、--fields a,b、--raw、--json）
+  official status        官方資料新鮮度、失敗／落後表與最近比對
+  official diff          立即比對官方與 wiki（--run N 看歷史、--history、--severity error|info）
+  cron                   長駐排程器：每週日 04:30 refresh、每日 05:15 官方更新、每日 06:30 巴哈 canary（失敗 → Discord webhook）、開機補跑
 
 全域環境變數：
   TOS_DB     資料庫路徑（預設 data/tos.db，可用 --db 覆寫）
@@ -152,7 +165,8 @@ func usage() {
   TOS_DISCORD_WEBHOOK cron 用告警 webhook 網址（選用；未設時只寫日誌）
 
 資料來源：神魔之塔繁體中文維基（tos.fandom.com/zh）；
-社群文章與術語來自巴哈姆特神魔之塔哈啦板（手機版，bsn=23805）。`)
+社群文章與術語來自巴哈姆特神魔之塔哈啦板（手機版，bsn=23805）；
+官方遊戲資料（gameAsset，第二來源；解密內容僅本機保存）。`)
 }
 
 // ───────────────────────── 共用工具 ─────────────────────────
@@ -250,8 +264,14 @@ func cdLabel(maxCD, minCD, maxEP, minEP int) string {
 	if maxEP > 0 {
 		return fmt.Sprintf("EP %d→%d", maxEP, minEP)
 	}
+	if minEP > 0 {
+		return fmt.Sprintf("EP %d", minEP)
+	}
 	if maxCD > 0 {
 		return fmt.Sprintf("CD %d→%d", maxCD, minCD)
+	}
+	if minCD > 0 {
+		return fmt.Sprintf("CD %d", minCD)
 	}
 	return ""
 }
@@ -268,7 +288,7 @@ func joinArgs(args []string) string { return strings.TrimSpace(strings.Join(args
 
 func cmdSearch(args []string) error {
 	fs, dbPath, jsonOut := newFlagSet("search")
-	kind := fs.String("kind", "", "限制類型：card|skill|stage")
+	kind := fs.String("kind", "", "限制類型：card|skill|stage|chronon|dragonware")
 	attr := fs.String("attr", "", "屬性（水/火/木/光/暗/無）")
 	race := fs.String("race", "", "種族（人類/獸類/妖精類/龍類/神族/魔族/機械族…）")
 	minStar := fs.Int("min-star", 0, "最低星數（僅卡片）")
@@ -315,6 +335,10 @@ func formatHit(h db.Hit) string {
 		return fmt.Sprintf("【%s】%s%s — %s", kindLabel(h.Category), h.Name, familySuffix(h.Family), h.Extra)
 	case "stage":
 		return fmt.Sprintf("【關卡】%s（%s）%s", h.Name, dash(h.Category), prefixIf(h.Extra, "｜"))
+	case "chronon":
+		return fmt.Sprintf("【時光牌】%s（%d★）%s", h.Name, h.Star, prefixIf(h.Extra, "｜"))
+	case "dragoncore":
+		return fmt.Sprintf("【%s】%s（%d★ #%d）%s", dash(h.Category), h.Name, h.Star, h.ID, prefixIf(h.Extra, "｜"))
 	}
 	return h.Name
 }
@@ -411,6 +435,60 @@ func cmdCard(args []string) error {
 	}
 	if v.MatchedBy == "fuzzy" {
 		fmt.Fprintf(&b, "（以模糊比對命中：%q）\n", ident)
+	}
+	if len(v.TeamSkills) > 0 {
+		fmt.Fprintf(&b, "隊伍技：%d 條（可用 team-skill %d 查看）\n", len(v.TeamSkills), c.ID)
+	}
+	if len(v.Variants) > 0 {
+		var vars []string
+		for _, vc := range v.Variants {
+			vars = append(vars, fmt.Sprintf("#%d %s(%d★)", vc.ID, vc.Name, vc.Star))
+		}
+		fmt.Fprintf(&b, "同角色變體：%s\n", strings.Join(vars, "、"))
+	}
+	if len(v.TransformedSkills) > 0 {
+		var tsNames []string
+		for _, sk := range v.TransformedSkills {
+			tsNames = append(tsNames, fmt.Sprintf("[%s] %s — %s", kindLabel(sk.Kind), sk.Name, oneLine(sk.Effect)))
+		}
+		fmt.Fprintf(&b, "變身後技能：\n  %s\n", strings.Join(tsNames, "\n  "))
+	}
+	if v.Synergy != nil {
+		if len(v.Synergy.SwitchForms) > 0 {
+			var sfs []string
+			for _, sf := range v.Synergy.SwitchForms {
+				sfs = append(sfs, fmt.Sprintf("#%d %s(%s/%s)", sf.ID, sf.Name, dash(sf.Attr), dash(sf.Race)))
+			}
+			fmt.Fprintf(&b, "形態切換：%s\n", strings.Join(sfs, "、"))
+		}
+		if len(v.Synergy.BondingPartners) > 0 {
+			var bps []string
+			for _, bp := range v.Synergy.BondingPartners {
+				nm := bp.CardName
+				if nm == "" {
+					nm = fmt.Sprintf("#%d", bp.CardID)
+				} else {
+					nm = fmt.Sprintf("#%d %s", bp.CardID, nm)
+				}
+				bps = append(bps, nm)
+			}
+			fmt.Fprintf(&b, "羈絆搭檔：%s\n", strings.Join(bps, "、"))
+		}
+	}
+	if len(v.Dragonware) > 0 {
+		fmt.Fprintf(&b, "推薦／專屬龍刻：\n")
+		for _, dw := range v.Dragonware {
+			fmt.Fprintf(&b, "  - %s\n", dw.Summary())
+		}
+	} else if v.Synergy != nil && len(v.Synergy.PreferredDragonware) > 0 {
+		fmt.Fprintf(&b, "推薦龍刻數：%d 個（# %d…）\n", len(v.Synergy.PreferredDragonware), v.Synergy.PreferredDragonware[0].FeverID)
+	}
+	if len(v.TimeCards) > 0 {
+		var tcs []string
+		for _, tc := range v.TimeCards {
+			tcs = append(tcs, fmt.Sprintf("%s(%d★)", tc.Name, tc.Star))
+		}
+		fmt.Fprintf(&b, "適配時光牌：%s\n", strings.Join(tcs, "、"))
 	}
 	fmt.Print(b.String())
 	return nil
@@ -566,6 +644,14 @@ func printStage(sv toolapi.StageView) {
 	}
 	if st.LimitText != "" {
 		fmt.Printf("限制：%s\n", oneLine(st.LimitText))
+	}
+	if len(sv.SceneSkills) > 0 {
+		for _, sc := range sv.SceneSkills {
+			fmt.Printf("場景技：%s — %s\n", sc.Name, oneLine(sc.Effect))
+		}
+	}
+	if sv.Briefing != nil && len(sv.Briefing.Gimmicks) > 0 {
+		fmt.Printf("機制總覽：%s\n", strings.Join(sv.Briefing.Gimmicks, "、"))
 	}
 	for _, w := range sv.Waves {
 		var b strings.Builder
@@ -738,7 +824,7 @@ func cmdCounters(args []string) error {
 	if *jsonOut {
 		return printJSON(cv)
 	}
-	if len(cv.Matches) == 0 {
+	if len(cv.Matches) == 0 && len(cv.TeamSkills) == 0 && len(cv.TimeCards) == 0 && len(cv.Dragonware) == 0 {
 		fmt.Println("（找不到對應的敵技家族；可先用 tos-tool enemy 或 families 查詢）")
 		return nil
 	}
@@ -762,12 +848,32 @@ func cmdCounters(args []string) error {
 				fmt.Printf("  軟解：%s\n", c.Value)
 			}
 		}
+		for _, ts := range m.TeamSkillCounters {
+			fmt.Printf("  隊伍技解盾：#%d %s（條件：%s）— %s\n", ts.CardID, ts.CardName, dash(ts.Activate), oneLine(ts.Description))
+		}
+		for _, tc := range m.TimeCardCounters {
+			fmt.Printf("  時光牌對策：%s — %s\n", tc.Name, tc.Summary())
+		}
+		for _, dw := range m.DragonwareCounters {
+			fmt.Printf("  龍刻對策：%s\n", dw.Summary())
+		}
 		if len(m.EnemySkills) > 0 {
 			var names []string
 			for _, s := range m.EnemySkills {
 				names = append(names, s.Name)
 			}
 			fmt.Printf("  家族成員：%s\n", strings.Join(names, "、"))
+		}
+	}
+	if len(cv.Matches) == 0 {
+		for _, ts := range cv.TeamSkills {
+			fmt.Printf("隊伍技對策：#%d %s（條件：%s）— %s\n", ts.CardID, ts.CardName, dash(ts.Activate), oneLine(ts.Description))
+		}
+		for _, tc := range cv.TimeCards {
+			fmt.Printf("時光牌對策：%s — %s\n", tc.Name, tc.Summary())
+		}
+		for _, dw := range cv.Dragonware {
+			fmt.Printf("龍刻對策：%s\n", dw.Summary())
 		}
 	}
 	return nil
@@ -812,7 +918,7 @@ func cmdStats(args []string) error {
 		}
 	}
 	if meta, ok := stats["meta"].(map[string]string); ok && len(meta) > 0 {
-		for _, k := range []string{"scrape_full_at", "scrape_inc_at", "schema_version"} {
+		for _, k := range []string{"scrape_full_at", "scrape_inc_at", "schema_version", "official_version", "official_imported_at"} {
 			if v, ok := meta[k]; ok {
 				fmt.Printf("%s：%s\n", k, v)
 			}

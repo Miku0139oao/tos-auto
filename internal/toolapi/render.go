@@ -1,6 +1,7 @@
 package toolapi
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -34,6 +35,8 @@ type RenderResult struct {
 	PNGFile     string `json:"png_file,omitempty"` // --png 產生的點陣圖
 	PNGBytes    int    `json:"png_bytes,omitempty"`
 	PNGError    string `json:"png_error,omitempty"`
+	// ImageError 說明為什麼沒有隨結果附上圖檔本體（讀取失敗或超過大小上限）。
+	ImageError string `json:"image_error,omitempty"`
 }
 
 // RenderOptions 是一次圖卡生成的選項。
@@ -43,6 +46,16 @@ type RenderOptions struct {
 	WithImage bool   // 是否嵌入維基圖片
 	PNG       bool   // 是否同時輸出 PNG
 	Theme     string // "dark"（預設）| "light"
+	// Context 可中止長時間的抓圖與渲染（例如 MCP 呼叫被取消）；零值為
+	// context.Background()。
+	Context context.Context
+}
+
+func (o RenderOptions) ctx() context.Context {
+	if o.Context != nil {
+		return o.Context
+	}
+	return context.Background()
 }
 
 // CheckEntry 是 manifest 中單一圖卡的狀態。
@@ -67,8 +80,14 @@ func cdText(maxCD, minCD, maxEP, minEP int) string {
 	if maxEP > 0 {
 		return fmt.Sprintf("EP %d→%d", maxEP, minEP)
 	}
+	if minEP > 0 {
+		return fmt.Sprintf("EP %d", minEP)
+	}
 	if maxCD > 0 {
 		return fmt.Sprintf("CD %d→%d", maxCD, minCD)
+	}
+	if minCD > 0 {
+		return fmt.Sprintf("CD %d", minCD)
 	}
 	return ""
 }
@@ -884,7 +903,7 @@ func stagePortraitCardID(sv StageView) int {
 
 // stageWavePortraits 並發取得關卡各波次敵人的不重複縮圖 data URI，
 // 復用已取得的 BOSS 代表圖避免重複抓取或寫檔。
-func (a *API) stageWavePortraits(sv StageView, outDir string, force bool, bossID int, bossURI string) map[int]string {
+func (a *API) stageWavePortraits(ctx context.Context, sv StageView, outDir string, force bool, bossID int, bossURI string) map[int]string {
 	if a.Portrait == nil {
 		return nil
 	}
@@ -915,7 +934,7 @@ func (a *API) stageWavePortraits(sv StageView, outDir string, force bool, bossID
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			if uri, ok := a.portraitDataURI(id, outDir, force); ok {
+			if uri, ok := a.portraitDataURI(ctx, id, outDir, force); ok {
 				mu.Lock()
 				out[id] = uri
 				mu.Unlock()
@@ -965,6 +984,7 @@ func (a *API) Render(kind, key string, opt RenderOptions) (*RenderResult, error)
 	outDir := opt.OutDir
 	force := opt.Force
 	withImage := opt.WithImage
+	ctx := opt.ctx()
 	kind = strings.ToLower(strings.TrimSpace(kind))
 	key = strings.TrimSpace(key)
 	if key == "" {
@@ -984,7 +1004,7 @@ func (a *API) Render(kind, key string, opt RenderOptions) (*RenderResult, error)
 		}
 		spec = a.buildCardSpec(cv)
 		if withImage {
-			if uri, ok := a.portraitDataURI(cv.Card.ID, outDir, force); ok {
+			if uri, ok := a.portraitDataURI(ctx, cv.Card.ID, outDir, force); ok {
 				spec.Portrait = uri
 				portrait = true
 			}
@@ -1019,12 +1039,12 @@ func (a *API) Render(kind, key string, opt RenderOptions) (*RenderResult, error)
 		if withImage {
 			boss := stagePortraitCardID(best)
 			if boss > 0 {
-				if uri, ok := a.portraitDataURI(boss, outDir, force); ok {
+				if uri, ok := a.portraitDataURI(ctx, boss, outDir, force); ok {
 					spec.Portrait = uri
 					portrait = true
 				}
 			}
-			if wavePortraits := a.stageWavePortraits(best, outDir, force, boss, spec.Portrait); len(wavePortraits) > 0 {
+			if wavePortraits := a.stageWavePortraits(ctx, best, outDir, force, boss, spec.Portrait); len(wavePortraits) > 0 {
 				spec.WavePortraits = wavePortraits
 				portrait = true
 			}
