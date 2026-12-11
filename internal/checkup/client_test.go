@@ -126,6 +126,10 @@ func TestIsAuthErrorStatusCodes(t *testing.T) {
 		// 官方 token 失效時以 200 包 {isError:true,message:"Incorrect auth."}，
 		// 訊息不含 token/login 字樣，仍必須視為 auth 錯誤（否則同步永不標 expired）。
 		{"APIError Incorrect auth.", &APIError{StatusCode: 1, Message: "Incorrect auth."}, true},
+		// 正式站實測：官方另以 HTTP 500 包同一則 Incorrect auth.，
+		// 狀態碼不是 401，必須靠訊息關鍵字判定。
+		{"HTTP 500 Incorrect auth.", &HTTPError{StatusCode: 500, URL: "x",
+			Body: `{"isError":true,"type":"httpException","message":"資料不正確 Incorrect auth.","statusCode":500}`}, true},
 	}
 	for _, tc := range cases {
 		if got := IsAuthError(tc.err); got != tc.want {

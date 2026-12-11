@@ -100,7 +100,9 @@ func (e *APIError) Error() string {
 }
 
 // IsAuthError 判斷錯誤是否與 token 失效有關，供自動換發 token。
-// 官方 API 的 token 失效是 HTTP 401；少數情況會以 5xx 包 statusCode:401。
+// 官方 API 的 token 失效多半是 HTTP 401；也曾以 HTTP 500 或 200 包
+// {isError:true,message:"Incorrect auth.",statusCode:500} 回覆，狀態碼不可靠，
+// 因此 HTTPError 與 APIError 兩條路徑都要再看訊息關鍵字。
 func IsAuthError(err error) bool {
 	if err == nil {
 		return false
@@ -111,8 +113,10 @@ func IsAuthError(err error) bool {
 			return true
 		}
 		var body APIError
-		if json.Unmarshal([]byte(he.Body), &body) == nil && body.StatusCode == http.StatusUnauthorized {
-			return true
+		if json.Unmarshal([]byte(he.Body), &body) == nil {
+			if body.StatusCode == http.StatusUnauthorized || authMessage(body.Message) {
+				return true
+			}
 		}
 		return false
 	}
@@ -121,13 +125,18 @@ func IsAuthError(err error) bool {
 		if ae.StatusCode == http.StatusUnauthorized {
 			return true
 		}
-		// 官方在 token 失效時會以 200 包 {isError:true,message:"Incorrect auth."}，
-		// 這則訊息不含 token/login 等字樣，必須把 "auth" 列入判斷。
-		m := strings.ToLower(ae.Message)
-		for _, kw := range []string{"token", "auth", "登入", "login", "unauthorized"} {
-			if strings.Contains(m, kw) {
-				return true
-			}
+		return authMessage(ae.Message)
+	}
+	return false
+}
+
+// authMessage 以訊息關鍵字判斷是否為驗證失效。官方失效訊息是
+// "資料不正確 Incorrect auth."，不含 token/login 等字樣，必須把 "auth" 列入。
+func authMessage(m string) bool {
+	m = strings.ToLower(m)
+	for _, kw := range []string{"token", "auth", "登入", "login", "unauthorized"} {
+		if strings.Contains(m, kw) {
+			return true
 		}
 	}
 	return false
