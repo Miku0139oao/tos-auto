@@ -107,11 +107,11 @@ export const hero = {
   ],
   preview: {
     image: 'generated/card-2770.svg',
-    alt: 'tos-tool image 生成的染香綺狐 ‧ 妲己攻略圖卡（#2770，木屬性妖精類，含三圍、雙主動技與功能標籤）',
+    alt: 'tos-tool image 生成的染香綺狐 ‧ 妲己攻略圖卡（#2770，木屬性妖精類，含三圍、雙主動技、隊長技與隊伍技）',
     width: 900,
-    height: 1046,
+    height: 1760,
     command: 'tos-tool image card 妲己',
-    caption: '確定性離線 SVG：角色圖、三圍與標籤'
+    caption: '離線確定性 SVG'
   }
 };
 
@@ -256,14 +256,14 @@ export const showcase: ShowcaseTab[] = [
     id: 'image',
     label: '圖卡輸出',
     question: '幫我把「拼圖盾」整理成一張可直接貼進攻略的圖卡。',
-    tool: { name: 'tos_render_image', input: 'enemy · 拼圖盾', meta: '確定性 SVG · 900×600' },
+    tool: { name: 'tos_render_image', input: 'enemy · 拼圖盾', meta: '確定性 SVG · 900×911' },
     answerTitle: '拼圖盾 · 敵技攻略圖卡（本機 CLI / MCP 生成）',
     rows: [],
     image: {
       src: 'generated/enemy-1c11aaf6.svg',
-      alt: 'tos-tool image 生成的拼圖盾敵技圖卡，列出效果、詳細說明與硬解/軟解對策',
+      alt: 'tos-tool image 生成的拼圖盾敵技圖卡，列出效果、機制說明與硬解/軟解對策',
       width: 900,
-      height: 600
+      height: 911
     },
     note: '支援角色、敵技、關卡三種圖卡，可加 --png 轉為點陣圖方便貼上社群或筆記。'
   }

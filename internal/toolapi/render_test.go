@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/Miku0139oao/tos-auto/internal/model"
@@ -199,7 +200,7 @@ func TestRenderImageStage(t *testing.T) {
 	}
 	svg := string(raw)
 	for _, want := range []string{
-		"測試關卡 地獄級", "體力", "聖殿武士 ‧ 露娜", "HP 1,086,570", "敵技：無法控制",
+		"測試關卡 地獄級", "體力", "聖殿武士 ‧ 露娜", "1,086,570", "敵技", "無法控制",
 		"入場限制", "關卡成就", "隊伍中只有火屬性的成員", "通關獎勵", "永恆之槍 ‧ 奧丁", "×1",
 	} {
 		if !strings.Contains(svg, want) {
@@ -325,7 +326,8 @@ func TestStageRewardsAndAttr(t *testing.T) {
 	}
 	svg := string(raw)
 	for _, want := range []string{
-		"誓約的象徵 ‧ 華爾（光）", // 波次 attr 覆寫卡片 attr
+		"誓約的象徵 ‧ 華爾", // 波次名稱與屬性徽章獨立呈現
+		">光</text>",
 		"ES3150（名稱未解析）", // ESID 有名無名時的佔位
 		"受紋龍庇佑的城鎮",      // 系列名稱去除維基連結語法
 		"#1 測試卡1 ×1",
@@ -374,12 +376,12 @@ func TestRenderImageStagePortrait(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	calls := 0
+	var mu sync.Mutex
+	seen := map[int]int{}
 	a.Portrait = func(ctx context.Context, cardID int) ([]byte, string, error) {
-		calls++
-		if cardID != 1077 {
-			t.Errorf("應抓 BOSS 卡片 1077，實際 %d", cardID)
-		}
+		mu.Lock()
+		seen[cardID]++
+		mu.Unlock()
 		return []byte("\x89PNG\r\n\x1a\nfake"), "image/png", nil
 	}
 	if err := a.DB.UpsertStages([]model.Stage{{
@@ -396,12 +398,13 @@ func TestRenderImageStagePortrait(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !res.Portrait || calls != 1 {
-		t.Fatalf("關卡應嵌入 BOSS 代表圖：res=%+v calls=%d", res, calls)
+	if !res.Portrait || seen[1077] != 1 || seen[367] != 1 {
+		t.Fatalf("關卡應嵌入 BOSS 與各波敵人縮圖：res=%+v seen=%+v", res, seen)
 	}
 	raw, _ := os.ReadFile(res.File)
-	if !strings.Contains(string(raw), `data:image/png;base64,`) || !strings.Contains(string(raw), `<image `) {
-		t.Error("關卡 SVG 未嵌入代表圖")
+	svg := string(raw)
+	if !strings.Contains(svg, `data:image/png;base64,`) || !strings.Contains(svg, `<image `) || !strings.Contains(svg, `<use href="#wimg-`) {
+		t.Error("關卡 SVG 未嵌入 BOSS 代表圖或波次縮圖")
 	}
 	// withImage=false 應改用色塊
 	res2, err := a.RenderImageOpt("stage", "代表圖測試關卡", dir, true, false)

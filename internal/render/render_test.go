@@ -69,22 +69,22 @@ func TestSVGPortraitLayout(t *testing.T) {
 	if !strings.Contains(out, `clip-path="url(#portrait-001)"`) {
 		t.Error("角色圖缺少圓角裁切")
 	}
-	if strings.Contains(out, `<circle cx="74"`) {
-		t.Error("有角色圖時不應再畫屬性圓示")
+	if strings.Contains(out, `<circle cx="76"`) {
+		t.Error("有角色圖時不應再畫屬性幾何圖徽")
 	}
 
 	plain := SVG(CardSpec{Kind: "card", ID: "#001", Name: "莫莉", Attr: "水", Icon: "水"})
 	if strings.Contains(plain, `<image `) {
 		t.Error("沒有 Portrait 時不應輸出 <image>")
 	}
-	if !strings.Contains(plain, `<circle cx="74"`) {
-		t.Error("沒有角色圖時應保留屬性圓示")
+	if !strings.Contains(plain, `<circle cx="76.0" cy="64.0" r="20"`) {
+		t.Error("沒有角色圖時應保留屬性幾何圖徽")
 	}
 }
 
 func TestSVGLongNameCompressed(t *testing.T) {
 	long := SVG(CardSpec{Kind: "enemy", ID: "ES1", Name: strings.Repeat("長", 60), Attr: "水"})
-	if !strings.Contains(long, `textLength="736"`) || !strings.Contains(long, `lengthAdjust="spacingAndGlyphs"`) {
+	if !strings.Contains(long, `textLength="654"`) || !strings.Contains(long, `lengthAdjust="spacingAndGlyphs"`) {
 		t.Error("超長名稱應以 textLength 壓縮")
 	}
 	short := SVG(CardSpec{Kind: "enemy", ID: "ES1", Name: "短名", Attr: "水"})
@@ -121,15 +121,64 @@ func TestUpdateManifestMerges(t *testing.T) {
 func TestSVGOpaque(t *testing.T) {
 	spec := CardSpec{Kind: "card", ID: "#001", Name: "測試", Attr: "水"}
 	opaque, w, h := SVGOpaque(spec)
-	if !strings.Contains(opaque, `<rect width="900"`) || !strings.Contains(opaque, `fill="#0b0f17"`) {
+	if !strings.Contains(opaque, `<rect width="900"`) || !strings.Contains(opaque, `fill="#09090b"`) {
 		t.Error("SVGOpaque 應先鋪滿畫布底色")
 	}
 	plain, w2, h2 := SVGSize(spec)
 	if w != w2 || h != h2 || w <= 0 || h <= 0 {
 		t.Errorf("尺寸不一致：opaque=%dx%d plain=%dx%d", w, h, w2, h2)
 	}
-	if strings.Contains(plain, `fill="#0b0f17"`) {
+	if strings.Contains(plain, `fill="#09090b"`) {
 		t.Error("一般 SVG 不應有滿版底色")
+	}
+}
+
+func TestReflowSkillText(t *testing.T) {
+	raw := "1 回合內\n全隊攻擊力 2 倍；\n將所有符石\n轉化為\n水符石。\nI. 額外增加 2 Combo"
+	got := ReflowSkillText(raw)
+	want := []string{
+		"1 回合內",
+		"全隊攻擊力 2 倍；",
+		"將所有符石轉化為水符石。",
+		"I. 額外增加 2 Combo",
+	}
+	if len(got) != len(want) {
+		t.Fatalf("ReflowSkillText = %#v，期望 %#v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("line %d = %q，期望 %q", i, got[i], want[i])
+		}
+	}
+}
+
+func TestStructuredBlocksAndWaves(t *testing.T) {
+	spec := CardSpec{
+		Kind: "stage", ID: "ST-1", Name: "結構化測試", Attr: "暗",
+		Badges: []Badge{{Text: "ST-1", Mono: true}, {Text: "暗", Tone: "attr"}},
+		Stats:  []Stat{{Label: "體力", Value: "50"}, {Label: "層數", Value: "3", Sub: "含雙血共 4 敵"}},
+		Alert:  "入場限制：僅限魔族",
+		Waves: []WaveBlock{
+			{
+				Label: "W1", CardID: 99, EnemyName: "Boss", Attr: "暗", HP: "385,000,000,000", ATK: "99,999", CD: "1",
+				IsBoss: true, Flags: []string{"雙血"},
+				Skills: []EnemySkillTag{{Name: "先攻", Tier: "critical"}, {Name: "拼圖盾", Tier: "shield"}},
+			},
+		},
+		WavePortraits: map[int]string{99: "data:image/png;base64,AAAA"},
+		Extras: []ExtraList{
+			{Tag: "成就", Title: "關卡成就", Tone: "muted", Items: []string{"・成就1"}},
+			{Tag: "獎勵", Title: "通關獎勵", Tone: "soft", Items: []string{"・獎勵1"}},
+		},
+	}
+	out, w, h := SVGSize(spec)
+	if w != 900 || h <= 220 {
+		t.Fatalf("畫布尺寸異常：%dx%d", w, h)
+	}
+	for _, want := range []string{"ST-1", "入場限制", "僅限魔族", "BOSS", "385,000,000,000", "先攻", "拼圖盾", "成就1", "獎勵1", `<use href="#wimg-ST-1-99"`} {
+		if !strings.Contains(out, want) {
+			t.Errorf("缺少結構元素 %q", want)
+		}
 	}
 }
 

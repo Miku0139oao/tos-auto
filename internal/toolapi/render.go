@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Miku0139oao/tos-auto/internal/model"
@@ -73,61 +74,139 @@ func cdText(maxCD, minCD, maxEP, minEP int) string {
 
 func (a *API) buildCardSpec(cv *CardView) render.CardSpec {
 	c := cv.Card
-	parts := make([]string, 0, 5)
-	parts = append(parts, fmt.Sprintf("#%03d", c.ID))
-	if c.Attr != "" || c.Race != "" {
-		parts = append(parts, strings.TrimSpace(c.Attr+" / "+c.Race))
+	idStr := fmt.Sprintf("#%03d", c.ID)
+	badges := []render.Badge{{Text: idStr, Tone: "muted", Mono: true}}
+	if c.Attr != "" {
+		badges = append(badges, render.Badge{Text: c.Attr, Tone: "attr"})
+	}
+	if c.Race != "" {
+		badges = append(badges, render.Badge{Text: c.Race})
 	}
 	if c.Star > 0 {
-		parts = append(parts, fmt.Sprintf("%d★", c.Star))
+		badges = append(badges, render.Badge{Text: fmt.Sprintf("%d★", c.Star), Tone: "soft", Mono: true})
 	}
-	parts = append(parts, fmt.Sprintf("空間 %d", c.Cost))
+	if c.Cost > 0 {
+		badges = append(badges, render.Badge{Text: fmt.Sprintf("空間 %d", c.Cost), Mono: true})
+	}
 	if c.MaxLevel > 0 {
-		parts = append(parts, fmt.Sprintf("滿等 %d", c.MaxLevel))
+		badges = append(badges, render.Badge{Text: fmt.Sprintf("滿等 Lv.%d", c.MaxLevel), Mono: true})
 	}
+	if series := parser.NormalizeWikiText(strings.TrimSpace(c.Series)); series != "" {
+		badges = append(badges, render.Badge{Text: series, Tone: "muted"})
+	}
+
+	hpStat := render.Stat{Label: "HP", Value: commaNum(strconv.Itoa(c.HPMax))}
+	if c.HPMin > 0 && c.HPMin != c.HPMax {
+		hpStat.Sub = "Lv.1 " + commaNum(strconv.Itoa(c.HPMin))
+	}
+	atkStat := render.Stat{Label: "ATK", Value: commaNum(strconv.Itoa(c.ATKMax))}
+	if c.ATKMin > 0 && c.ATKMin != c.ATKMax {
+		atkStat.Sub = "Lv.1 " + commaNum(strconv.Itoa(c.ATKMin))
+	}
+	recStat := render.Stat{Label: "REC", Value: commaNum(strconv.Itoa(c.RECMax))}
+	if c.RECMin > 0 && c.RECMin != c.RECMax {
+		recStat.Sub = "Lv.1 " + commaNum(strconv.Itoa(c.RECMin))
+	}
+
+	name := parser.NormalizeWikiText(strings.TrimSpace(c.Name))
+	if name == "" {
+		name = c.Name
+	}
+
 	spec := render.CardSpec{
-		Kind:     "card",
-		ID:       fmt.Sprintf("#%03d", c.ID),
-		Name:     c.Name,
-		Subtitle: strings.Join(parts, " · "),
-		Attr:     c.Attr,
-		Icon:     c.Attr,
-		Stats: []render.Stat{
-			{Label: "HP", Value: strconv.Itoa(c.HPMax)},
-			{Label: "ATK", Value: strconv.Itoa(c.ATKMax)},
-			{Label: "REC", Value: strconv.Itoa(c.RECMax)},
-		},
+		Kind:   "card",
+		ID:     idStr,
+		Name:   name,
+		Attr:   c.Attr,
+		Icon:   c.Attr,
+		Badges: badges,
+		Stats:  []render.Stat{hpStat, atkStat, recStat},
 	}
-	if cv.ActiveSkill != nil {
-		lines := make([]string, 0, 2)
-		if cd := cdText(cv.ActiveSkill.MaxCD, cv.ActiveSkill.MinCD, cv.ActiveSkill.MaxEP, cv.ActiveSkill.MinEP); cd != "" {
-			lines = append(lines, cd)
+
+	addSkillBlock := func(tag, tone string, sk *SkillBrief, maxLines int) {
+		if sk == nil {
+			return
 		}
-		lines = append(lines, cv.ActiveSkill.Effect)
-		spec.Sections = append(spec.Sections, render.Section{
-			Title: "主動技：" + cv.ActiveSkill.Name, Lines: lines, MaxLines: 16,
+		skName := parser.NormalizeWikiText(strings.TrimSpace(sk.Name))
+		if skName == "" {
+			skName = sk.Name
+		}
+		eff := parser.NormalizeWikiText(sk.Effect)
+		lines := render.ReflowSkillText(eff)
+		if len(lines) == 0 && strings.TrimSpace(sk.Effect) != "" {
+			lines = []string{sk.Effect}
+		}
+		spec.Blocks = append(spec.Blocks, render.Block{
+			Tag:      tag,
+			Title:    skName,
+			Meta:     cdText(sk.MaxCD, sk.MinCD, sk.MaxEP, sk.MinEP),
+			Tone:     tone,
+			Lines:    lines,
+			Span:     2,
+			MaxLines: maxLines,
 		})
 	}
-	if cv.ActiveSkill2 != nil {
-		lines := make([]string, 0, 2)
-		if cd := cdText(cv.ActiveSkill2.MaxCD, cv.ActiveSkill2.MinCD, cv.ActiveSkill2.MaxEP, cv.ActiveSkill2.MinEP); cd != "" {
-			lines = append(lines, cd)
+
+	addSkillBlock("主動技", "accent", cv.ActiveSkill, 14)
+	addSkillBlock("主動技 2", "accent", cv.ActiveSkill2, 12)
+	addSkillBlock("隊長技", "leader", cv.LeaderSkill, 10)
+
+	// 隊伍技（若存在，最多展示前 3 條並呈現連動對象與發動條件）
+	if len(cv.TeamSkills) > 0 {
+		limit := len(cv.TeamSkills)
+		if limit > 3 {
+			limit = 3
 		}
-		lines = append(lines, cv.ActiveSkill2.Effect)
-		spec.Sections = append(spec.Sections, render.Section{
-			Title: "主動技 2：" + cv.ActiveSkill2.Name, Lines: lines, MaxLines: 12,
+		items := make([]render.BlockItem, 0, limit+1)
+		for i := 0; i < limit; i++ {
+			ts := cv.TeamSkills[i]
+			desc := parser.NormalizeWikiText(ts.Description)
+			lines := render.ReflowSkillText(desc)
+			var subs []string
+			if act := strings.Join(render.ReflowSkillText(parser.NormalizeWikiText(ts.Activate)), " "); act != "" {
+				subs = append(subs, "條件："+act)
+			}
+			if len(ts.Relative) > 0 {
+				var rel []string
+				for j, rc := range ts.Relative {
+					if j >= 4 {
+						rel = append(rel, fmt.Sprintf("…等 %d 項", len(ts.Relative)))
+						break
+					}
+					if rc.ID > 0 && rc.Name != "" {
+						rel = append(rel, fmt.Sprintf("#%d %s", rc.ID, rc.Name))
+					} else if rc.Name != "" {
+						rel = append(rel, rc.Name)
+					} else if rc.ID > 0 {
+						rel = append(rel, fmt.Sprintf("#%d", rc.ID))
+					}
+				}
+				if len(rel) > 0 {
+					subs = append(subs, "連動："+strings.Join(rel, "、"))
+				}
+			}
+			items = append(items, render.BlockItem{
+				Badge: fmt.Sprintf("第 %d 條", i+1),
+				Lines: lines,
+				Sub:   strings.Join(subs, " ｜ "),
+			})
+		}
+		if len(cv.TeamSkills) > limit {
+			items = append(items, render.BlockItem{
+				Sub: fmt.Sprintf("※ 另含 %d 條隊伍技（可用 CLI/MCP 查全文）", len(cv.TeamSkills)-limit),
+			})
+		}
+		spec.Blocks = append(spec.Blocks, render.Block{
+			Tag:   "隊伍技",
+			Title: "隊伍技能",
+			Meta:  fmt.Sprintf("%d 條", len(cv.TeamSkills)),
+			Tone:  "team",
+			Items: items,
+			Span:  2,
 		})
 	}
-	if cv.LeaderSkill != nil {
-		lines := make([]string, 0, 2)
-		if cd := cdText(cv.LeaderSkill.MaxCD, cv.LeaderSkill.MinCD, cv.LeaderSkill.MaxEP, cv.LeaderSkill.MinEP); cd != "" {
-			lines = append(lines, cd)
-		}
-		lines = append(lines, cv.LeaderSkill.Effect)
-		spec.Sections = append(spec.Sections, render.Section{
-			Title: "隊長技：" + cv.LeaderSkill.Name, Lines: lines, MaxLines: 10,
-		})
-	}
+
+	// 昇華效果
 	if c.Refine != "" {
 		var rows []struct {
 			Level  int             `json:"level"`
@@ -148,15 +227,24 @@ func (a *API) buildCardSpec(cv *CardView) render.CardSpec {
 				lines = append(lines, line)
 			}
 			if len(lines) > 0 {
-				spec.Sections = append(spec.Sections, render.Section{Title: "昇華", Lines: lines, MaxLines: 12})
+				spec.Blocks = append(spec.Blocks, render.Block{
+					Tag:      "昇華",
+					Title:    "昇華強化",
+					Meta:     fmt.Sprintf("%d 階", len(lines)),
+					Tone:     "refine",
+					Lines:    lines,
+					Span:     2,
+					MaxLines: 12,
+				})
 			}
 		}
 	}
+
 	spec.Chips = capStrings(cv.TagNames, 18)
 	return spec
 }
 
-func (a *API) countersLines(s model.Skill) []string {
+func (a *API) counterBlocks(s model.Skill) []render.Block {
 	candidate := strings.TrimSpace(s.Family)
 	if candidate == "" {
 		candidate = s.Name
@@ -165,7 +253,8 @@ func (a *API) countersLines(s model.Skill) []string {
 	if err != nil {
 		return nil
 	}
-	var lines []string
+	var hardItems []render.BlockItem
+	var softLines []string
 	for _, m := range cv.Matches {
 		if m.Tag.Kind != "enemy" {
 			continue
@@ -173,21 +262,70 @@ func (a *API) countersLines(s model.Skill) []string {
 		for _, ctr := range m.Tag.Counters {
 			switch ctr.Type {
 			case "card_tag":
+				if len(hardItems) >= 6 {
+					continue
+				}
 				note := ctr.Note
 				if note == "" {
 					note = ctr.Value
 				}
-				lines = append(lines, "硬解："+note)
+				var sampleText string
+				if cards := m.CounterCards[ctr.Value]; len(cards) > 0 {
+					sorted := append([]CardMini(nil), cards...)
+					sort.Slice(sorted, func(i, j int) bool { return sorted[i].ID > sorted[j].ID })
+					limit := len(sorted)
+					if limit > 3 {
+						limit = 3
+					}
+					parts := make([]string, 0, limit)
+					for i := 0; i < limit; i++ {
+						parts = append(parts, fmt.Sprintf("#%d %s", sorted[i].ID, sorted[i].Name))
+					}
+					sampleText = "代表卡：" + strings.Join(parts, "、")
+				}
+				hardItems = append(hardItems, render.BlockItem{
+					Badge:   "硬解",
+					Heading: note,
+					Sub:     sampleText,
+				})
 			case "strategy":
-				lines = append(lines, "軟解："+ctr.Value)
-			}
-			if len(lines) >= 8 {
-				return lines
+				if len(softLines) >= 6 {
+					continue
+				}
+				for _, ln := range render.ReflowSkillText(ctr.Value) {
+					softLines = append(softLines, "・"+ln)
+				}
 			}
 		}
 		break // 只取第一個敵技家族
 	}
-	return lines
+
+	span := 2
+	if len(hardItems) > 0 && len(softLines) > 0 {
+		span = 1
+	}
+	var blocks []render.Block
+	if len(hardItems) > 0 {
+		blocks = append(blocks, render.Block{
+			Tag:   "硬解",
+			Title: "破盾對策卡標籤",
+			Meta:  fmt.Sprintf("%d 類", len(hardItems)),
+			Tone:  "hard",
+			Items: hardItems,
+			Span:  span,
+		})
+	}
+	if len(softLines) > 0 {
+		blocks = append(blocks, render.Block{
+			Tag:   "軟解",
+			Title: "走位／通關策略",
+			Meta:  fmt.Sprintf("%d 條", len(softLines)),
+			Tone:  "soft",
+			Lines: softLines,
+			Span:  span,
+		})
+	}
+	return blocks
 }
 
 func (a *API) buildEnemySpec(sv *SkillView) render.CardSpec {
@@ -196,37 +334,59 @@ func (a *API) buildEnemySpec(sv *SkillView) render.CardSpec {
 	if name == "" {
 		name = s.Name
 	}
-	subParts := make([]string, 0, 3)
+	badges := make([]render.Badge, 0, 4)
 	if s.SrcID != "" {
-		subParts = append(subParts, "ES"+s.SrcID)
+		badges = append(badges, render.Badge{Text: "ES" + s.SrcID, Tone: "muted", Mono: true})
 	} else {
-		subParts = append(subParts, "名稱式敵技")
+		badges = append(badges, render.Badge{Text: "名稱式敵技", Tone: "muted"})
 	}
 	if fam := parser.NormalizeWikiText(strings.TrimSpace(s.Family)); fam != "" {
-		subParts = append(subParts, "家族："+fam)
+		badges = append(badges, render.Badge{Text: "家族：" + fam, Tone: "soft"})
 	}
+	if slugs := parser.DetectFamilies(s.Name, s.Family, s.Effect); len(slugs) > 0 {
+		if f, ok := parser.FamilyBySlug(slugs[0]); ok && f.Name != "" {
+			badges = append(badges, render.Badge{Text: f.Name, Tone: "danger"})
+		}
+	}
+
 	spec := render.CardSpec{
-		Kind:     "enemy",
-		ID:       "ES" + s.SrcID,
-		Name:     name,
-		Subtitle: strings.Join(subParts, " · "),
-		Icon:     "敵",
+		Kind:   "enemy",
+		ID:     "ES" + s.SrcID,
+		Name:   name,
+		Icon:   "敵技",
+		Badges: badges,
 	}
 	if s.Effect != "" {
-		spec.Sections = append(spec.Sections, render.Section{
-			Title: "效果", Lines: []string{s.Effect}, MaxLines: 14,
+		eff := parser.NormalizeWikiText(s.Effect)
+		lines := render.ReflowSkillText(eff)
+		if len(lines) == 0 {
+			lines = []string{s.Effect}
+		}
+		spec.Blocks = append(spec.Blocks, render.Block{
+			Tag:      "效果",
+			Title:    "敵技效果",
+			Tone:     "danger",
+			Lines:    lines,
+			Span:     2,
+			MaxLines: 14,
 		})
 	}
 	if s.Detail != "" {
-		spec.Sections = append(spec.Sections, render.Section{
-			Title: "詳細說明", Lines: []string{s.Detail}, MaxLines: 10, Muted: true,
+		det := parser.NormalizeWikiText(s.Detail)
+		lines := render.ReflowSkillText(det)
+		if len(lines) == 0 {
+			lines = []string{s.Detail}
+		}
+		spec.Blocks = append(spec.Blocks, render.Block{
+			Tag:      "說明",
+			Title:    "機制補充",
+			Tone:     "muted",
+			Lines:    lines,
+			Span:     2,
+			MaxLines: 10,
 		})
 	}
-	if lines := a.countersLines(s); len(lines) > 0 {
-		spec.Sections = append(spec.Sections, render.Section{
-			Title: "解盾對策", Lines: lines, MaxLines: 10,
-		})
-	}
+	spec.Blocks = append(spec.Blocks, a.counterBlocks(s)...)
 	spec.Chips = displayChips(capStrings(sv.TagNames, 18))
 	return spec
 }
@@ -423,87 +583,199 @@ func (a *API) parseStageExtras(raw string) (achievements, rewards []string) {
 	return achievements, rewards
 }
 
-// buildStageSpec 把关卡詳情組成圖卡內容（逐波敵人、敵技、限制、成就與獎勵）。
+// classifyEnemySkillTier 依敵技效果關鍵詞回傳視覺威脅等級（critical / shield / hazard / normal）。
+func classifyEnemySkillTier(name string) string {
+	switch {
+	case strings.Contains(name, "先攻"),
+		strings.Contains(name, "突擊"),
+		strings.Contains(name, "即死"),
+		strings.Contains(name, "必殺"),
+		strings.Contains(name, "滅襲"),
+		strings.Contains(name, "自爆"),
+		strings.Contains(name, "血量越低"),
+		strings.Contains(name, "無法控制"),
+		strings.Contains(name, "無視減傷"),
+		strings.Contains(name, "無視意志"),
+		strings.Contains(name, "連擊追打"),
+		strings.Contains(name, "追打"),
+		strings.Contains(name, "反彈"),
+		strings.Contains(name, "反擊"),
+		strings.Contains(name, "中毒"),
+		strings.Contains(name, "毒害"),
+		strings.Contains(name, "燃燒"),
+		strings.Contains(name, "扣血"):
+		return "critical"
+	case strings.Contains(name, "盾"),
+		strings.Contains(name, "Combo"),
+		strings.Contains(name, "首消"),
+		strings.Contains(name, "攻前"),
+		strings.Contains(name, "減傷"),
+		strings.Contains(name, "強化"),
+		strings.Contains(name, "迴避"),
+		strings.Contains(name, "敵轉"),
+		strings.Contains(name, "固防"),
+		strings.Contains(name, "防禦"),
+		strings.Contains(name, "零化"),
+		strings.Contains(name, "能力繼承"),
+		strings.Contains(name, "越攻越強"),
+		strings.Contains(name, "癒攻"):
+		return "shield"
+	case strings.Contains(name, "風化"),
+		strings.Contains(name, "冰凍"),
+		strings.Contains(name, "凍結"),
+		strings.Contains(name, "冰封"),
+		strings.Contains(name, "石化"),
+		strings.Contains(name, "電擊"),
+		strings.Contains(name, "粘腐"),
+		strings.Contains(name, "隱藏"),
+		strings.Contains(name, "黑白"),
+		strings.Contains(name, "弱化"),
+		strings.Contains(name, "問號"),
+		strings.Contains(name, "腐蝕"),
+		strings.Contains(name, "鎖定"),
+		strings.Contains(name, "爆破"),
+		strings.Contains(name, "禁消"),
+		strings.Contains(name, "轉珠減"),
+		strings.Contains(name, "減秒"),
+		strings.Contains(name, "回復力變0"),
+		strings.Contains(name, "回復顛倒"),
+		strings.Contains(name, "印記"),
+		strings.Contains(name, "轉珠技無效"),
+		strings.Contains(name, "扣除"),
+		strings.Contains(name, "重置"):
+		return "hazard"
+	default:
+		return "normal"
+	}
+}
+
+// buildStageSpec 把關卡詳情組成結構化圖卡內容（屬性層徽章、體力／層數／EXP、波次卡片、成就與獎勵）。
 func (a *API) buildStageSpec(sv StageView) render.CardSpec {
 	st := sv.Stage
-	parts := make([]string, 0, 5)
+	idStr := fmt.Sprintf("ST-%d", st.ID)
+	badges := []render.Badge{{Text: idStr, Tone: "muted", Mono: true}}
 	if st.Category != "" {
-		parts = append(parts, st.Category)
+		tone := ""
+		if strings.Contains(st.Category, "地獄") || strings.Contains(st.Category, "夢魘") || strings.Contains(st.Category, "災厄") {
+			tone = "danger"
+		}
+		badges = append(badges, render.Badge{Text: st.Category, Tone: tone})
 	}
-	if st.Stamina > 0 {
-		parts = append(parts, fmt.Sprintf("體力 %d", st.Stamina))
-	}
-	if st.Battles > 0 {
-		parts = append(parts, fmt.Sprintf("%d 層", st.Battles))
-	}
-	if st.Exp > 0 {
-		parts = append(parts, fmt.Sprintf("EXP %d", st.Exp))
+	if st.Attr != "" {
+		badges = append(badges, render.Badge{Text: st.Attr, Tone: "attr"})
 	}
 	if st.Series != "" {
 		if s := parser.NormalizeWikiText(st.Series); s != "" {
-			parts = append(parts, s)
+			badges = append(badges, render.Badge{Text: s, Tone: "muted"})
 		}
 	}
+
 	name := parser.NormalizeWikiText(st.Name)
 	if name == "" {
 		name = st.Name
 	}
 	spec := render.CardSpec{
-		Kind:     "stage",
-		ID:       fmt.Sprintf("ST-%d", st.ID),
-		Name:     name,
-		Subtitle: strings.Join(parts, " · "),
-		Attr:     st.Attr,
-		Icon:     "關",
+		Kind:   "stage",
+		ID:     idStr,
+		Name:   name,
+		Attr:   st.Attr,
+		Icon:   "關卡",
+		Badges: badges,
 	}
 	if st.Stamina > 0 {
 		spec.Stats = append(spec.Stats, render.Stat{Label: "體力", Value: strconv.Itoa(st.Stamina)})
 	}
 	if st.Battles > 0 {
-		spec.Stats = append(spec.Stats, render.Stat{Label: "層數", Value: strconv.Itoa(st.Battles)})
+		battleStat := render.Stat{Label: "層數", Value: strconv.Itoa(st.Battles)}
+		if len(sv.Waves) > 0 && len(sv.Waves) != st.Battles {
+			battleStat.Sub = fmt.Sprintf("含雙血／亂入共 %d 敵", len(sv.Waves))
+		}
+		spec.Stats = append(spec.Stats, battleStat)
 	}
 	if st.Exp > 0 {
 		spec.Stats = append(spec.Stats, render.Stat{Label: "EXP", Value: commaNum(strconv.Itoa(st.Exp))})
 	}
-	if st.LimitText != "" {
-		spec.Sections = append(spec.Sections, render.Section{
-			Title: "入場限制", Lines: []string{parser.NormalizeWikiText(st.LimitText)}, MaxLines: 4, Muted: true,
-		})
+	if strings.TrimSpace(st.LimitText) != "" {
+		spec.Alert = "入場限制：" + parser.NormalizeWikiText(st.LimitText)
+	}
+
+	lastIdx := 0
+	for _, w := range sv.Waves {
+		if w.Idx > lastIdx {
+			lastIdx = w.Idx
+		}
 	}
 	for _, w := range sv.Waves {
-		title := fmt.Sprintf("第 %d 波", w.Idx)
-		if len(w.Flags) > 0 {
-			title += "（" + strings.Join(w.Flags, "、") + "）"
+		eName := parser.NormalizeWikiText(strings.TrimSpace(w.EnemyName))
+		if eName == "" {
+			eName = "未知敵人"
 		}
-		lines := []string{waveLine(w)}
-		for i, n := range w.ESNames {
-			name := parser.NormalizeWikiText(strings.TrimSpace(n))
-			if name == "" && i < len(w.ESIDs) && strings.TrimSpace(w.ESIDs[i]) != "" {
-				name = "ES" + strings.TrimSpace(w.ESIDs[i]) + "（名稱未解析）"
+		wAttr := strings.TrimSpace(w.Attr)
+		if wAttr == "" {
+			wAttr = strings.TrimSpace(w.CardAttr)
+		}
+		var skills []render.EnemySkillTag
+		for i, rawName := range w.ESNames {
+			normName := parser.NormalizeWikiText(strings.TrimSpace(rawName))
+			if normName == "" && i < len(w.ESIDs) && strings.TrimSpace(w.ESIDs[i]) != "" {
+				skills = append(skills, render.EnemySkillTag{
+					Name: "ES" + strings.TrimSpace(w.ESIDs[i]) + "（名稱未解析）",
+					Tier: "normal",
+				})
+				continue
 			}
-			if name != "" {
-				lines = append(lines, "敵技："+name)
+			if normName == "" {
+				continue
+			}
+			for _, part := range strings.Split(normName, " ‧ ") {
+				part = strings.TrimSpace(part)
+				if part == "" {
+					continue
+				}
+				skills = append(skills, render.EnemySkillTag{
+					Name: part,
+					Tier: classifyEnemySkillTier(part),
+				})
 			}
 		}
-		if w.Note != "" {
-			lines = append(lines, "備註："+parser.NormalizeWikiText(w.Note))
+
+		isBoss := lastIdx > 0 && w.Idx == lastIdx
+		for _, fl := range w.Flags {
+			if strings.Contains(fl, "BOSS") || strings.Contains(fl, "王關") {
+				isBoss = true
+			}
 		}
-		spec.Sections = append(spec.Sections, render.Section{
-			Title: title, Lines: lines, MaxLines: 12,
+		spec.Waves = append(spec.Waves, render.WaveBlock{
+			Label:     fmt.Sprintf("W%d", w.Idx),
+			CardID:    w.CardID,
+			EnemyName: eName,
+			Attr:      wAttr,
+			HP:        commaNum(strings.TrimSpace(w.HP)),
+			ATK:       commaNum(strings.TrimSpace(w.Damage)),
+			DEF:       commaNum(strings.TrimSpace(w.Def)),
+			CD:        strings.TrimSpace(w.CD),
+			Note:      parser.NormalizeWikiText(strings.TrimSpace(w.Note)),
+			Flags:     w.Flags,
+			IsBoss:    isBoss,
+			Skills:    skills,
 		})
 	}
+
 	achievements, rewards := a.parseStageExtras(st.Rewards)
 	if len(achievements) > 0 {
 		for i, ln := range achievements {
 			achievements[i] = "・" + ln
 		}
-		spec.Sections = append(spec.Sections, render.Section{
-			Title: "關卡成就", Lines: achievements, MaxLines: 8, Muted: true,
+		spec.Extras = append(spec.Extras, render.ExtraList{
+			Tag: "成就", Title: "關卡成就", Tone: "muted", Items: achievements,
 		})
 	}
 	if len(rewards) > 0 {
-		spec.Sections = append(spec.Sections, render.Section{
-			Title: "通關獎勵", Lines: rewards, MaxLines: 6,
+		for i, ln := range rewards {
+			rewards[i] = "・" + ln
+		}
+		spec.Extras = append(spec.Extras, render.ExtraList{
+			Tag: "獎勵", Title: "通關獎勵", Tone: "soft", Items: rewards,
 		})
 	}
 	return spec
@@ -567,6 +839,50 @@ func stagePortraitCardID(sv StageView) int {
 		}
 	}
 	return 0
+}
+
+// stageWavePortraits 並發取得關卡各波次敵人的不重複縮圖 data URI，
+// 復用已取得的 BOSS 代表圖避免重複抓取或寫檔。
+func (a *API) stageWavePortraits(sv StageView, outDir string, force bool, bossID int, bossURI string) map[int]string {
+	if a.Portrait == nil {
+		return nil
+	}
+	unique := make([]int, 0, len(sv.Waves))
+	seen := make(map[int]bool, len(sv.Waves))
+	out := make(map[int]string, len(sv.Waves))
+	if bossID > 0 && bossURI != "" {
+		out[bossID] = bossURI
+		seen[bossID] = true
+	}
+	for _, w := range sv.Waves {
+		if w.CardID <= 0 || seen[w.CardID] {
+			continue
+		}
+		seen[w.CardID] = true
+		unique = append(unique, w.CardID)
+	}
+	if len(unique) == 0 {
+		return out
+	}
+
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, 4)
+	for _, cid := range unique {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			if uri, ok := a.portraitDataURI(id, outDir, force); ok {
+				mu.Lock()
+				out[id] = uri
+				mu.Unlock()
+			}
+		}(cid)
+	}
+	wg.Wait()
+	return out
 }
 
 // enemyFileBase 產生敵技檔名：數字 SrcID 保留可讀前綴，並加上名稱雜湊避免
@@ -660,11 +976,16 @@ func (a *API) Render(kind, key string, opt RenderOptions) (*RenderResult, error)
 		}
 		spec = a.buildStageSpec(best)
 		if withImage {
-			if boss := stagePortraitCardID(best); boss > 0 {
+			boss := stagePortraitCardID(best)
+			if boss > 0 {
 				if uri, ok := a.portraitDataURI(boss, outDir, force); ok {
 					spec.Portrait = uri
 					portrait = true
 				}
+			}
+			if wavePortraits := a.stageWavePortraits(best, outDir, force, boss, spec.Portrait); len(wavePortraits) > 0 {
+				spec.WavePortraits = wavePortraits
+				portrait = true
 			}
 		}
 		fileBase = fmt.Sprintf("stage-%d", best.Stage.ID)

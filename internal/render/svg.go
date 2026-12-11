@@ -1,423 +1,545 @@
-// Package render 以資料庫內容確定性渲染攻略圖卡（SVG）。
-// 同一份資料與版本必定產生相同位元組，便於以雜湊做版本控管。
+// Package render 產生確定性、自我包含的圖卡 SVG（角色卡／敵技／關卡），供 CLI / MCP / Web 共用。
 package render
 
 import (
 	"fmt"
-	"html"
 	"strings"
 )
 
-// Stat 是圖卡上的一格數值（例如 HP / ATK / REC）。
+// Stat 是頁首下方數值列中的單一指標方塊。
 type Stat struct {
-	Label string
-	Value string
+	Label string // e.g. "HP"、"體力"
+	Value string // e.g. "4,251"
+	Sub   string // e.g. "Lv.1 2,140"（選填）
 }
 
-// Section 是圖卡的一段文字區塊；Lines 會依寬度自動換行。
+// Badge 是頁首標籤列中的單枚結構徽章。
+type Badge struct {
+	Text string
+	Tone string // "" | "attr" | "accent" | "hard" | "soft" | "danger" | "muted"
+	Mono bool
+}
+
+// BlockItem 是複合卡片區塊（如隊伍技多條、硬解標籤附範例卡）中的單筆項目。
+type BlockItem struct {
+	Badge   string   // 小標籤（如「無條件」「無視固定連擊盾」）
+	Heading string   // 項目小標（選填）
+	Meta    string   // 右側補充（如「條件」）
+	Lines   []string // 內文行（已依語意分段）
+	Sub     string   // 灰色附註行（如範例卡／連動角色）
+}
+
+// Block 是結構化的資訊卡片區塊；Span==2 佔滿整列，Span==1 與相鄰區塊並排成雙欄。
+type Block struct {
+	Tag      string // 左側分類小標籤（主動／隊長／隊伍技／硬解／策略…）
+	Title    string // 區塊標題（如技能名稱）
+	Meta     string // 右側等寬膠囊（如 "CD 6"、"1 條"）
+	Tone     string // "" | "accent" | "leader" | "team" | "refine" | "hard" | "soft" | "danger" | "muted"
+	Lines    []string
+	Items    []BlockItem
+	Span     int // 1 = 半寬（410px）、2 或 0 = 全寬（836px）
+	MaxLines int // 0 = 不截斷
+}
+
+// EnemySkillTag 是關卡單一波次內的一條敵技，附帶視覺威脅分級。
+type EnemySkillTag struct {
+	Name string
+	Tier string // "critical" | "shield" | "hazard" | "normal"
+}
+
+// WaveBlock 描述關卡中的單一波次敵人資料列。
+type WaveBlock struct {
+	Label     string // "W1"、"W7-1"、"BOSS"
+	CardID    int    // 敵人對應卡片 ID（用於查找縮圖）
+	EnemyName string
+	Attr      string // "水" | "火" | "木" | "光" | "暗"
+	HP        string
+	ATK       string
+	DEF       string
+	CD        string
+	Note      string // 額外備註（雙血／首消等）
+	Flags     []string
+	IsBoss    bool
+	Skills    []EnemySkillTag
+}
+
+// ExtraList 是關卡底部並排清單（關卡成就／通關獎勵）。
+type ExtraList struct {
+	Tag   string
+	Title string
+	Tone  string
+	Items []string
+}
+
+// Section 保留給簡易呼叫端使用；內部會自動轉成 Block 排版。
 type Section struct {
 	Title    string
 	Lines    []string
-	MaxLines int  // 0 = 不限；超過時以「…」收尾
-	Muted    bool // 以次要色顯示
+	MaxLines int
+	Muted    bool
 }
 
-// CardSpec 是渲染一張攻略圖卡所需的全部內容。
+// CardSpec 是渲染器的純資料契約（確定性，不依賴 I/O 或系統時間）。
 type CardSpec struct {
-	Kind     string // card | enemy | stage
-	ID       string // 例如 #001、ES909
-	Name     string
-	Subtitle string
-	Attr     string // 水/火/木/光/暗/無，決定主色
-	Icon     string // 圓形圖示內的短字（屬性字或 ES）
-	Portrait string // 選填：角色圖 data URI（有值時以圖取代圓形圖示）
-	Stats    []Stat
-	Sections []Section
-	Chips    []string
-	Footer   string
+	Kind     string // "card" | "enemy" | "stage"
+	ID       string // 圖卡編號或短雜湊
+	Name     string // 主標題
+	Subtitle string // 若未提供 Badges，做為純文字副標
+	Attr     string // "水" | "火" | "木" | "光" | "暗" | ""
+	Icon     string // 無圖時的幾何徽章文字（1-4 字元）
+	Portrait string // 若非空，嵌入為 base64 SVG/data URI 頭像
+
+	Badges        []Badge
+	Stats         []Stat
+	Alert         string // 重要警語／入場限制條
+	Blocks        []Block
+	Waves         []WaveBlock
+	WavePortraits map[int]string // 波次敵人 CardID -> base64 data URI 縮圖
+	Extras        []ExtraList
+	Sections      []Section // 舊格式兼容（Blocks 為空時採用）
+	Chips         []string
+	Footer        string
 }
 
-const (
-	canvasW   = 900
-	padding   = 40
-	contentW  = canvasW - 2*padding
-	lineSize  = 17
-	lineH     = 26
-	chipSize  = 13
-	chipH     = 30
-	chipGap   = 8
-	fontStack = "'Noto Sans TC','Microsoft JhengHei','PingFang TC','Heiti TC',sans-serif"
-)
-
-func attrColor(attr string) string {
-	switch strings.TrimSpace(attr) {
-	case "水":
-		return "#3aa0ff"
-	case "火":
-		return "#ff5a4d"
-	case "木":
-		return "#46c46a"
-	case "光":
-		return "#f5c542"
-	case "暗":
-		return "#a06bff"
-	default:
-		return "#8b97a8"
-	}
-}
-
-// runeEm 估算字元寬度（em）：ASCII 約 0.55、空白 0.33、CJK 全形 1.0。
-func runeEm(r rune) float64 {
-	switch {
-	case r == ' ':
-		return 0.33
-	case r < 128:
-		return 0.55
-	default:
-		return 1.0
-	}
-}
-
-func textEm(s string) float64 {
-	var w float64
-	for _, r := range s {
-		w += runeEm(r)
-	}
-	return w
-}
-
-// wrapText 依可用寬度（em 為單位）將文字折行；CJK 可逐字斷，ASCII 以詞為單位。
-func wrapText(s string, maxEm float64) []string {
-	var out []string
-	for _, para := range strings.Split(strings.ReplaceAll(s, "\r", ""), "\n") {
-		para = strings.TrimSpace(para)
-		if para == "" {
-			if len(out) > 0 {
-				out = append(out, "")
-			}
-			continue
-		}
-		var cur strings.Builder
-		curW := 0.0
-		flush := func() {
-			line := strings.TrimRight(cur.String(), " ")
-			if line != "" {
-				out = append(out, line)
-			}
-			cur.Reset()
-			curW = 0
-		}
-		put := func(tok string, w float64) {
-			if curW+w > maxEm && cur.Len() > 0 {
-				flush()
-			}
-			if w > maxEm { // 超長 ASCII 詞：硬切
-				for _, r := range tok {
-					rw := runeEm(r)
-					if curW+rw > maxEm && cur.Len() > 0 {
-						flush()
-					}
-					cur.WriteRune(r)
-					curW += rw
-				}
-				return
-			}
-			cur.WriteString(tok)
-			curW += w
-		}
-		word := strings.Builder{}
-		wordW := 0.0
-		flushWord := func() {
-			if word.Len() > 0 {
-				put(word.String(), wordW)
-				word.Reset()
-				wordW = 0
-			}
-		}
-		for _, r := range para {
-			if r < 128 && r != ' ' {
-				word.WriteRune(r)
-				wordW += runeEm(r)
-				continue
-			}
-			flushWord()
-			if r == ' ' {
-				put(" ", runeEm(r))
-			} else {
-				put(string(r), runeEm(r))
-			}
-		}
-		flushWord()
-		flush()
-	}
-	return out
-}
-
-// truncateLines 套用 MaxLines，超過時以省略號收尾。
-func truncateLines(lines []string, max int) []string {
-	if max <= 0 || len(lines) <= max {
-		return lines
-	}
-	out := append([]string{}, lines[:max]...)
-	last := out[len(out)-1]
-	if strings.HasSuffix(last, "…") {
-		return out
-	}
-	if len(last) > 0 && !strings.HasSuffix(last, " ") {
-		last += "…"
-	}
-	out[len(out)-1] = last
-	return out
-}
-
-type chipRow struct {
-	items []string
-	width float64
-}
-
-// layoutChips 將標籤排成列，回傳每列的標籤與寬度（px）。
-func layoutChips(chips []string) []chipRow {
-	var rows []chipRow
-	var cur chipRow
-	for _, c := range chips {
-		c = strings.TrimSpace(c)
-		if c == "" {
-			continue
-		}
-		w := textEm(c)*chipSize + 24
-		if cur.width > 0 && cur.width+chipGap+w > contentW {
-			rows = append(rows, cur)
-			cur = chipRow{}
-		}
-		if cur.width > 0 {
-			cur.width += chipGap
-		}
-		cur.items = append(cur.items, c)
-		cur.width += w
-	}
-	if len(cur.items) > 0 {
-		rows = append(rows, cur)
-	}
-	return rows
-}
-
-func esc(s string) string { return html.EscapeString(s) }
-
-// clipID 將圖卡 ID 轉成合法的 SVG id 片段（避免同一頁多張圖的 clipPath 撞名）。
-func clipID(s string) string {
-	var b strings.Builder
-	for _, r := range s {
-		switch {
-		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '-':
-			b.WriteRune(r)
-		}
-	}
-	if b.Len() == 0 {
-		return "p"
-	}
-	return b.String()
-}
-
-// fitAttrs 在文字預估寬度超過可用寬度時，回傳壓縮用的 SVG 屬性（textLength）。
-func fitAttrs(s string, size, avail float64) string {
-	if s == "" || avail <= 0 {
-		return ""
-	}
-	if textEm(s)*size <= avail {
-		return ""
-	}
-	return fmt.Sprintf(` textLength="%.0f" lengthAdjust="spacingAndGlyphs"`, avail)
-}
-
-// SVG 將 spec 渲染成完整的 SVG 字串（不含 XML 宣告，可直接內嵌 HTML）。
+// SVG 回傳自我包含的確定性 SVG 字串（透明度外緣圓角卡片）。
 func SVG(spec CardSpec) string {
-	s, _, _ := svg(spec, false)
+	s, _, _ := SVGSize(spec)
 	return s
 }
 
-// SVGSize 回傳 SVG 字串與畫布尺寸（寬、高），供轉檔時指定視窗大小。
-func SVGSize(spec CardSpec) (string, int, int) {
-	return svg(spec, false)
-}
-
-// SVGOpaque 產生 PNG 轉檔用的版本：整張畫布先鋪滿深色底，
-// 避免圓角外的區域在瀏覽器截圖時露出白邊。
+// SVGOpaque 回傳鋪滿 #09090b 不透明底色的 SVG 與尺寸（PNG 光柵化使用）。
 func SVGOpaque(spec CardSpec) (string, int, int) {
-	return svg(spec, true)
+	return renderSVG(spec, true)
 }
 
-func svg(spec CardSpec, opaque bool) (string, int, int) {
-	accent := attrColor(spec.Attr)
+// SVGSize 回傳自我包含的確定性 SVG 與畫布寬高（px）。
+func SVGSize(spec CardSpec) (string, int, int) {
+	return renderSVG(spec, false)
+}
 
-	// 先換行，據此計算總高度。
-	type secLayout struct {
-		section Section
-		lines   []string
+func renderSVG(spec CardSpec, opaque bool) (string, int, int) {
+	attr := attrPalette(spec.Attr)
+	var body strings.Builder
+
+	y := 26.0
+	// 1. 頁首區（88x88 頭像／幾何徽章 + 標題 + 結構徽章列）
+	y = renderHeader(&body, spec, attr, y)
+
+	// 2. 數值條（三圍或關卡體力／層數／EXP）
+	if len(spec.Stats) > 0 {
+		y += 18
+		y = renderStatBoxes(&body, spec.Stats, attr, y)
 	}
-	var sections []secLayout
-	for _, sec := range spec.Sections {
-		var lines []string
-		for _, ln := range sec.Lines {
-			lines = append(lines, wrapText(ln, float64(contentW)/lineSize)...)
+
+	// 3. 警語／入場限制條
+	if strings.TrimSpace(spec.Alert) != "" {
+		y += 14
+		y = renderAlertBar(&body, spec.Alert, y)
+	}
+
+	// 4. 結構化區塊（技能／隊伍技／昇華／敵技效果／硬軟解）
+	blocks := spec.Blocks
+	if len(blocks) == 0 && len(spec.Sections) > 0 {
+		blocks = sectionsToBlocks(spec.Sections)
+	}
+	if len(blocks) > 0 {
+		y += 18
+		placed, endY := layoutBlocks(blocks, y)
+		for _, pb := range placed {
+			renderBlockCard(&body, pb.pb, pb.x, pb.y, attr)
 		}
-		lines = truncateLines(lines, sec.MaxLines)
-		if sec.Title == "" && len(lines) == 0 {
+		y = endY
+	}
+
+	// 5. 關卡波次卡片列表
+	if len(spec.Waves) > 0 {
+		y += 20
+		y = renderWavesSection(&body, spec.Waves, clipID(spec.ID), spec.WavePortraits, attr, y)
+	}
+
+	// 6. 關卡成就／獎勵雙欄清單
+	if len(spec.Extras) > 0 {
+		y += 16
+		y = renderExtrasGrid(&body, spec.Extras, y, attr)
+	}
+
+	// 7. 標籤區（技能標籤／敵技分類）
+	if len(spec.Chips) > 0 {
+		y += 16
+		y = renderChipsSection(&body, spec, attr, y)
+	}
+
+	// 8. 頁尾來源標註
+	y += 22
+	if strings.TrimSpace(spec.Footer) != "" {
+		fmt.Fprintf(&body, `<line x1="%d" y1="%.1f" x2="%d" y2="%.1f" stroke="%s"/>`,
+			padding, y-12, canvasW-padding, y-12, colLine)
+		fa := fitAttrs(spec.Footer, 11.5, float64(contentW))
+		fmt.Fprintf(&body, `<text x="%d" y="%.1f" font-family="%s" font-size="11.5" fill="%s"%s>%s</text>`,
+			padding, y+6, monoStack, colDim, fa, esc(spec.Footer))
+		y += 18
+	}
+
+	totalH := int(y + 12)
+	if totalH < 220 {
+		totalH = 220
+	}
+
+	var out strings.Builder
+	fmt.Fprintf(&out, `<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d" viewBox="0 0 %d %d">`,
+		canvasW, totalH, canvasW, totalH)
+	out.WriteString(`<defs>`)
+	fmt.Fprintf(&out, `<clipPath id="portrait-%s"><rect x="%d" y="26" width="88" height="88" rx="16"/></clipPath>`,
+		clipID(spec.ID), padding)
+	if len(spec.WavePortraits) > 0 {
+		out.WriteString(`<clipPath id="wthumb-clip"><rect x="0" y="0" width="66" height="66" rx="10"/></clipPath>`)
+		// 依 CardID 排序定義共用縮圖符號，避免雙血／重複敵人多次嵌入 base64 資料
+		ids := sortedIntKeys(spec.WavePortraits)
+		for _, id := range ids {
+			if uri := spec.WavePortraits[id]; uri != "" {
+				fmt.Fprintf(&out, `<g id="wimg-%s-%d"><image x="0" y="0" width="66" height="66" href="%s" clip-path="url(#wthumb-clip)" preserveAspectRatio="xMidYMid slice"/></g>`,
+					clipID(spec.ID), id, esc(uri))
+			}
+		}
+	}
+	out.WriteString(`</defs>`)
+	fmt.Fprintf(&out, `<style>text{font-family:%s}</style>`, fontStack)
+
+	if opaque {
+		fmt.Fprintf(&out, `<rect width="%d" height="%d" fill="%s"/>`, canvasW, totalH, colBackdrop)
+	}
+	fmt.Fprintf(&out, `<rect x="1" y="1" width="%d" height="%d" rx="18" fill="%s" stroke="%s" stroke-width="1.5"/>`,
+		canvasW-2, totalH-2, colCanvas, colCanvasLine)
+
+	out.WriteString(body.String())
+	out.WriteString(`</svg>`)
+	return out.String(), canvasW, totalH
+}
+
+func renderHeader(b *strings.Builder, spec CardSpec, attr attrTheme, y0 float64) float64 {
+	const (
+		emblemSz = 88.0
+		textX    = float64(padding) + emblemSz + 20.0 // 140
+		textW    = float64(canvasW-padding) - textX   // 728
+	)
+
+	// 左側頭像或幾何圖徽
+	if spec.Portrait != "" {
+		fmt.Fprintf(b, `<rect x="%d" y="%.0f" width="88" height="88" rx="16" fill="%s" stroke="%s" stroke-width="1.5"/>`,
+			padding, y0, colWell, attr.Line)
+		fmt.Fprintf(b, `<image href="%s" x="%d" y="%.0f" width="88" height="88" clip-path="url(#portrait-%s)" preserveAspectRatio="xMidYMid slice"/>`,
+			esc(spec.Portrait), padding, y0, clipID(spec.ID))
+	} else {
+		b.WriteString(renderHeaderEmblem(padding, y0, spec, attr))
+	}
+
+	// 右上角圖卡種類標記（CHARACTER / ENEMY / STAGE）
+	kindLabel := kindBadgeText(spec.Kind)
+	rightEdge := float64(canvasW - padding)
+	if kindLabel != "" {
+		kw := textEm(kindLabel)*11 + 18
+		kx := rightEdge - kw
+		fmt.Fprintf(b, `<rect x="%.1f" y="%.1f" width="%.1f" height="22" rx="6" fill="%s" stroke="%s"/>`,
+			kx, y0+4, kw, colWell, colLineStrong)
+		fmt.Fprintf(b, `<text x="%.1f" y="%.1f" text-anchor="middle" font-family="%s" font-size="11" font-weight="600" fill="%s">%s</text>`,
+			kx+kw/2, y0+19, monoStack, colMuted, esc(kindLabel))
+		rightEdge = kx - 12
+	}
+
+	// 主標題
+	name := strings.TrimSpace(spec.Name)
+	if name == "" {
+		name = "未命名"
+	}
+	titleAvail := rightEdge - textX
+	ta := fitAttrs(name, 26, titleAvail)
+	fmt.Fprintf(b, `<text x="%.1f" y="%.1f" font-size="26" font-weight="700" fill="%s"%s>%s</text>`,
+		textX, y0+27, colText, ta, esc(name))
+
+	curY := y0 + 40
+	if len(spec.Badges) > 0 {
+		pills := buildHeaderBadges(spec.Badges, attr)
+		pl := layoutPills(pills, textW, 6)
+		if pl.height > 0 {
+			renderPillRows(b, textX, curY, pl, 6)
+			curY += pl.height
+		}
+	} else if strings.TrimSpace(spec.Subtitle) != "" {
+		for _, ln := range wrapText(spec.Subtitle, textW/14.5) {
+			fmt.Fprintf(b, `<text x="%.1f" y="%.1f" font-size="14.5" fill="%s">%s</text>`,
+				textX, curY+14, colMuted, esc(ln))
+			curY += 21
+		}
+	}
+
+	emblemBottom := y0 + emblemSz
+	if curY < emblemBottom {
+		return emblemBottom
+	}
+	return curY
+}
+
+func kindBadgeText(kind string) string {
+	switch kind {
+	case "card":
+		return "角色圖卡"
+	case "enemy":
+		return "敵技圖卡"
+	case "stage":
+		return "關卡攻略"
+	default:
+		return ""
+	}
+}
+
+func buildHeaderBadges(badges []Badge, attr attrTheme) []pillItem {
+	out := make([]pillItem, 0, len(badges))
+	for _, bg := range badges {
+		t := strings.TrimSpace(bg.Text)
+		if t == "" {
 			continue
 		}
-		sections = append(sections, secLayout{section: sec, lines: lines})
+		item := pillItem{
+			Text:   t,
+			Mono:   bg.Mono,
+			FontSz: 12,
+			Height: 24,
+			Radius: 7,
+		}
+		switch bg.Tone {
+		case "attr":
+			ap := attrPalette(t)
+			item.Bg = ap.Soft
+			item.Line = ap.Line
+			item.Color = ap.Ink
+			item.Attr = t
+		case "accent":
+			item.Bg = attr.Soft
+			item.Line = attr.Line
+			item.Color = attr.Ink
+		case "hard":
+			item.Bg = colHardBg
+			item.Line = colHardLine
+			item.Color = colHardText
+		case "soft":
+			item.Bg = colSoftBg
+			item.Line = colSoftLine
+			item.Color = colSoftText
+		case "danger":
+			item.Bg = colCritBg
+			item.Line = colCritLine
+			item.Color = colCritText
+		default:
+			item.Bg = colWell
+			item.Line = colLineStrong
+			item.Color = colBody
+		}
+		out = append(out, item)
 	}
-	chipRows := layoutChips(spec.Chips)
-	footerLines := wrapText(spec.Footer, float64(contentW)/13)
+	return out
+}
 
-	y := float64(padding)
-	headerH := 96.0
-	portrait := strings.TrimSpace(spec.Portrait)
-	if portrait != "" {
-		headerH = 192
+func renderStatBoxes(b *strings.Builder, stats []Stat, attr attrTheme, y0 float64) float64 {
+	n := len(stats)
+	if n == 0 {
+		return y0
 	}
-	y += headerH
-	statsH := 0.0
-	if len(spec.Stats) > 0 {
-		statsH = 64 + 26
-		y += statsH
-	}
-	for _, sl := range sections {
-		y += 10
-		if sl.section.Title != "" {
-			y += 24
+	hasSub := false
+	for _, st := range stats {
+		if strings.TrimSpace(st.Sub) != "" {
+			hasSub = true
+			break
 		}
-		y += float64(len(sl.lines)) * lineH
 	}
-	if len(chipRows) > 0 {
-		y += 16
-		y += float64(len(chipRows))*chipH + float64(len(chipRows)-1)*chipGap
+	boxH := 56.0
+	if hasSub {
+		boxH = 72.0
 	}
-	if len(footerLines) > 0 {
-		y += 24
-		y += float64(len(footerLines)) * 18
-	}
-	height := int(y + padding)
+	gap := 14.0
+	boxW := (float64(contentW) - gap*float64(n-1)) / float64(n)
 
-	var b strings.Builder
-	fmt.Fprintf(&b, `<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d" viewBox="0 0 %d %d" role="img" aria-label="%s">`,
-		canvasW, height, canvasW, height, esc(spec.Name))
-	if opaque {
-		fmt.Fprintf(&b, `<rect width="%d" height="%d" fill="#0b0f17"/>`, canvasW, height)
-	}
-	fmt.Fprintf(&b, `<rect width="%d" height="%d" rx="24" fill="#0f1420"/>`, canvasW, height)
-	fmt.Fprintf(&b, `<rect width="%d" height="6" rx="3" fill="%s"/>`, canvasW, accent)
-	fmt.Fprintf(&b, `<g font-family="%s">`, fontStack)
+	for i, st := range stats {
+		bx := float64(padding) + float64(i)*(boxW+gap)
+		fmt.Fprintf(b, `<rect x="%.1f" y="%.1f" width="%.1f" height="%.1f" rx="12" fill="%s" stroke="%s"/>`,
+			bx, y0, boxW, boxH, colWell, colLine)
 
-	// 標頭：角色圖或屬性圓示 + 名稱 + 副標
-	nameX := float64(padding) + 84
-	if portrait != "" {
-		nameX = float64(padding) + 192
-	}
-	textAvail := float64(canvasW-padding) - nameX
-	nameAttrs := fitAttrs(spec.Name, 30, textAvail)
-	subAttrs := fitAttrs(spec.Subtitle, 16, textAvail)
-	if portrait != "" {
-		const ps = 168.0
-		px, py := float64(padding), float64(padding)
-		cid := "portrait-" + clipID(spec.ID)
-		fmt.Fprintf(&b, `<defs><clipPath id="%s"><rect x="%.0f" y="%.0f" width="%.0f" height="%.0f" rx="16"/></clipPath></defs>`,
-			cid, px, py, ps, ps)
-		fmt.Fprintf(&b, `<image x="%.0f" y="%.0f" width="%.0f" height="%.0f" preserveAspectRatio="xMidYMid slice" clip-path="url(#%s)" href="%s"/>`,
-			px, py, ps, ps, cid, esc(portrait))
-		fmt.Fprintf(&b, `<rect x="%.0f" y="%.0f" width="%.0f" height="%.0f" rx="16" fill="none" stroke="%s" stroke-opacity="0.45" stroke-width="2"/>`,
-			px, py, ps, ps, accent)
-		fmt.Fprintf(&b, `<text x="%.0f" y="%.0f" font-size="30" font-weight="700" fill="#eef2f8"%s>%s</text>`,
-			nameX, float64(padding)+52, nameAttrs, esc(spec.Name))
-		if spec.Subtitle != "" {
-			fmt.Fprintf(&b, `<text x="%.0f" y="%.0f" font-size="16" fill="#9aa4b2"%s>%s</text>`,
-				nameX, float64(padding)+84, subAttrs, esc(spec.Subtitle))
-		}
-	} else {
-		cx := float64(padding) + 34
-		cy := float64(padding) + 40
-		icon := strings.TrimSpace(spec.Icon)
-		if icon == "" {
-			icon = strings.TrimSpace(spec.Attr)
-		}
-		if icon == "" {
-			icon = "?"
-		}
-		fmt.Fprintf(&b, `<circle cx="%.0f" cy="%.0f" r="34" fill="%s" fill-opacity="0.16" stroke="%s" stroke-width="2"/>`, cx, cy, accent, accent)
-		fmt.Fprintf(&b, `<text x="%.0f" y="%.0f" text-anchor="middle" font-size="28" font-weight="700" fill="%s">%s</text>`,
-			cx, cy+10, accent, esc(icon))
-		fmt.Fprintf(&b, `<text x="%.0f" y="%.0f" font-size="30" font-weight="700" fill="#eef2f8"%s>%s</text>`,
-			nameX, float64(padding)+30, nameAttrs, esc(spec.Name))
-		if spec.Subtitle != "" {
-			fmt.Fprintf(&b, `<text x="%.0f" y="%.0f" font-size="16" fill="#9aa4b2"%s>%s</text>`,
-				nameX, float64(padding)+58, subAttrs, esc(spec.Subtitle))
-		}
-	}
+		fmt.Fprintf(b, `<text x="%.1f" y="%.1f" font-family="%s" font-size="11.5" font-weight="600" fill="%s">%s</text>`,
+			bx+16, y0+20, monoStack, colDim, esc(st.Label))
 
-	// 數值格
-	if len(spec.Stats) > 0 {
-		gap := 14.0
-		boxW := (contentW - gap*float64(len(spec.Stats)-1)) / float64(len(spec.Stats))
-		y0 := float64(padding) + headerH
-		for i, st := range spec.Stats {
-			x := float64(padding) + float64(i)*(boxW+gap)
-			fmt.Fprintf(&b, `<rect x="%.0f" y="%.0f" width="%.0f" height="64" rx="12" fill="#171d2b"/>`, x, y0, boxW)
-			fmt.Fprintf(&b, `<text x="%.0f" y="%.0f" font-size="12" fill="#8b97a8">%s</text>`,
-				x+16, y0+22, esc(st.Label))
-			fmt.Fprintf(&b, `<text x="%.0f" y="%.0f" font-size="22" font-weight="700" fill="#e6ecf5">%s</text>`,
-				x+16, y0+50, esc(st.Value))
+		valColor := statValueColor(st.Label, attr)
+		va := fitAttrs(st.Value, 21, boxW-32)
+		fmt.Fprintf(b, `<text x="%.1f" y="%.1f" font-family="%s" font-size="21" font-weight="700" fill="%s"%s>%s</text>`,
+			bx+16, y0+44, monoStack, valColor, va, esc(st.Value))
+
+		if strings.TrimSpace(st.Sub) != "" {
+			sa := fitAttrs(st.Sub, 11.5, boxW-32)
+			fmt.Fprintf(b, `<text x="%.1f" y="%.1f" font-family="%s" font-size="11.5" fill="%s"%s>%s</text>`,
+				bx+16, y0+62, monoStack, colDim, sa, esc(st.Sub))
 		}
 	}
+	return y0 + boxH
+}
 
-	// 內文區塊
-	y = float64(padding) + headerH + statsH
-	for _, sl := range sections {
-		y += 10
-		if sl.section.Title != "" {
-			fmt.Fprintf(&b, `<text x="%d" y="%.0f" font-size="18" font-weight="700" fill="%s">%s</text>`,
-				padding, y+18, accent, esc(sl.section.Title))
-			y += 24
+func statValueColor(label string, attr attrTheme) string {
+	switch strings.TrimSpace(strings.ToUpper(label)) {
+	case "HP":
+		return colHardText
+	case "ATK":
+		return colCritText
+	case "REC":
+		return "#93c5fd"
+	case "體力", "層數":
+		return attr.Ink
+	case "EXP":
+		return colSoftText
+	default:
+		return colText
+	}
+}
+
+func renderAlertBar(b *strings.Builder, alert string, y0 float64) float64 {
+	tag := "注意"
+	body := strings.TrimSpace(alert)
+	if strings.HasPrefix(body, "入場限制：") {
+		tag = "入場限制"
+		body = strings.TrimSpace(strings.TrimPrefix(body, "入場限制："))
+	} else if strings.HasPrefix(body, "限制：") {
+		tag = "限制"
+		body = strings.TrimSpace(strings.TrimPrefix(body, "限制："))
+	}
+	tagW := textEm(tag)*11.5 + 32 // 含左側小警告圖示
+	textStartX := float64(padding) + 16 + tagW + 12
+	availW := float64(canvasW-padding-16) - textStartX
+	lines := wrapText(body, availW/14.0)
+	if len(lines) == 0 {
+		lines = []string{body}
+	}
+	h := float64(len(lines))*21 + 22
+	if h < 44 {
+		h = 44
+	}
+	fmt.Fprintf(b, `<rect x="%d" y="%.1f" width="%d" height="%.1f" rx="10" fill="%s" stroke="%s"/>`,
+		padding, y0, contentW, h, colCard, colLineStrong)
+
+	// 左側精緻琥珀色標籤膠囊
+	pillX := float64(padding) + 14
+	pillY := y0 + 10
+	fmt.Fprintf(b, `<rect x="%.1f" y="%.1f" width="%.1f" height="24" rx="6" fill="#271f11" stroke="#78561e"/>`,
+		pillX, pillY, tagW)
+	ix, iy := pillX+14, pillY+12
+	fmt.Fprintf(b, `<path d="M%.1f %.1f L%.1f %.1f L%.1f %.1f Z" fill="none" stroke="%s" stroke-width="1.5" stroke-linejoin="round"/>`,
+		ix, iy-4.8, ix+5.2, iy+4.2, ix-5.2, iy+4.2, colSoftText)
+	fmt.Fprintf(b, `<line x1="%.1f" y1="%.1f" x2="%.1f" y2="%.1f" stroke="%s" stroke-width="1.4" stroke-linecap="round"/>`,
+		ix, iy-1.8, ix, iy+1.4, colSoftText)
+	fmt.Fprintf(b, `<text x="%.1f" y="%.1f" font-size="11.5" font-weight="600" fill="%s">%s</text>`,
+		pillX+24, pillY+16, colSoftText, esc(tag))
+
+	// 右側高對比白字說明
+	for i, ln := range lines {
+		fa := fitAttrs(ln, 14.0, availW)
+		fmt.Fprintf(b, `<text x="%.1f" y="%.1f" font-size="14" font-weight="500" fill="%s"%s>%s</text>`,
+			textStartX, y0+27+float64(i)*21, colText, fa, esc(ln))
+	}
+	return y0 + h
+}
+
+func renderWavesSection(b *strings.Builder, waves []WaveBlock, specID string, portraits map[int]string, stageAttr attrTheme, y0 float64) float64 {
+	// 區塊分隔標題列
+	fmt.Fprintf(b, `<text x="%d" y="%.1f" font-size="14" font-weight="700" fill="%s">各波次敵人與敵技</text>`,
+		padding, y0+15, colBody)
+	cntText := fmt.Sprintf("共 %d 波", len(waves))
+	fmt.Fprintf(b, `<text x="%d" y="%.1f" text-anchor="end" font-family="%s" font-size="12" fill="%s">%s</text>`,
+		canvasW-padding, y0+15, monoStack, colDim, esc(cntText))
+
+	y := y0 + 26
+	for i, wb := range waves {
+		if i > 0 {
+			y += 10
 		}
-		fill := "#d7dee9"
-		if sl.section.Muted {
-			fill = "#9aa4b2"
-		}
-		for _, ln := range sl.lines {
-			if ln != "" {
-				fmt.Fprintf(&b, `<text x="%d" y="%.0f" font-size="%d" fill="%s">%s</text>`,
-					padding, y+lineSize, lineSize, fill, esc(ln))
-			}
-			y += lineH
+		pw := prepareWave(wb)
+		renderWaveCard(b, pw, specID, portraits, padding, y, stageAttr)
+		y += pw.h
+	}
+	return y
+}
+
+func sortedIntKeys(m map[int]string) []int {
+	keys := make([]int, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	for i := 1; i < len(keys); i++ {
+		for j := i; j > 0 && keys[j] < keys[j-1]; j-- {
+			keys[j], keys[j-1] = keys[j-1], keys[j]
 		}
 	}
+	return keys
+}
 
-	// 標籤 chips
-	if len(chipRows) > 0 {
-		y += 16
-		for _, row := range chipRows {
-			x := float64(padding)
-			for _, c := range row.items {
-				w := textEm(c)*chipSize + 24
-				fmt.Fprintf(&b, `<rect x="%.0f" y="%.0f" width="%.0f" height="%d" rx="15" fill="%s" fill-opacity="0.14" stroke="%s" stroke-opacity="0.4"/>`,
-					x, y, w, chipH, accent, accent)
-				fmt.Fprintf(&b, `<text x="%.0f" y="%.0f" font-size="%d" fill="#dfe7f2">%s</text>`,
-					x+12, y+20, chipSize, esc(c))
-				x += w + chipGap
-			}
-			y += chipH + chipGap
-		}
-		y -= chipGap
-	}
-
-	// 頁尾：資料版本
-	if len(footerLines) > 0 {
-		y += 24
-		for _, ln := range footerLines {
-			fmt.Fprintf(&b, `<text x="%d" y="%.0f" font-size="12" fill="#6f7b8c">%s</text>`,
-				padding, y+13, esc(ln))
-			y += 18
-		}
+func renderChipsSection(b *strings.Builder, spec CardSpec, attr attrTheme, y0 float64) float64 {
+	label := "標籤"
+	if spec.Kind == "card" {
+		label = "功能與技能標籤"
+	} else if spec.Kind == "enemy" {
+		label = "敵技關鍵詞"
 	}
 
-	b.WriteString(`</g></svg>`)
-	return b.String(), canvasW, height
+	pills := make([]pillItem, 0, len(spec.Chips))
+	for _, ch := range spec.Chips {
+		ch = strings.TrimSpace(ch)
+		if ch == "" {
+			continue
+		}
+		pills = append(pills, pillItem{
+			Text: ch, Bg: colCard, Line: colLineStrong, Color: colMuted,
+			FontSz: chipSize, Height: chipH, Radius: 8,
+		})
+	}
+	pl := layoutPills(pills, float64(contentW)-40, chipGap)
+	if pl.height == 0 {
+		return y0
+	}
+
+	h := 36 + pl.height + 16
+	fmt.Fprintf(b, `<rect x="%d" y="%.1f" width="%d" height="%.1f" rx="14" fill="%s" stroke="%s"/>`,
+		padding, y0, contentW, h, colWell, colLine)
+	fmt.Fprintf(b, `<text x="%d" y="%.1f" font-size="12" font-weight="600" fill="%s">%s</text>`,
+		padding+20, y0+22, colDim, esc(label))
+	renderPillRows(b, float64(padding)+20, y0+34, pl, chipGap)
+	return y0 + h
+}
+
+func sectionsToBlocks(secs []Section) []Block {
+	out := make([]Block, 0, len(secs))
+	for _, sc := range secs {
+		blk := Block{
+			Title:    sc.Title,
+			Lines:    sc.Lines,
+			MaxLines: sc.MaxLines,
+			Span:     2,
+		}
+		switch {
+		case sc.Muted:
+			blk.Tone = "muted"
+		case strings.Contains(sc.Title, "硬解"):
+			blk.Tag = "硬解"
+			blk.Tone = "hard"
+			blk.Span = 1
+		case strings.Contains(sc.Title, "軟解"):
+			blk.Tag = "策略"
+			blk.Tone = "soft"
+			blk.Span = 1
+		case strings.Contains(sc.Title, "隊長"):
+			blk.Tag = "隊長技"
+			blk.Tone = "leader"
+		case strings.Contains(sc.Title, "主動"):
+			blk.Tag = "主動技"
+			blk.Tone = "accent"
+		case strings.Contains(sc.Title, "昇華"):
+			blk.Tag = "昇華"
+			blk.Tone = "refine"
+		}
+		out = append(out, blk)
+	}
+	return out
 }
