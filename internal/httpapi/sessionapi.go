@@ -108,24 +108,32 @@ func (s *Server) handleAPISession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	c, err := r.Cookie(sessCookie)
-	if err != nil || strings.TrimSpace(c.Value) == "" {
-		writeJSONError(w, http.StatusUnauthorized, "unauthorized", "需要登入工作階段")
-		return
-	}
-	sessHash := auth.SessionHash(c.Value)
-	if !s.limiter.Allow("api-session-sess:"+sessHash, 5, 30) {
-		w.Header().Set("Retry-After", "60")
-		writeJSONError(w, http.StatusTooManyRequests, "rate_limited", "請求過於頻繁")
-		return
-	}
-	u, err := s.auth.ResolveSession(c.Value)
-	if err != nil {
+	// 瀏覽器可能同時送出多顆同名 tos_sess（host-only 舊 cookie ＋ Domain 新
+	// cookie）；逐一嘗試，以第一顆能解析的為準。
+	var (
+		u        auth.User
+		sessHash string
+		resolved bool
+	)
+	for _, v := range sessionCookieValues(r) {
+		hash := auth.SessionHash(v)
+		if !s.limiter.Allow("api-session-sess:"+hash, 5, 30) {
+			w.Header().Set("Retry-After", "60")
+			writeJSONError(w, http.StatusTooManyRequests, "rate_limited", "請求過於頻繁")
+			return
+		}
+		usr, err := s.auth.ResolveSession(v)
+		if err == nil {
+			u, sessHash, resolved = usr, hash, true
+			break
+		}
 		if errors.Is(err, auth.ErrUserDisabled) {
 			writeJSONError(w, http.StatusForbidden, "disabled", "此帳號已停用")
 			return
 		}
-		writeJSONError(w, http.StatusUnauthorized, "unauthorized", "工作階段無效或已過期")
+	}
+	if !resolved {
+		writeJSONError(w, http.StatusUnauthorized, "unauthorized", "需要登入工作階段")
 		return
 	}
 

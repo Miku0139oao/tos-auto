@@ -29,17 +29,28 @@ const (
 
 type sessionHandler func(w http.ResponseWriter, r *http.Request, u auth.User, sessionRaw string)
 
+// sessionCookieValues 回傳請求中所有名為 tos_sess 的 cookie 值。
+// 瀏覽器可能同時保有舊的 host-only 與新的 Domain=.tos-ai.app 兩顆同名 cookie
+// （Domain 遷移或登出只清到一顆時），依 RFC 6265 會全部送出；必須逐一嘗試，
+// 否則第一顆已失效的舊 cookie 會讓登入狀態永遠無法成立。
+func sessionCookieValues(r *http.Request) []string {
+	var out []string
+	for _, c := range r.Cookies() {
+		if c.Name == sessCookie && strings.TrimSpace(c.Value) != "" {
+			out = append(out, c.Value)
+		}
+	}
+	return out
+}
+
 // sessionUser 從 cookie 解出目前使用者；失敗回 ok=false。
 func (s *Server) sessionUser(r *http.Request) (auth.User, string, bool) {
-	c, err := r.Cookie(sessCookie)
-	if err != nil || c.Value == "" {
-		return auth.User{}, "", false
+	for _, v := range sessionCookieValues(r) {
+		if u, err := s.auth.ResolveSession(v); err == nil {
+			return u, v, true
+		}
 	}
-	u, err := s.auth.ResolveSession(c.Value)
-	if err != nil {
-		return auth.User{}, "", false
-	}
-	return u, c.Value, true
+	return auth.User{}, "", false
 }
 
 // requireSession 包裝需要登入的處理函式；未登入導向登入頁（保留 next）。
@@ -63,11 +74,20 @@ func (s *Server) setSessionCookie(w http.ResponseWriter, raw string) {
 	})
 }
 
+// clearSessionCookie 刪除 session cookie；同時清 host-only 與 Domain 兩種變體，
+// 讓 Domain 遷移前留下的舊 cookie 一起消失（否則瀏覽器會兩顆都送）。
 func (s *Server) clearSessionCookie(w http.ResponseWriter) {
-	http.SetCookie(w, &http.Cookie{
-		Name: sessCookie, Value: "", Path: "/", Domain: s.cfg.CookieDomain, MaxAge: -1,
+	base := &http.Cookie{
+		Name: sessCookie, Value: "", Path: "/", MaxAge: -1,
 		HttpOnly: true, Secure: !s.cfg.CookieInsecure, SameSite: http.SameSiteLaxMode,
-	})
+	}
+	hostOnly := *base
+	http.SetCookie(w, &hostOnly)
+	if s.cfg.CookieDomain != "" {
+		domain := *base
+		domain.Domain = s.cfg.CookieDomain
+		http.SetCookie(w, &domain)
+	}
 }
 
 // ensureCSRF 取得或建立 CSRF cookie（雙送模式：表單隱藏欄位須與 cookie 相同）。
@@ -340,8 +360,8 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 	if u, _, ok := s.sessionUser(r); ok {
 		s.recordRequestLog(r, u.ID, "auth", "logout", "", "ok", 0)
 	}
-	if c, err := r.Cookie(sessCookie); err == nil && c.Value != "" {
-		_ = s.auth.DeleteSession(c.Value)
+	for _, v := range sessionCookieValues(r) {
+		_ = s.auth.DeleteSession(v)
 	}
 	s.clearSessionCookie(w)
 	http.Redirect(w, r, "/account/login", http.StatusSeeOther)
@@ -351,6 +371,11 @@ func (s *Server) handleLoginForm(w http.ResponseWriter, r *http.Request) {
 	if _, _, ok := s.sessionUser(r); ok {
 		http.Redirect(w, r, safeNext(r.URL.Query().Get("next")), http.StatusSeeOther)
 		return
+	}
+	if len(sessionCookieValues(r)) > 0 {
+		// 帶著失效／殘留的 session cookie 進來：清掉 host-only 與 Domain 兩種
+		// 變體，避免舊的同名 cookie 在登入後仍被優先送出。
+		s.clearSessionCookie(w)
 	}
 	s.renderPage(w, r, http.StatusOK, tmplLogin, pageData{
 		Title: "登入",
