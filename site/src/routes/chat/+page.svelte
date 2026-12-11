@@ -40,6 +40,8 @@
     error?: string;
     stopped?: boolean;
     images?: string[];
+    /** Progress label from the server (status events) shown while the turn runs. */
+    status?: string;
   }
 
   interface AskImage {
@@ -310,6 +312,7 @@
     } finally {
       sending = false;
       inFlight = null;
+      answer.status = undefined;
       if (!answer.text && !answer.error) answer.text = '（沒有收到回覆）';
       scrollToBottom();
       composer?.focus();
@@ -356,9 +359,15 @@
     if (event === 'delta') {
       const t = data.t;
       if (typeof t === 'string' && t) {
+        answer.status = undefined;
         answer.text += t;
         scrollToBottom();
       }
+      return false;
+    }
+    if (event === 'status') {
+      const t = data.t;
+      if (typeof t === 'string' && t) answer.status = t;
       return false;
     }
     if (event === 'done') {
@@ -658,7 +667,7 @@
                     <div
                       class="whitespace-pre-wrap break-words rounded-2xl rounded-bl-md border border-border bg-background px-3.5 py-2.5 text-sm leading-relaxed"
                     >
-                      {#if message.text}{message.text}{:else if sending}<span class="inline-flex items-center gap-1.5 text-muted-foreground"><LoaderCircle class="size-3.5 animate-spin" aria-hidden="true" />查詢中…</span>{/if}
+                      {#if message.text}{message.text}{:else if sending}<span class="inline-flex items-center gap-1.5 text-muted-foreground"><LoaderCircle class="size-3.5 animate-spin" aria-hidden="true" />{message.status ?? '查詢中…'}</span>{/if}
                     </div>
                     {#if message.stopped}
                       <p class="mt-1 text-xs text-muted-foreground">已停止產生。</p>
