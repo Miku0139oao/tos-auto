@@ -21,6 +21,9 @@ import (
 // checkupSyncInterval：背包快照超過此時間才在開頁／呼叫工具時嘗試更新。
 const checkupSyncInterval = 12 * time.Hour
 
+// newCheckupClient 建立健檢中心 API 客戶端；測試可覆寫為指向 httptest 伺服器。
+var newCheckupClient = checkup.NewClient
+
 // checkupKey 回傳健檢 token 的加密金鑰（由 StateKey 派生）。
 func (s *Server) checkupKey() []byte {
 	return secure.DeriveKey(s.cfg.StateKey, "checkup-token")
@@ -48,7 +51,7 @@ func (s *Server) syncCheckup(ctx context.Context, b *db.CheckupBinding) (*checku
 		_ = s.db.MarkCheckupExpired(b.UserID, "已儲存的驗證已無法解密，請重新綁定")
 		return nil, errors.New("驗證資料無法解密，請重新綁定健檢中心")
 	}
-	client := checkup.NewClient()
+	client := newCheckupClient()
 	res, err := client.NewTokenAuth(ctx, token)
 	if err != nil {
 		if checkup.IsAuthError(err) {
@@ -57,7 +60,7 @@ func (s *Server) syncCheckup(ctx context.Context, b *db.CheckupBinding) (*checku
 		}
 		return nil, fmt.Errorf("向健檢中心換發驗證失敗：%w", err)
 	}
-	im := &checkup.Importer{Client: client}
+	im := &checkup.Importer{DB: s.db, Client: client}
 	sum, err := im.Import(ctx, b.UID)
 	if err != nil {
 		return nil, err
@@ -160,7 +163,7 @@ func (s *Server) handleCheckupPost(w http.ResponseWriter, r *http.Request, u aut
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
 		defer cancel()
-		client := checkup.NewClient()
+		client := newCheckupClient()
 		res, err := client.Login(ctx, uid, code)
 		// 驗證碼用過即丟：不論成敗都不保留、不記錄。
 		if err != nil {
@@ -174,7 +177,7 @@ func (s *Server) handleCheckupPost(w http.ResponseWriter, r *http.Request, u aut
 			http.Redirect(w, r, "/account/checkup?err=import", http.StatusSeeOther)
 			return
 		}
-		sum, ierr := (&checkup.Importer{Client: client}).Import(ctx, uid)
+		sum, ierr := (&checkup.Importer{DB: s.db, Client: client}).Import(ctx, uid)
 		syncAt := ""
 		if ierr == nil && sum != nil {
 			syncAt = sum.FetchedAt
