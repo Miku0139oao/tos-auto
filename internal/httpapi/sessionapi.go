@@ -1,0 +1,149 @@
+// /api/session：供同網域前端（例如 chat.tos-ai.app）以「伺服器端轉送」的
+// tos_sess cookie 換取短效 MCP token，讓 chat 後端能代替使用者呼叫 hosted MCP，
+// 而不需要把長期 API token 放進瀏覽器或另一個服務。
+//
+// 短效 token 的設計：
+//   - 以 HMAC-SHA256(StateKey 派生金鑰, session 雜湊 + 15 分鐘時間窗) 派生，不落庫；
+//   - 同一個 15 分鐘窗內重複呼叫回傳同一個 token（可快取、可比較）；
+//   - 每次驗證都回查 sessions 表，因此登出、改密碼、停用帳號、刪帳號後立即失效；
+//   - token 最長存活 15 分鐘，且與一般 API token 共用 MCP 端的配額與限流。
+package httpapi
+
+import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/binary"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/Miku0139oao/tos-auto/internal/auth"
+	"github.com/Miku0139oao/tos-auto/internal/secure"
+)
+
+const (
+	sessionMCPTokenTTL = 15 * time.Minute
+	sessionMCPTokenVer = 1
+	// sessionMCPTokenPrefix 與一般 API token 相同前綴，讓 MCP 客戶端與文件用同一種
+	// Bearer 格式；一般 token 先查庫，查不到才落到本檔的派生 token 驗證。
+	sessionMCPTokenPrefix = "tos_"
+	// sessionMCPMACLen 截斷 HMAC 至 16 bytes（128 bit），足以防偽造。
+	sessionMCPMACLen = 16
+)
+
+// sessionTokenKey 派生僅供短效 session token 使用的 HMAC 金鑰。
+func (s *Server) sessionTokenKey() []byte {
+	return secure.DeriveKey(s.cfg.StateKey, "session-mcp-token")
+}
+
+// sessionMCPToken 產生（或重用）指定時間窗內的短效 token 與到期時間。
+// payload = version(1) || sessionHash(32, hex 解碼) || windowStart(4, BE)；mac = HMAC 前 16 bytes。
+func (s *Server) sessionMCPToken(sessionHash string, now time.Time) (string, time.Time, bool) {
+	rawHash, err := hex.DecodeString(sessionHash)
+	if err != nil || len(rawHash) != sha256.Size {
+		return "", time.Time{}, false
+	}
+	window := now.UTC().Truncate(sessionMCPTokenTTL)
+	exp := window.Add(sessionMCPTokenTTL)
+	payload := make([]byte, 1+sha256.Size+4)
+	payload[0] = sessionMCPTokenVer
+	copy(payload[1:], rawHash)
+	binary.BigEndian.PutUint32(payload[1+sha256.Size:], uint32(window.Unix()))
+
+	mac := hmac.New(sha256.New, s.sessionTokenKey())
+	mac.Write(payload)
+	sum := mac.Sum(nil)[:sessionMCPMACLen]
+
+	token := make([]byte, 0, len(payload)+sessionMCPMACLen)
+	token = append(token, payload...)
+	token = append(token, sum...)
+	return sessionMCPTokenPrefix + base64.RawURLEncoding.EncodeToString(token), exp, true
+}
+
+// verifySessionMCPToken 驗證短效 token：格式、MAC、到期時間、session 仍有效且帳號啟用。
+func (s *Server) verifySessionMCPToken(raw string, now time.Time) (auth.User, bool) {
+	if !strings.HasPrefix(raw, sessionMCPTokenPrefix) {
+		return auth.User{}, false
+	}
+	blob, err := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(raw, sessionMCPTokenPrefix))
+	if err != nil || len(blob) != 1+sha256.Size+4+sessionMCPMACLen || blob[0] != sessionMCPTokenVer {
+		return auth.User{}, false
+	}
+	payload, gotMAC := blob[:len(blob)-sessionMCPMACLen], blob[len(blob)-sessionMCPMACLen:]
+	mac := hmac.New(sha256.New, s.sessionTokenKey())
+	mac.Write(payload)
+	if !hmac.Equal(gotMAC, mac.Sum(nil)[:sessionMCPMACLen]) {
+		return auth.User{}, false
+	}
+	windowStart := int64(binary.BigEndian.Uint32(payload[1+sha256.Size:]))
+	exp := time.Unix(windowStart, 0).UTC().Add(sessionMCPTokenTTL)
+	if !exp.After(now) {
+		return auth.User{}, false
+	}
+	sessionHash := hex.EncodeToString(payload[1 : 1+sha256.Size])
+	u, err := s.auth.ResolveSessionHash(sessionHash)
+	if err != nil || u.Status != "active" {
+		return auth.User{}, false
+	}
+	return u, true
+}
+
+// handleAPISession GET /api/session。
+// 回應：{"user_id","username","role","mcp_token","mcp_token_expires_at"}；
+// 未登入或 session 失效一律 401 JSON（不導向登入頁，方便其他服務判斷）。
+//
+// 限流分兩層：呼叫端 IP（chat 後端是共用來源，給較寬的 10 rps／burst 300，避免
+// 全體使用者共用一個小桶）＋單一 session（5 rps／burst 30，防單一工作階段狂打）。
+func (s *Server) handleAPISession(w http.ResponseWriter, r *http.Request) {
+	ip := s.clientIP(r)
+	if !s.limiter.Allow("api-session-ip:"+ip, 10, 300) {
+		w.Header().Set("Retry-After", "60")
+		writeJSONError(w, http.StatusTooManyRequests, "rate_limited", "請求過於頻繁")
+		return
+	}
+
+	c, err := r.Cookie(sessCookie)
+	if err != nil || strings.TrimSpace(c.Value) == "" {
+		writeJSONError(w, http.StatusUnauthorized, "unauthorized", "需要登入工作階段")
+		return
+	}
+	sessHash := auth.SessionHash(c.Value)
+	if !s.limiter.Allow("api-session-sess:"+sessHash, 5, 30) {
+		w.Header().Set("Retry-After", "60")
+		writeJSONError(w, http.StatusTooManyRequests, "rate_limited", "請求過於頻繁")
+		return
+	}
+	u, err := s.auth.ResolveSession(c.Value)
+	if err != nil {
+		if errors.Is(err, auth.ErrUserDisabled) {
+			writeJSONError(w, http.StatusForbidden, "disabled", "此帳號已停用")
+			return
+		}
+		writeJSONError(w, http.StatusUnauthorized, "unauthorized", "工作階段無效或已過期")
+		return
+	}
+
+	now := s.now().UTC()
+	token, exp, ok := s.sessionMCPToken(sessHash, now)
+	if !ok {
+		writeJSONError(w, http.StatusInternalServerError, "internal", "無法簽發短效 token")
+		return
+	}
+	// 換發可用於 /mcp 的憑證屬敏感操作，寫入使用者日誌（不含 token 本身）。
+	s.recordRequestLog(r, u.ID, "token", "token:session", "", "ok", 0)
+
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Vary", "Cookie")
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"user_id":              u.ID,
+		"username":             u.Username,
+		"role":                 u.Role,
+		"mcp_token":            token,
+		"mcp_token_expires_at": exp.Format(time.RFC3339),
+	})
+}

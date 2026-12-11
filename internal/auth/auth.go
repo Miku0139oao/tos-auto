@@ -426,7 +426,16 @@ func (m *Manager) ResolveSession(raw string) (User, error) {
 	if raw == "" {
 		return User{}, ErrInvalidSession
 	}
-	h := hashSecret(raw)
+	return m.ResolveSessionHash(hashSecret(raw))
+}
+
+// ResolveSessionHash 依 session 儲存雜湊（SessionHash）取回使用者；供無法取得
+// 明碼的場景（例如伺服器端轉送 cookie 換發短效 token）驗證 session 是否仍有效。
+func (m *Manager) ResolveSessionHash(h string) (User, error) {
+	h = strings.TrimSpace(h)
+	if h == "" {
+		return User{}, ErrInvalidSession
+	}
 	var (
 		userID  int64
 		expires string

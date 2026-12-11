@@ -120,6 +120,7 @@ agy mcp add --type http -H "Authorization: Bearer YOUR_TOKEN" tos-copilot https:
 - **版本**：`initialize` 原值回覆 `2025-06-18` 與 `2025-11-25`（預設 `2025-11-25`）；modern `server/discover` 回 `-32601`，官方 client 會自動 fallback。
 - **認證**：`Authorization: Bearer tos_…`；缺少、無效或已撤銷（帳號停用會自動撤銷全部 token）回 `401`＋`WWW-Authenticate: Bearer realm="tos-ai"`；僅 token 仍有效但帳號狀態非 active 時回 `403`。
 - **健康檢查**：`GET /healthz` → `{"ok":true,"version":"0.4.0"}`。
+- **短效 token 交換（給同網域前端服務）**：`GET /api/session` 以伺服器端轉送的 `tos_sess` cookie 換取短效 MCP token，回 `{"user_id","username","role","mcp_token","mcp_token_expires_at"}`；未登入或 session 失效回 `401` JSON。短效 token **最長** 15 分鐘（到期對齊 UTC 的 :00／:15／:30／:45，實際期限以 `mcp_token_expires_at` 為準，請勿自行假設自取得起算 15 分鐘）、同一時間窗內重複呼叫會拿到同一顆；每次 `POST /mcp` 驗證都會回查 session，因此登出、改密碼、停用或刪帳後立即失效，成功換發會寫入使用者日誌（`token:session`）。僅供服務後端呼叫（cookie 為 `SameSite=Lax`、回應不帶 CORS 標頭）；子網域（如 `chat.tos-ai.app`）共用登入需在伺服器設 `TOS_COOKIE_DOMAIN=.tos-ai.app`。⚠️ Domain cookie 會讓 **所有** `*.tos-ai.app` 子網域的伺服器端都收得到帳號主憑證，只在全部子網域皆受信任時啟用，並避免保留無人管理的子網域。
 
 ```bash
 # 以 curl 直接呼叫：列出工具
@@ -160,7 +161,7 @@ cmd/scraper/          維基爬蟲與資料庫匯入（全量 / 增量）
 cmd/tos-tool/         主程式（CLI、stdio MCP、多租戶 HTTP MCP `serve`、管理 `admin` 與排程 `cron`）
 cmd/tos-seed/         v10→v11+ 資料庫安全淨化種子工具（排除 checkup／租戶私密表）
 internal/auth/        Argon2id 密碼、API token、session、邀請碼、恢復碼與 WebAuthn Passkey
-internal/secure/      AES-256-GCM 機密加密（健檢 token）
+internal/secure/      機密加密與金鑰派生（AES-256-GCM 健檢 token、短效 session token 的 HMAC 金鑰）
 internal/db/          SQLite schema、upsert、查詢、別名、維護與使用日誌
 internal/httpapi/     Streamable HTTP `/mcp`、帳號中心網頁、Discord OAuth、Passkey 與限流
 internal/parser/      CJK 斷詞（FTS5）、技能文字正規化、功能標籤規則、敵技家族登錄表
@@ -391,7 +392,7 @@ TOS_STATE_KEY="$(openssl rand -hex 32)" TOS_IP_HASH_KEY="$(openssl rand -hex 32)
 bin/tos-tool cron --db /var/lib/tos-ai/tos.db
 ```
 
-可選環境變數：`TOS_DISCORD_CLIENT_ID`／`TOS_DISCORD_CLIENT_SECRET`（Discord OAuth，預設回呼 `BaseURL/login`）、`TOS_DISCORD_REDIRECT_URI`、`TOS_DISCORD_GUILD_ID`（設定後只允許該 Discord 公會的新使用者註冊；需要 guilds scope，結果快取 10 分鐘；既有帳號登入不受影響）、`TOS_INVITE_ONLY`（1/true＝註冊需邀請碼）、`TOS_COOKIE_DOMAIN`（例 `.example.com`，讓子網域共用登入 cookie；預設 host-only）、`TOS_DISCORD_WEBHOOK`（供 `tos-tool cron` 每週刷新／每日 canary 失敗告警）。
+可選環境變數：`TOS_DISCORD_CLIENT_ID`／`TOS_DISCORD_CLIENT_SECRET`（Discord OAuth，預設回呼 `BaseURL/login`）、`TOS_DISCORD_REDIRECT_URI`、`TOS_DISCORD_GUILD_ID`（設定後只允許該 Discord 公會的新使用者註冊；需要 guilds scope，結果快取 10 分鐘；既有帳號登入不受影響）、`TOS_INVITE_ONLY`（1/true＝註冊需邀請碼）、`TOS_COOKIE_DOMAIN`（例 `.example.com`，讓子網域共用登入 cookie；預設 host-only；啟用前請評估下方「短效 token 交換」的安全性權衡）、`TOS_MCP_USER_RPS`／`TOS_MCP_USER_BURST`／`TOS_MCP_USER_DAILY`／`TOS_MCP_IP_RPS`／`TOS_MCP_IP_BURST`／`TOS_MCP_IP_DAILY`／`TOS_MCP_UNAUTH_PER_MIN`（覆寫 `/mcp` 預設限流與配額；同機 loopback 呼叫不計 IP 桶）、`TOS_DISCORD_WEBHOOK`（供 `tos-tool cron` 每週刷新／每日 canary 失敗告警）。
 
 健檢 token 以 AES-256-GCM 加密保存，金鑰由 `TOS_STATE_KEY` 派生；**更換 `TOS_STATE_KEY` 會使既有健檢綁定失效**（使用者需重新輸入驗證碼），其餘資料不受影響。
 

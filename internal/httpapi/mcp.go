@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"strings"
 	"time"
@@ -70,6 +71,13 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 
 	u, tokenID, err := s.auth.VerifyToken(raw)
 	if err != nil {
+		// 一般 API token 查無此雜湊時，改驗 /api/session 簽發的短效派生 token。
+		// 兩者共用使用者身分、配額與限流；短效 token 無 token id（不更新 last_used_at）。
+		if su, ok := s.verifySessionMCPToken(raw, s.now().UTC()); ok {
+			u, tokenID, err = su, 0, nil
+		}
+	}
+	if err != nil {
 		// 無效 token 也吃未認證額度，避免無限次猜測／DB 查詢。
 		if !s.limiter.Allow("unauth:"+ip, s.cfg.UnauthPerMin/60, s.cfg.UnauthPerMin) {
 			w.Header().Set("Retry-After", "60")
@@ -86,22 +94,32 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// 速率限制：2 rps / burst 20 per-user；10 rps / burst 30 per-IP。
-	if !s.limiter.Allow(fmt.Sprintf("user:%d", u.ID), s.cfg.UserRPS, s.cfg.UserBurst) ||
-		!s.limiter.Allow("ip:"+ip, s.cfg.IPRPS, s.cfg.IPBurst) {
+	// loopback（同機 chat 後端）不佔公用 IP 桶：它代表全體使用者共用一個來源，
+	// 仍受 per-user 限流與配額約束，但不應讓所有 chat 使用者互相排隊。
+	isLocal := ip == "127.0.0.1" || ip == "::1"
+	userOK := s.limiter.Allow(fmt.Sprintf("user:%d", u.ID), s.cfg.UserRPS, s.cfg.UserBurst)
+	ipOK := isLocal || s.limiter.Allow("ip:"+ip, s.cfg.IPRPS, s.cfg.IPBurst)
+	if !userOK || !ipOK {
 		w.Header().Set("Retry-After", "1")
 		writeJSONError(w, http.StatusTooManyRequests, "rate_limited", "請求過於頻繁，請稍候")
 		return
 	}
-	// 每日配額：3000/user + 5000/IP（Asia/Singapore 日界）。
-	if !s.usage.Allow(u.ID, s.cfg.UserDaily, s.ipHash(ip), s.cfg.IPDaily) {
+	// 每日配額：3000/user + 5000/IP（Asia/Singapore 日界）；loopback 只計 user 桶。
+	ipDaily := s.cfg.IPDaily
+	if isLocal {
+		ipDaily = math.MaxInt64
+	}
+	if !s.usage.Allow(u.ID, s.cfg.UserDaily, s.ipHash(ip), ipDaily) {
 		// 設計規範 §9：超限只計數、不逐筆寫日誌，避免被拒絕的請求把 user_logs 灌爆。
 		w.Header().Set("Retry-After", "3600")
 		writeJSONError(w, http.StatusTooManyRequests, "quota_exhausted", "已達今日呼叫上限，請明日再試")
 		return
 	}
 
-	// last_used_at 更新不阻塞請求（auth.TouchToken 內建 60 秒節流）。
-	go func() { _ = s.auth.TouchToken(tokenID) }()
+	// last_used_at 更新不阻塞請求（auth.TouchToken 內建 60 秒節流）；短效 session token 無 id。
+	if tokenID > 0 {
+		go func() { _ = s.auth.TouchToken(tokenID) }()
+	}
 
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, mcpBodyLimit+1))
 	if err != nil {

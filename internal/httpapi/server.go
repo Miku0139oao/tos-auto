@@ -157,6 +157,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /mcp", s.handleMCPNotAllowed)
 	mux.HandleFunc("DELETE /mcp", s.handleMCPNotAllowed)
 	mux.HandleFunc("GET /healthz", s.handleHealthz)
+	mux.HandleFunc("GET /api/session", s.handleAPISession)
 	mux.HandleFunc("/.well-known/", s.handleWellKnown)
 
 	mux.HandleFunc("GET /account", s.requireSession(s.handleAccountHome))

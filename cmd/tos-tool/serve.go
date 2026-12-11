@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -74,6 +75,14 @@ func cmdServe(args []string) error {
 		MCPInstructions:     serveMCPInstructions,
 		InviteOnly:          parseEnvBool(os.Getenv("TOS_INVITE_ONLY")),
 		CookieDomain:        os.Getenv("TOS_COOKIE_DOMAIN"),
+		// 選填的配額／限流覆寫（0＝用預設值；chat 後端等共用來源部署時可調高 IP 桶）。
+		UserRPS:      envFloat("TOS_MCP_USER_RPS"),
+		UserBurst:    envFloat("TOS_MCP_USER_BURST"),
+		UserDaily:    envInt("TOS_MCP_USER_DAILY"),
+		IPRPS:        envFloat("TOS_MCP_IP_RPS"),
+		IPBurst:      envFloat("TOS_MCP_IP_BURST"),
+		IPDaily:      envInt("TOS_MCP_IP_DAILY"),
+		UnauthPerMin: envFloat("TOS_MCP_UNAUTH_PER_MIN"),
 	}
 	// serve 模式的工具集：per-request API；依名稱套用可見性旗標（B 的 tools 檔維持不動）。
 	srv := httpapi.New(cfg, d, am, baseAPI, serveToolsFor, func(format string, a ...any) {
@@ -151,6 +160,24 @@ func parseEnvBool(s string) bool {
 		return true
 	}
 	return false
+}
+
+// envFloat 讀取選填的正數環境變數；未設定或格式錯誤回 0，由 Config.applyDefaults 補預設。
+func envFloat(name string) float64 {
+	v, err := strconv.ParseFloat(strings.TrimSpace(os.Getenv(name)), 64)
+	if err != nil || v <= 0 {
+		return 0
+	}
+	return v
+}
+
+// envInt 讀取選填的正整數環境變數；未設定或格式錯誤回 0，由 Config.applyDefaults 補預設。
+func envInt(name string) int64 {
+	v, err := strconv.ParseInt(strings.TrimSpace(os.Getenv(name)), 10, 64)
+	if err != nil || v <= 0 {
+		return 0
+	}
+	return v
 }
 
 // serveToolsFor 依請求身分套用 serve 模式權限旗標與逾時，並過濾可見工具集。

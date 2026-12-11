@@ -1,6 +1,7 @@
-// Package secure 提供伺服器端機密的對稱加密（AES-256-GCM）。
-// 目前用於帳號中心健檢綁定 token：token 只以密文落庫，主金鑰由
-// 服務的 StateKey 派生；每筆密文使用獨立 nonce。
+// Package secure 提供伺服器端機密的對稱加密（AES-256-GCM）與用途隔離的金鑰派生。
+// 目前用於：(1) 帳號中心健檢綁定 token 的加密落庫（主金鑰由服務的 StateKey 派生，
+// 每筆密文使用獨立 nonce）；(2) GET /api/session 短效 MCP token 的 HMAC 金鑰
+// （同樣由 StateKey 派生，但使用不同用途標籤）。
 package secure
 
 import (
@@ -12,8 +13,8 @@ import (
 	"fmt"
 )
 
-// DeriveKey 由主金鑰與用途標籤派生 32-byte AES-256 金鑰。
-// 不同用途標籤得到互不相關的金鑰。
+// DeriveKey 由主金鑰與用途標籤派生 32-byte 金鑰（供 AES-256-GCM 或 HMAC-SHA256 使用）。
+// 不同用途標籤得到互不相關的金鑰；變更派生格式會讓既有密文與已簽發 token 全部失效。
 func DeriveKey(master []byte, purpose string) []byte {
 	h := sha256.New()
 	h.Write([]byte("tos-ai/secure/v1\x00"))
