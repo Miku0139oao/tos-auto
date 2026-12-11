@@ -1,17 +1,43 @@
 // Agent 筆記 API：MCP 自學習（remember／recall）與卡片回覆附掛。
+// 所有方法都以 API 目前的身分（ForUser 設定的 userID）操作：
+// 私人筆記與共享層（user_id=0）隔離，recall 只可見共享層＋自己。
 package toolapi
 
-import "github.com/Miku0139oao/tos-auto/internal/db"
+import (
+	"fmt"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/Miku0139oao/tos-auto/internal/db"
+)
 
 // RememberNote 寫入或更新一則 Agent 筆記，回傳筆記編號。
-// ID > 0 時更新該則；否則以 (kind, key, text) 去重。
+// ID > 0 時更新該則（僅限自己的私人筆記）；否則在同一身分內以 (kind, key, text) 去重。
+// serve 模式會檢查配額：單則字元上限、私人筆記則數與總位元組上限。
 func (a *API) RememberNote(n db.AgentNote) (int, error) {
-	return a.DB.SaveAgentNote(n)
+	if lim := a.limits; lim != nil {
+		if lim.MaxNoteChars > 0 && utf8.RuneCountInString(strings.TrimSpace(n.Text)) > lim.MaxNoteChars {
+			return 0, fmt.Errorf("筆記過長（上限 %d 字元）", lim.MaxNoteChars)
+		}
+		if a.userID > 0 && n.ID == 0 {
+			count, bytes, err := a.DB.NoteUsageFor(a.userID)
+			if err != nil {
+				return 0, err
+			}
+			if lim.MaxNotes > 0 && count >= lim.MaxNotes {
+				return 0, fmt.Errorf("私人筆記已達上限（%d 則），請先更新或刪除舊筆記", lim.MaxNotes)
+			}
+			if lim.MaxNoteBytes > 0 && bytes+int64(len(n.Text)) > lim.MaxNoteBytes {
+				return 0, fmt.Errorf("私人筆記總量已達上限（%d MiB），請先更新或刪除舊筆記", lim.MaxNoteBytes>>20)
+			}
+		}
+	}
+	return a.DB.SaveAgentNoteFor(a.userID, n)
 }
 
-// RecallNotes 檢索 Agent 筆記（confirmed 優先），並累計被召回次數。
+// RecallNotes 檢索筆記（共享層＋自己，confirmed 優先），並累計被召回次數。
 func (a *API) RecallNotes(query, kind string, limit int) ([]db.AgentNote, error) {
-	notes, err := a.DB.SearchAgentNotes(query, kind, limit)
+	notes, err := a.DB.SearchAgentNotesFor(a.userID, query, kind, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -25,11 +51,21 @@ func (a *API) RecallNotes(query, kind string, limit int) ([]db.AgentNote, error)
 	return notes, nil
 }
 
-// NotesForCard 取與卡片相關的筆記（best-effort；失敗時回 nil，不影響卡片查詢）。
+// NotesForCard 取與卡片相關的筆記（共享層＋自己；best-effort，失敗時回 nil）。
 func (a *API) NotesForCard(cardID int, name string) []db.AgentNote {
-	notes, err := a.DB.AgentNotesForCard(cardID, name, 5)
+	notes, err := a.DB.AgentNotesForCardFor(a.userID, cardID, name, 5)
 	if err != nil {
 		return nil
 	}
 	return notes
+}
+
+// PromoteNote 將自己的一則私人筆記發布到共享層（僅管理員；權限由工具層控管）。
+func (a *API) PromoteNote(noteID int) error {
+	return a.DB.PromoteNote(a.userID, noteID)
+}
+
+// DemoteNote 將共享層一則曾 promote 的筆記還原給原擁有者（僅管理員；權限由工具層控管）。
+func (a *API) DemoteNote(noteID int) error {
+	return a.DB.DemoteNote(noteID)
 }

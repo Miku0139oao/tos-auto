@@ -1,0 +1,217 @@
+// /mcp：stateless Streamable HTTP。
+//   - 僅 POST（GET/DELETE 一律 405，不提供 server-initiated SSE 串流與 session 刪除）。
+//   - 認證：Authorization: Bearer tos_…；401 帶 WWW-Authenticate 但不提供 OAuth metadata。
+//   - batch（JSON 陣列）一律 400（design-spec §6）。
+//   - 工具在 2 秒內完成 → application/json 單一回應；否則升級為 SSE，每 15 秒送
+//     `: ping` 註解心跳，完成後以 data: 事件送 JSON-RPC 回應。整體上限 90 秒。
+package httpapi
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/Miku0139oao/tos-auto/internal/auth"
+	"github.com/Miku0139oao/tos-auto/internal/mcp"
+	"github.com/Miku0139oao/tos-auto/internal/toolapi"
+)
+
+const (
+	mcpBodyLimit   = 1 << 20 // 1 MiB
+	mcpToolTimeout = 90 * time.Second
+	sseIdlePing    = 15 * time.Second
+	sseFastPath    = 2 * time.Second
+)
+
+type mcpResult struct {
+	out     []byte
+	replied bool
+	err     error
+}
+
+// handleMCPNotAllowed 回應 GET/DELETE /mcp。
+func (s *Server) handleMCPNotAllowed(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Allow", "POST")
+	writeJSONError(w, http.StatusMethodNotAllowed, "method_not_allowed", "MCP 端點僅接受 POST")
+}
+
+func (s *Server) handleHealthz(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "version": s.cfg.MCPVersion})
+}
+
+// handleWellKnown 讓 OAuth discovery 探測快速得到 JSON 404（401 後 client 會來探測）。
+func (s *Server) handleWellKnown(w http.ResponseWriter, r *http.Request) {
+	writeJSONError(w, http.StatusNotFound, "not_found", "not found")
+}
+
+func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
+	ip := s.clientIP(r)
+
+	raw, ok := bearerToken(r)
+	if !ok || raw == "" {
+		// 未認證請求也限流（30/min/IP）。
+		if !s.limiter.Allow("unauth:"+ip, s.cfg.UnauthPerMin/60, s.cfg.UnauthPerMin) {
+			w.Header().Set("Retry-After", "60")
+			writeJSONError(w, http.StatusTooManyRequests, "rate_limited", "請求過於頻繁")
+			return
+		}
+		w.Header().Set("WWW-Authenticate", `Bearer realm="tos-ai"`)
+		writeJSONError(w, http.StatusUnauthorized, "unauthorized", "需要 API token（請至 /account 建立）")
+		return
+	}
+
+	u, tokenID, err := s.auth.VerifyToken(raw)
+	if err != nil {
+		// 無效 token 也吃未認證額度，避免無限次猜測／DB 查詢。
+		if !s.limiter.Allow("unauth:"+ip, s.cfg.UnauthPerMin/60, s.cfg.UnauthPerMin) {
+			w.Header().Set("Retry-After", "60")
+			writeJSONError(w, http.StatusTooManyRequests, "rate_limited", "請求過於頻繁")
+			return
+		}
+		w.Header().Set("WWW-Authenticate", `Bearer realm="tos-ai"`)
+		status := http.StatusUnauthorized
+		if errors.Is(err, auth.ErrUserDisabled) {
+			status = http.StatusForbidden
+		}
+		writeJSONError(w, status, "unauthorized", "token 無效、已過期或帳號已停用")
+		return
+	}
+
+	// 速率限制：2 rps / burst 20 per-user；10 rps / burst 30 per-IP。
+	if !s.limiter.Allow(fmt.Sprintf("user:%d", u.ID), s.cfg.UserRPS, s.cfg.UserBurst) ||
+		!s.limiter.Allow("ip:"+ip, s.cfg.IPRPS, s.cfg.IPBurst) {
+		w.Header().Set("Retry-After", "1")
+		writeJSONError(w, http.StatusTooManyRequests, "rate_limited", "請求過於頻繁，請稍候")
+		return
+	}
+	// 每日配額：3000/user + 5000/IP（Asia/Singapore 日界）。
+	if !s.usage.Allow(u.ID, s.cfg.UserDaily, s.ipHash(ip), s.cfg.IPDaily) {
+		w.Header().Set("Retry-After", "3600")
+		writeJSONError(w, http.StatusTooManyRequests, "quota_exhausted", "已達今日呼叫上限，請明日再試")
+		return
+	}
+
+	// last_used_at 更新不阻塞請求（auth.TouchToken 內建 60 秒節流）。
+	go func() { _ = s.auth.TouchToken(tokenID) }()
+
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, mcpBodyLimit+1))
+	if err != nil {
+		writeJSONError(w, http.StatusRequestEntityTooLarge, "payload_too_large", "請求過大（上限 1 MiB）")
+		return
+	}
+	trimmed := bytes.TrimSpace(body)
+	if len(trimmed) == 0 {
+		writeJSONError(w, http.StatusBadRequest, "empty_body", "空請求")
+		return
+	}
+	if trimmed[0] == '[' {
+		writeJSONError(w, http.StatusBadRequest, "batch_not_supported", "不支援 JSON-RPC batch")
+		return
+	}
+
+	// per-request 身分：ForUser 回傳獨立淺拷貝，工具閉包只會看到自己的 API。
+	reqAPI := s.baseAPI.ForUser(u.ID, toolapi.DefaultLimits)
+	tools := s.toolsFor(reqAPI, u.Role == "admin")
+	srv := &mcp.Server{
+		Name:         s.cfg.MCPName,
+		Version:      s.cfg.MCPVersion,
+		Instructions: s.cfg.MCPInstructions,
+		Tools:        tools,
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), mcpToolTimeout)
+	defer cancel()
+
+	done := make(chan mcpResult, 1)
+	go func() {
+		out, replied, herr := srv.HandleMessage(ctx, trimmed)
+		done <- mcpResult{out: out, replied: replied, err: herr}
+	}()
+
+	acceptsSSE := strings.Contains(r.Header.Get("Accept"), "text/event-stream")
+	if !acceptsSSE {
+		select {
+		case res := <-done:
+			s.finishMCPJSON(w, res)
+		case <-ctx.Done():
+			writeJSONError(w, http.StatusGatewayTimeout, "timeout", "工具執行逾時（90 秒）")
+		}
+		return
+	}
+
+	// 快路徑：2 秒內完成就直接回 JSON。
+	select {
+	case res := <-done:
+		s.finishMCPJSON(w, res)
+		return
+	case <-time.After(sseFastPath):
+	case <-ctx.Done():
+		writeJSONError(w, http.StatusGatewayTimeout, "timeout", "工具執行逾時（90 秒）")
+		return
+	}
+
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		res := <-done
+		s.finishMCPJSON(w, res)
+		return
+	}
+	h := w.Header()
+	h.Set("Content-Type", "text/event-stream")
+	h.Set("Cache-Control", "no-store")
+	h.Set("Connection", "keep-alive")
+	h.Set("X-Accel-Buffering", "no")
+	w.WriteHeader(http.StatusOK)
+	fmt.Fprint(w, ": ping\n\n")
+	flusher.Flush()
+
+	ticker := time.NewTicker(sseIdlePing)
+	defer ticker.Stop()
+	for {
+		select {
+		case res := <-done:
+			payload := res.out
+			if res.err != nil {
+				payload, _ = json.Marshal(map[string]any{
+					"jsonrpc": "2.0", "id": nil,
+					"error": map[string]any{"code": -32603, "message": "內部錯誤"},
+				})
+			}
+			if res.replied {
+				fmt.Fprintf(w, "data: %s\n\n", payload)
+			}
+			flusher.Flush()
+			return
+		case <-ticker.C:
+			fmt.Fprint(w, ": ping\n\n")
+			flusher.Flush()
+		case <-ctx.Done():
+			fmt.Fprint(w, "event: error\ndata: {\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32000,\"message\":\"timeout\"}}\n\n")
+			flusher.Flush()
+			return
+		}
+	}
+}
+
+// finishMCPJSON 以 application/json 回覆（通知 → 202 無 body）。
+func (s *Server) finishMCPJSON(w http.ResponseWriter, res mcpResult) {
+	if res.err != nil {
+		s.logf("mcp 序列化失敗：%v", res.err)
+		writeJSONError(w, http.StatusInternalServerError, "internal", "內部錯誤")
+		return
+	}
+	if !res.replied {
+		w.WriteHeader(http.StatusAccepted)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(res.out)
+}

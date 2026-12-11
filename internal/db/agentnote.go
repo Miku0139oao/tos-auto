@@ -2,6 +2,12 @@
 // Agent 以 tos_remember 寫入遊戲知識、更正與使用者確認；查詢工具可召回，
 // 卡片詳情也會自動附掛與該卡相關的筆記。status=confirmed 代表使用者確認
 // （source 會自動補「使用者確認 YYYY-MM-DD」），否則為 unverified（AI 整理）。
+//
+// 多租戶模型（schema v11）：
+//   - user_id = 0 為共享知識層（bootstrap 前的既有筆記經一次性 claim 後由管理員持有，
+//     管理員可 promote 自己的私人筆記回共享層）。
+//   - user_id > 0 為該使用者的私人筆記；recall／卡片附註只可見「共享層＋自己」。
+//   - 本檔同時提供舊介面（以 user_id=0 操作）與 *For 明確身分介面；serve 模式一律走 *For。
 package db
 
 import (
@@ -40,10 +46,7 @@ func scanAgentNotes(rows *sql.Rows) ([]AgentNote, error) {
 	return out, rows.Err()
 }
 
-// SaveAgentNote 新增或更新筆記。
-//   - ID > 0：更新該則筆記（內容、狀態、來源、參照）。
-//   - ID = 0：以 (kind, key, text) 去重；已存在則更新來源／狀態／參照。
-func (d *DB) SaveAgentNote(n AgentNote) (int, error) {
+func normalizeAgentNote(n AgentNote) (AgentNote, error) {
 	n.Kind = strings.TrimSpace(n.Kind)
 	n.Key = strings.TrimSpace(n.Key)
 	n.Text = strings.TrimSpace(n.Text)
@@ -53,7 +56,7 @@ func (d *DB) SaveAgentNote(n AgentNote) (int, error) {
 		n.Kind = "其他"
 	}
 	if n.Text == "" {
-		return 0, fmt.Errorf("筆記內容（text）不可為空")
+		return n, fmt.Errorf("筆記內容（text）不可為空")
 	}
 	if n.Status != "confirmed" {
 		n.Status = "unverified"
@@ -61,10 +64,27 @@ func (d *DB) SaveAgentNote(n AgentNote) (int, error) {
 	if n.Status == "confirmed" && n.Source == "" {
 		n.Source = "使用者確認 " + time.Now().Format("2006-01-02")
 	}
+	return n, nil
+}
+
+// SaveAgentNote 新增或更新共享層（user_id=0）筆記；供本機 stdio 模式與舊呼叫端使用。
+func (d *DB) SaveAgentNote(n AgentNote) (int, error) {
+	return d.SaveAgentNoteFor(0, n)
+}
+
+// SaveAgentNoteFor 以指定使用者身分新增或更新筆記（userID=0 即共享層）。
+//   - ID > 0：更新該則筆記（內容、狀態、來源、參照），僅限本人擁有的筆記。
+//   - ID = 0：在同一 user_id 內以 (kind, key, text) 去重；已存在則更新來源／狀態／參照。
+func (d *DB) SaveAgentNoteFor(userID int64, n AgentNote) (int, error) {
+	var err error
+	if n, err = normalizeAgentNote(n); err != nil {
+		return 0, err
+	}
 	now := time.Now().Format("2006-01-02 15:04:05")
 	if n.ID > 0 {
-		res, err := d.sql.Exec(`UPDATE agent_notes SET kind = ?, key = ?, text = ?, source = ?, status = ?, ref = ?, updated_at = ? WHERE id = ?`,
-			n.Kind, n.Key, n.Text, n.Source, n.Status, n.Ref, now, n.ID)
+		res, err := d.sql.Exec(`UPDATE agent_notes SET kind = ?, key = ?, text = ?, source = ?, status = ?, ref = ?, updated_at = ?
+			WHERE id = ? AND user_id = ?`,
+			n.Kind, n.Key, n.Text, n.Source, n.Status, n.Ref, now, n.ID, userID)
 		if err != nil {
 			return 0, err
 		}
@@ -74,8 +94,8 @@ func (d *DB) SaveAgentNote(n AgentNote) (int, error) {
 		return n.ID, nil
 	}
 	var id int
-	err := d.sql.QueryRow(`SELECT id FROM agent_notes WHERE kind = ? AND key = ? AND text = ?`,
-		n.Kind, n.Key, n.Text).Scan(&id)
+	err = d.sql.QueryRow(`SELECT id FROM agent_notes WHERE user_id = ? AND kind = ? AND key = ? AND text = ?`,
+		userID, n.Kind, n.Key, n.Text).Scan(&id)
 	if err == nil {
 		if _, err := d.sql.Exec(`UPDATE agent_notes SET source = ?, status = ?, ref = ?, updated_at = ? WHERE id = ?`,
 			n.Source, n.Status, n.Ref, now, id); err != nil {
@@ -86,8 +106,8 @@ func (d *DB) SaveAgentNote(n AgentNote) (int, error) {
 	if err != sql.ErrNoRows {
 		return 0, err
 	}
-	res, err := d.sql.Exec(`INSERT INTO agent_notes (kind, key, text, source, status, ref, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, n.Kind, n.Key, n.Text, n.Source, n.Status, n.Ref, now, now)
+	res, err := d.sql.Exec(`INSERT INTO agent_notes (user_id, kind, key, text, source, status, ref, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, userID, n.Kind, n.Key, n.Text, n.Source, n.Status, n.Ref, now, now)
 	if err != nil {
 		return 0, err
 	}
@@ -95,17 +115,23 @@ func (d *DB) SaveAgentNote(n AgentNote) (int, error) {
 	return int(lastID), err
 }
 
-// SearchAgentNotes 檢索筆記：query 比對內容／key／來源／參照（LIKE），kind 可篩選。
-// 排序：confirmed 優先，再依 hits、更新時間（新→舊）。
+// SearchAgentNotes 檢索共享層筆記（本機模式）。詳見 SearchAgentNotesFor。
 func (d *DB) SearchAgentNotes(query, kind string, limit int) ([]AgentNote, error) {
+	return d.SearchAgentNotesFor(0, query, kind, limit)
+}
+
+// SearchAgentNotesFor 以指定使用者身分檢索筆記：可見「共享層（user_id=0）＋自己」。
+// query 比對內容／key／來源／參照（LIKE），kind 可篩選。
+// 排序：confirmed 優先，再依 hits、更新時間（新→舊）。
+func (d *DB) SearchAgentNotesFor(userID int64, query, kind string, limit int) ([]AgentNote, error) {
 	if limit <= 0 {
 		limit = 20
 	}
 	if limit > 100 {
 		limit = 100
 	}
-	var where []string
-	var args []any
+	where := []string{"user_id IN (0, ?)"}
+	args := []any{userID}
 	if k := strings.TrimSpace(kind); k != "" {
 		where = append(where, "kind = ?")
 		args = append(args, k)
@@ -115,10 +141,7 @@ func (d *DB) SearchAgentNotes(query, kind string, limit int) ([]AgentNote, error
 		where = append(where, `(text LIKE ? ESCAPE '\' OR key LIKE ? ESCAPE '\' OR source LIKE ? ESCAPE '\' OR ref LIKE ? ESCAPE '\')`)
 		args = append(args, like, like, like, like)
 	}
-	sqlStr := `SELECT ` + agentNoteCols + ` FROM agent_notes`
-	if len(where) > 0 {
-		sqlStr += " WHERE " + strings.Join(where, " AND ")
-	}
+	sqlStr := `SELECT ` + agentNoteCols + ` FROM agent_notes WHERE ` + strings.Join(where, " AND ")
 	sqlStr += ` ORDER BY CASE status WHEN 'confirmed' THEN 0 ELSE 1 END, hits DESC, updated_at DESC, id DESC LIMIT ?`
 	args = append(args, limit)
 	rows, err := d.sql.Query(sqlStr, args...)
@@ -129,8 +152,13 @@ func (d *DB) SearchAgentNotes(query, kind string, limit int) ([]AgentNote, error
 	return scanAgentNotes(rows)
 }
 
-// AgentNotesForCard 取與某張卡相關的筆記：key 為卡號／卡名，或 ref 含該卡號。
+// AgentNotesForCard 取與某張卡相關的共享層筆記（本機模式）。詳見 AgentNotesForCardFor。
 func (d *DB) AgentNotesForCard(cardID int, name string, limit int) ([]AgentNote, error) {
+	return d.AgentNotesForCardFor(0, cardID, name, limit)
+}
+
+// AgentNotesForCardFor 取與某張卡相關的筆記（共享層＋自己）：key 為卡號／卡名，或 ref 含該卡號。
+func (d *DB) AgentNotesForCardFor(userID int64, cardID int, name string, limit int) ([]AgentNote, error) {
 	if limit <= 0 {
 		limit = 5
 	}
@@ -146,9 +174,11 @@ func (d *DB) AgentNotesForCard(cardID int, name string, limit int) ([]AgentNote,
 	}
 	conds = append(conds, "(ref = ? OR ref LIKE ? OR ref LIKE ? OR ref LIKE ?)")
 	args = append(args, idStr, idStr+",%", "%,"+idStr, "%,"+idStr+",%")
-	sqlStr := `SELECT ` + agentNoteCols + ` FROM agent_notes WHERE ` + strings.Join(conds, " OR ") + `
+	sqlStr := `SELECT ` + agentNoteCols + ` FROM agent_notes WHERE user_id IN (0, ?) AND (` + strings.Join(conds, " OR ") + `)
 		ORDER BY CASE status WHEN 'confirmed' THEN 0 ELSE 1 END, hits DESC, updated_at DESC LIMIT ?`
 	args = append(args, limit)
+	// user_id 條件參數需放在最前面（SQL 中 user_id IN (0, ?) 在 AND 之前）。
+	args = append([]any{userID}, args...)
 	rows, err := d.sql.Query(sqlStr, args...)
 	if err != nil {
 		return nil, err
@@ -170,4 +200,53 @@ func (d *DB) IncrementAgentNoteHits(ids []int) error {
 	}
 	_, err := d.sql.Exec(`UPDATE agent_notes SET hits = hits + 1 WHERE id IN (`+strings.Join(ph, ",")+`)`, args...)
 	return err
+}
+
+// PromoteNote 將管理員自己的私人筆記搬到共享層（user_id=0），
+// 記錄原擁有者 origin_user_id 與 promoted_at，供 demote 還原。
+func (d *DB) PromoteNote(adminID int64, noteID int) error {
+	now := time.Now().Format("2006-01-02 15:04:05")
+	res, err := d.sql.Exec(`UPDATE agent_notes
+		SET origin_user_id = user_id, user_id = 0, promoted_at = ?, updated_at = ?
+		WHERE id = ? AND user_id = ?`, now, now, noteID, adminID)
+	if err != nil {
+		return err
+	}
+	if rows, _ := res.RowsAffected(); rows == 0 {
+		return fmt.Errorf("找不到可 promote 的筆記 #%d（僅能 promote 自己的私人筆記）", noteID)
+	}
+	return nil
+}
+
+// DemoteNote 將共享層一則由私人 promote 上來的筆記還原給原擁有者。
+// 原生共享筆記（origin_user_id IS NULL）不可 demote。
+func (d *DB) DemoteNote(noteID int) error {
+	now := time.Now().Format("2006-01-02 15:04:05")
+	res, err := d.sql.Exec(`UPDATE agent_notes
+		SET user_id = origin_user_id, origin_user_id = NULL, promoted_at = '', updated_at = ?
+		WHERE id = ? AND user_id = 0 AND origin_user_id IS NOT NULL`, now, noteID)
+	if err != nil {
+		return err
+	}
+	if rows, _ := res.RowsAffected(); rows == 0 {
+		return fmt.Errorf("找不到可 demote 的筆記 #%d（僅能 demote 由私人 promote 的筆記）", noteID)
+	}
+	return nil
+}
+
+// NoteUsageFor 回傳某使用者私人筆記的數量與總位元組（配額檢查用）。
+func (d *DB) NoteUsageFor(userID int64) (count, bytes int64, err error) {
+	err = d.sql.QueryRow(`SELECT COUNT(*), COALESCE(SUM(LENGTH(text)), 0) FROM agent_notes WHERE user_id = ?`, userID).
+		Scan(&count, &bytes)
+	return count, bytes, err
+}
+
+// NotesForExport 取某使用者擁有的全部私人筆記（資料匯出用，不含共享層）。
+func (d *DB) NotesForExport(userID int64) ([]AgentNote, error) {
+	rows, err := d.sql.Query(`SELECT `+agentNoteCols+` FROM agent_notes WHERE user_id = ? ORDER BY id`, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return scanAgentNotes(rows)
 }

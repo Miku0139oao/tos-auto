@@ -64,6 +64,9 @@ var columnMigrations = []struct{ table, column, ddl string }{
 	{"extreme_teams", "time_cards", "ALTER TABLE extreme_teams ADD COLUMN time_cards INTEGER NOT NULL DEFAULT 0"},
 	{"team_skills", "version", "ALTER TABLE team_skills ADD COLUMN version TEXT NOT NULL DEFAULT ''"},
 	{"team_skills", "version_rank", "ALTER TABLE team_skills ADD COLUMN version_rank INTEGER NOT NULL DEFAULT 0"},
+	{"agent_notes", "user_id", "ALTER TABLE agent_notes ADD COLUMN user_id INTEGER NOT NULL DEFAULT 0"},
+	{"agent_notes", "origin_user_id", "ALTER TABLE agent_notes ADD COLUMN origin_user_id INTEGER"},
+	{"agent_notes", "promoted_at", "ALTER TABLE agent_notes ADD COLUMN promoted_at TEXT NOT NULL DEFAULT ''"},
 }
 
 // 目前 schema 版本；v3 新增 fts_rowids（FTS5 rowid 對照表），
@@ -73,8 +76,10 @@ var columnMigrations = []struct{ table, column, ddl string }{
 // v7 新增巴哈社群知識（forum_threads）與社群術語表（community_terms）資料表，
 // v8 極限通關隊伍新增時光牌數（extreme_teams.time_cards），
 // v9 新增隊伍技（team_skills，來源 tos-tools 社群資料），
-// v10 隊伍技加版本（version／version_rank，檢索時現行版本優先）並新增 Agent 筆記（agent_notes）。
-const schemaVersion = 10
+// v10 隊伍技加版本（version／version_rank，檢索時現行版本優先）並新增 Agent 筆記（agent_notes），
+// v11 多租戶：新增 users／api_tokens／sessions／invite_codes／recovery_codes／usage_daily／
+// usage_ip_daily，agent_notes 加租戶欄位（user_id／origin_user_id／promoted_at）。
+const schemaVersion = 11
 
 // migrate 將既有資料庫補上缺少的欄位與資料表內容（幂等）。
 func (d *DB) migrate() error {
@@ -89,6 +94,11 @@ func (d *DB) migrate() error {
 		if _, err := d.sql.Exec(m.ddl); err != nil {
 			return fmt.Errorf("新增欄位 %s.%s: %w", m.table, m.column, err)
 		}
+	}
+
+	// v11：租戶索引需在 agent_notes.user_id 欄位補齊後才能建立（舊庫於上方遷移）。
+	if _, err := d.sql.Exec(`CREATE INDEX IF NOT EXISTS idx_agent_notes_user ON agent_notes(user_id, kind, key)`); err != nil {
+		return fmt.Errorf("建立 agent_notes 租戶索引: %w", err)
 	}
 
 	// v2 的 active_skill2 曾以可為 NULL 的形式加欄；把舊資料補成空字串，

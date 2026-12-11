@@ -57,7 +57,7 @@ func testServer() *Server {
 
 func TestInitializeAndList(t *testing.T) {
 	resps := runRequests(t, testServer(), []string{
-		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"t","version":"0"}}}`,
+		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"0"}}}`,
 		`{"jsonrpc":"2.0","method":"notifications/initialized"}`,
 		`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`,
 	})
@@ -69,8 +69,8 @@ func TestInitializeAndList(t *testing.T) {
 		t.Errorf("initialize 回應格式錯誤：%v", init)
 	}
 	result := init["result"].(map[string]any)
-	// client 版本受支援時應回覆相同版本
-	if result["protocolVersion"] != "2024-11-05" {
+	// client 版本在 echo 集合內時應回覆相同版本
+	if result["protocolVersion"] != "2025-06-18" {
 		t.Errorf("protocolVersion = %v，期望回覆 client 版本", result["protocolVersion"])
 	}
 	if info := result["serverInfo"].(map[string]any); info["name"] != "test-server" {
@@ -217,9 +217,134 @@ func TestToolsCallConcurrentAndCancelled(t *testing.T) {
 func TestProtocolVersionFallback(t *testing.T) {
 	resps := runRequests(t, testServer(), []string{
 		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"1999-01-01"}}`,
+		`{"jsonrpc":"2.0","id":2,"method":"initialize","params":{"protocolVersion":"2024-11-05"}}`,
+		`{"jsonrpc":"2.0","id":3,"method":"initialize","params":{"protocolVersion":"2025-03-26"}}`,
+		`{"jsonrpc":"2.0","id":4,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}`,
 	})
-	result := resps[0]["result"].(map[string]any)
-	if result["protocolVersion"] != ProtocolVersion {
-		t.Errorf("不受支援的版本應回覆 server 最新版 %s，得到 %v", ProtocolVersion, result["protocolVersion"])
+	byID := responsesByID(t, resps)
+	// 不在 echo 集合的版本（含沒有 Streamable HTTP 的 2024-11-05 與允許 batch 的 2025-03-26）
+	// 一律回 server 最新版；集合內版本原值回覆。
+	for _, id := range []int{1, 2, 3} {
+		if got := byID[id]["result"].(map[string]any)["protocolVersion"]; got != ProtocolVersion {
+			t.Errorf("request id %d：不受支援的版本應回覆 %s，得到 %v", id, ProtocolVersion, got)
+		}
+	}
+	if got := byID[4]["result"].(map[string]any)["protocolVersion"]; got != "2025-11-25" {
+		t.Errorf("2025-11-25 應原值回覆，得到 %v", got)
+	}
+}
+
+// HandleMessage 是 stateless HTTP 模式的入口：單一訊息進、序列化回應出。
+func TestHandleMessage(t *testing.T) {
+	srv := testServer()
+	ctx := context.Background()
+
+	out, replied, err := srv.HandleMessage(ctx, []byte(`{"jsonrpc":"2.0","id":7,"method":"ping"}`))
+	if err != nil || !replied {
+		t.Fatalf("ping: replied=%v err=%v", replied, err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(out, &m); err != nil {
+		t.Fatalf("回應不是合法 JSON：%v", err)
+	}
+	if m["id"].(float64) != 7 {
+		t.Errorf("id = %v", m["id"])
+	}
+
+	// 通知：無回應（HTTP 層回 202）
+	_, replied, err = srv.HandleMessage(ctx, []byte(`{"jsonrpc":"2.0","method":"notifications/initialized"}`))
+	if err != nil || replied {
+		t.Fatalf("notification 應 replied=false：replied=%v err=%v", replied, err)
+	}
+
+	// 無法解析 → -32700
+	out, _, _ = srv.HandleMessage(ctx, []byte(`{oops`))
+	if err := json.Unmarshal(out, &m); err != nil || m["error"].(map[string]any)["code"].(float64) != -32700 {
+		t.Fatalf("parse error 回應 = %s", out)
+	}
+
+	// batch（JSON 陣列）→ -32600
+	out, _, _ = srv.HandleMessage(ctx, []byte(`[{"jsonrpc":"2.0","id":1,"method":"ping"}]`))
+	if err := json.Unmarshal(out, &m); err != nil || m["error"].(map[string]any)["code"].(float64) != -32600 {
+		t.Fatalf("batch 應回 -32600，得到 %s", out)
+	}
+
+	// 未知工具訊息固定為 "Unknown tool: <name>"（隱藏工具與不存在的工具不可區分）
+	out, _, _ = srv.HandleMessage(ctx, []byte(`{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"tos_secret","arguments":{}}}`))
+	if err := json.Unmarshal(out, &m); err != nil {
+		t.Fatalf("未知工具回應不是 JSON：%v", err)
+	}
+	errObj := m["error"].(map[string]any)
+	if errObj["code"].(float64) != -32602 || errObj["message"] != "Unknown tool: tos_secret" {
+		t.Errorf("未知工具錯誤 = %v", errObj)
+	}
+}
+
+// 隱藏工具不得出現在 tools/list，也無法被呼叫（FilterVisible）。
+func TestFilterVisible(t *testing.T) {
+	tools := []Tool{
+		{Name: "user_tool"},
+		{Name: "admin_tool", AdminOnly: true},
+		{Name: "render", ServerDisabled: true},
+		{Name: "checkup", V1Disabled: true},
+	}
+	user := FilterVisible(tools, false)
+	if len(user) != 1 || user[0].Name != "user_tool" {
+		t.Fatalf("一般使用者可見工具 = %+v", user)
+	}
+	admin := FilterVisible(tools, true)
+	if len(admin) != 2 || admin[0].Name != "user_tool" || admin[1].Name != "admin_tool" {
+		t.Fatalf("管理員可見工具 = %+v", admin)
+	}
+}
+
+// 超大輸出必須結構化截斷：仍是合法 JSON、帶 truncated/original_bytes、且小於上限。
+func TestMarshalToolResultTruncates(t *testing.T) {
+	big := strings.Repeat("神魔之塔", 50000) // ~600KB
+	payload := map[string]any{
+		"hits":  []any{map[string]any{"text": big}, map[string]any{"text": big}},
+		"count": 2,
+	}
+	text, truncated, orig, err := MarshalToolResult(payload, MaxToolTextBytes)
+	if err != nil {
+		t.Fatalf("MarshalToolResult: %v", err)
+	}
+	if !truncated || orig <= MaxToolTextBytes {
+		t.Fatalf("應被截斷：truncated=%v orig=%d", truncated, orig)
+	}
+	if len(text) > MaxToolTextBytes {
+		t.Fatalf("截斷後仍超限：%d bytes", len(text))
+	}
+	if !json.Valid([]byte(text)) {
+		t.Fatalf("截斷結果不是合法 JSON")
+	}
+	var m map[string]any
+	if err := json.Unmarshal([]byte(text), &m); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if m["truncated"] != true || int(m["original_bytes"].(float64)) != orig {
+		t.Fatalf("截斷標記不符：%v", m)
+	}
+
+	// 小輸出原樣通過
+	text, truncated, _, err = MarshalToolResult(map[string]any{"ok": true}, MaxToolTextBytes)
+	if err != nil || truncated || text != `{"ok":true}` {
+		t.Fatalf("小輸出 = %q truncated=%v err=%v", text, truncated, err)
+	}
+}
+
+// 單一巨型字串無法結構化縮減到上限內時，回傳含說明的合法 JSON。
+func TestMarshalToolResultFallback(t *testing.T) {
+	huge := strings.Repeat("x", 10*MaxToolTextBytes)
+	text, truncated, orig, err := MarshalToolResult(huge, 64)
+	if err != nil || !truncated || orig != len(huge)+2 {
+		t.Fatalf("truncated=%v orig=%d err=%v", truncated, orig, err)
+	}
+	if !json.Valid([]byte(text)) {
+		t.Fatalf("fallback 不是合法 JSON：%q", text)
+	}
+	var m map[string]any
+	if err := json.Unmarshal([]byte(text), &m); err != nil || m["truncated"] != true {
+		t.Fatalf("fallback 內容 = %q", text)
 	}
 }

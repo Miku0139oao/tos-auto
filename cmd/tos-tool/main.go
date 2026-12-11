@@ -61,6 +61,12 @@ func main() {
 		err = cmdCheckup(args)
 	case "mcp":
 		err = cmdMCP(args)
+	case "serve":
+		err = cmdServe(args)
+	case "admin":
+		err = cmdAdmin(args)
+	case "refresh":
+		err = cmdRefresh(args)
 	case "version", "--version", "-v":
 		fmt.Println("tos-tool", version.Version)
 		return
@@ -121,12 +127,22 @@ func usage() {
   checkup status         登入狀態與背包快照摘要
   checkup logout         刪除本機登入狀態
   mcp                    以 MCP stdio server 模式執行
+  serve                  常駐 HTTP MCP 服務（tos-ai.app；需 TOS_STATE_KEY／TOS_IP_HASH_KEY）
+  admin bootstrap        伺服器初始化：建立管理員並接手既有筆記（密碼自 stdin 讀取）
+  admin user …           create|list|disable|enable|set-role|reset-password（--username）
+  admin invite create    產生邀請碼（--uses、--expires、--note、--by）
+  admin token revoke     撤銷使用者 token（--username、--id；省略 --id 撤銷全部）
+  admin stats            使用者／筆記／token 統計
+  refresh                每週資料刷新（由 cron 觸發；待資料層接線）
 
 全域環境變數：
   TOS_DB     資料庫路徑（預設 data/tos.db，可用 --db 覆寫）
   TOS_IMG_DIR 圖卡輸出目錄（預設 assets/generated）
   TOS_CONFIG_DIR 設定目錄（預設 %AppData%\\tos-auto；健檢登入狀態存於此）
   TOS_CHECKUP_AUTH 活動驗證碼（僅 checkup login；未設時由 stdin 讀取）
+  TOS_STATE_KEY serve 用 OAuth state／CSRF 的 HMAC 金鑰（64 個 hex 字元）
+  TOS_IP_HASH_KEY serve 用 IP 雜湊金鑰（64 個 hex 字元）
+  TOS_DISCORD_CLIENT_ID／TOS_DISCORD_CLIENT_SECRET serve 用 Discord OAuth 設定（選用）
 
 資料來源：神魔之塔繁體中文維基（tos.fandom.com/zh）；
 社群文章與術語來自巴哈姆特神魔之塔哈啦板（手機版，bsn=23805）。`)

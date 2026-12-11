@@ -5,23 +5,25 @@ package mcp
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"strings"
 	"sync"
+	"time"
 )
 
 // ProtocolVersion 是本 server 回報的最新 legacy 協定版本。
-// 若 client 要求的版本在 supportedVersions 內，會回覆 client 的版本（依規格）；
-// 否則回報此版本。modern（2026-07-28+）協定不在支援範圍，server/discover 會回 -32601，
+// 版本協商只在 echoVersions 內原值回覆（2025-06-18、2025-11-25），其餘一律回
+// ProtocolVersion：2024-11-05 沒有 Streamable HTTP 傳輸；2025-03-26 允許 JSON-RPC
+// batch，與本 server「batch 一律拒絕」的 stateless 政策衝突（design-spec §6）。
+// modern（2026-07-28+）協定不在支援範圍，server/discover 會回 -32601，
 // 官方 client 會自動 fallback 至 legacy。
 const ProtocolVersion = "2025-11-25"
 
-var supportedVersions = map[string]bool{
-	"2024-11-05": true,
-	"2025-03-26": true,
+var echoVersions = map[string]bool{
 	"2025-06-18": true,
 	"2025-11-25": true,
 }
@@ -31,12 +33,37 @@ type Tool struct {
 	Name        string
 	Description string
 	InputSchema map[string]any
+	// AdminOnly 標記僅管理員可見/可呼叫（serve 模式以 FilterVisible 過濾）。
+	AdminOnly bool
+	// ServerDisabled 標記伺服器環境不提供（如圖卡渲染），tools/list 不出現、
+	// 直接呼叫回 -32602 Unknown tool。
+	ServerDisabled bool
+	// V1Disabled 標記本版暫不開放（健檢工具），語義同 ServerDisabled。
+	V1Disabled bool
+	// Timeout 是單次呼叫的執行上限（0＝不另設限，由 HTTP 層整體逾時涵蓋）。
+	Timeout time.Duration
 	// Handler 回傳可序列化為 JSON 的值；錯誤會以 isError=true 的 content 回報。
 	// 長時間的工具有 Handler 時仍可執行，但無法被取消；需要取消請改用 ContextHandler。
 	Handler func(args map[string]any) (any, error)
 	// ContextHandler 設定時優先於 Handler。ctx 會在 client 送出
 	// notifications/cancelled 或連線結束時被取消，長時工作應據此中止。
 	ContextHandler func(ctx context.Context, args map[string]any) (any, error)
+}
+
+// FilterVisible 依請求者角色過濾工具：ServerDisabled/V1Disabled 一律隱藏；
+// AdminOnly 僅對 admin 顯示。serve 模式在每個請求以 per-request API 組裝工具集後呼叫。
+func FilterVisible(tools []Tool, admin bool) []Tool {
+	out := make([]Tool, 0, len(tools))
+	for _, t := range tools {
+		if t.ServerDisabled || t.V1Disabled {
+			continue
+		}
+		if t.AdminOnly && !admin {
+			continue
+		}
+		out = append(out, t)
+	}
+	return out
 }
 
 // Server 是 MCP stdio server。
@@ -249,7 +276,7 @@ func (s *Server) handle(ctx context.Context, req *request) *response {
 		}
 		_ = json.Unmarshal(req.Params, &params)
 		version := ProtocolVersion
-		if supportedVersions[params.ProtocolVersion] {
+		if echoVersions[params.ProtocolVersion] {
 			version = params.ProtocolVersion
 		}
 		result := map[string]any{
@@ -297,11 +324,17 @@ func (s *Server) handle(ctx context.Context, req *request) *response {
 			if t.Name != params.Name {
 				continue
 			}
+			callCtx := ctx
+			if t.Timeout > 0 {
+				var cancel context.CancelFunc
+				callCtx, cancel = context.WithTimeout(ctx, t.Timeout)
+				defer cancel()
+			}
 			var out any
 			var herr error
 			switch {
 			case t.ContextHandler != nil:
-				out, herr = t.ContextHandler(ctx, params.Arguments)
+				out, herr = t.ContextHandler(callCtx, params.Arguments)
 			case t.Handler != nil:
 				out, herr = t.Handler(params.Arguments)
 			default:
@@ -313,7 +346,7 @@ func (s *Server) handle(ctx context.Context, req *request) *response {
 					"isError": true,
 				})
 			}
-			text, merr := json.Marshal(out)
+			text, _, _, merr := MarshalToolResult(out, MaxToolTextBytes)
 			if merr != nil {
 				return reply(map[string]any{
 					"content": []map[string]any{{"type": "text", "text": "結果序列化失敗：" + merr.Error()}},
@@ -321,13 +354,51 @@ func (s *Server) handle(ctx context.Context, req *request) *response {
 				})
 			}
 			return reply(map[string]any{
-				"content": []map[string]any{{"type": "text", "text": string(text)}},
+				"content": []map[string]any{{"type": "text", "text": text}},
 				"isError": false,
 			})
 		}
-		return replyErr(-32602, fmt.Sprintf("未知工具：%s", params.Name))
+		return replyErr(-32602, fmt.Sprintf("Unknown tool: %s", params.Name))
 
 	default:
 		return replyErr(-32601, "不支援的方法："+req.Method)
 	}
+}
+
+// HandleMessage 處理單一 JSON-RPC 訊息（HTTP stateless 模式使用；不涉及連線狀態）。
+// 回傳已序列化的回應；replied=false 表示通知或無回應，HTTP 層應回 202、無 body。
+// batch（JSON 陣列）與無法解析的輸入會得到 -32600／-32700 錯誤回應。
+func (s *Server) HandleMessage(ctx context.Context, raw []byte) (out []byte, replied bool, err error) {
+	if !json.Valid(raw) {
+		return marshalHTTPResponse(map[string]any{
+			"jsonrpc": "2.0",
+			"id":      nil,
+			"error":   map[string]any{"code": -32700, "message": "Parse error"},
+		})
+	}
+	var req request
+	if jerr := json.Unmarshal(raw, &req); jerr != nil {
+		return marshalHTTPResponse(map[string]any{
+			"jsonrpc": "2.0",
+			"id":      nil,
+			"error":   map[string]any{"code": -32600, "message": "Invalid Request: batch 未支援"},
+		})
+	}
+	resp := s.handle(ctx, &req)
+	if resp == nil {
+		return nil, false, nil
+	}
+	out, _, err = marshalHTTPResponse(resp)
+	return out, true, err
+}
+
+// marshalHTTPResponse 序列化 JSON-RPC 回應（不轉義 HTML，與 stdio 模式一致）。
+func marshalHTTPResponse(v any) ([]byte, bool, error) {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		return nil, false, err
+	}
+	return bytes.TrimRight(buf.Bytes(), "\n"), true, nil
 }

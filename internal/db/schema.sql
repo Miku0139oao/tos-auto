@@ -331,6 +331,9 @@ CREATE INDEX IF NOT EXISTS idx_team_skills_name ON team_skills(card_name);
 
 -- Agent 筆記（MCP 自學習）：Agent 經工具寫入的遊戲知識、更正與使用者確認。
 -- status：confirmed（使用者確認，附日期）／unverified（AI 整理，待驗證）。
+-- v11 多租戶：user_id=0 表共用知識層（全體可讀、僅 admin 寫）；本地單機模式
+-- 無 users 表語義，user_id=0 即唯一使用者。origin_user_id 記錄 promote 進共用層
+-- 的原 owner（NULL＝原生共用，不可 demote）。
 CREATE TABLE IF NOT EXISTS agent_notes (
   id         INTEGER PRIMARY KEY AUTOINCREMENT,
   kind       TEXT NOT NULL,                    -- 術語／機制／隊伍／關卡／更正／其他
@@ -340,8 +343,88 @@ CREATE TABLE IF NOT EXISTS agent_notes (
   status     TEXT NOT NULL DEFAULT 'unverified',
   ref        TEXT NOT NULL DEFAULT '',         -- 相關卡號／關卡（逗號分隔）等結構化參照
   hits       INTEGER NOT NULL DEFAULT 0,       -- 被檢索／引用的次數
+  user_id    INTEGER NOT NULL DEFAULT 0,
+  origin_user_id INTEGER,
+  promoted_at TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS idx_agent_notes_key ON agent_notes(key);
 CREATE INDEX IF NOT EXISTS idx_agent_notes_kind ON agent_notes(kind);
+-- idx_agent_notes_user 於 migrate() 建立：舊庫需先補 user_id 欄位。
+
+-- ───────────────────────── 使用者與認證（多租戶 MCP，schema v11） ─────────────────────────
+-- 外鍵以 REFERENCES 宣告但不強制（未開 foreign_keys pragma）；刪除帳號由程式層
+-- 在同一交易內清除 sessions／api_tokens／recovery_codes／agent_notes。
+-- 邀請碼／恢復碼／token／session 一律只存雜湊（SHA-256），不存明文。
+
+CREATE TABLE IF NOT EXISTS users (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  username      TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  email         TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  password_hash TEXT,                          -- NULL＝僅 Discord 建帳
+  discord_id    TEXT UNIQUE,
+  role          TEXT NOT NULL DEFAULT 'user',  -- admin | user
+  status        TEXT NOT NULL DEFAULT 'active',-- active | disabled
+  created_at    TEXT NOT NULL,
+  updated_at    TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS api_tokens (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id      INTEGER NOT NULL,
+  name         TEXT NOT NULL,
+  token_hash   TEXT NOT NULL UNIQUE,           -- SHA-256(token)
+  prefix       TEXT NOT NULL,                  -- 顯示用（tos_xxxxxxxx…）
+  created_at   TEXT NOT NULL,
+  expires_at   TEXT,                           -- NULL＝永久；預設建立時 +90 天
+  last_used_at TEXT,
+  revoked_at   TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_api_tokens_user ON api_tokens(user_id);
+
+CREATE TABLE IF NOT EXISTS sessions (
+  id_hash    TEXT PRIMARY KEY,                 -- SHA-256(cookie 值)
+  user_id    INTEGER NOT NULL,
+  created_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  user_agent TEXT,
+  ip         TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
+
+CREATE TABLE IF NOT EXISTS invite_codes (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  code_hash  TEXT NOT NULL UNIQUE,
+  created_by INTEGER NOT NULL,
+  max_uses   INTEGER NOT NULL DEFAULT 1,       -- 0＝無上限
+  uses       INTEGER NOT NULL DEFAULT 0,
+  last_user  INTEGER,
+  note       TEXT,
+  expires_at TEXT,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS recovery_codes (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id    INTEGER NOT NULL,
+  code_hash  TEXT NOT NULL UNIQUE,
+  created_at TEXT NOT NULL,
+  used_at    TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_recovery_codes_user ON recovery_codes(user_id);
+
+CREATE TABLE IF NOT EXISTS usage_daily (
+  user_id   INTEGER NOT NULL,
+  day       TEXT NOT NULL,                     -- YYYY-MM-DD（Asia/Singapore）
+  mcp_calls INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (user_id, day)
+) WITHOUT ROWID;
+
+CREATE TABLE IF NOT EXISTS usage_ip_daily (
+  ip_hash TEXT NOT NULL,                       -- HMAC-SHA256(金鑰, IP)，不存明文
+  day     TEXT NOT NULL,
+  calls   INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (ip_hash, day)
+) WITHOUT ROWID;
+-- idx_agent_notes_user 於 migrate() 建立：舊庫需先補 user_id 欄位。

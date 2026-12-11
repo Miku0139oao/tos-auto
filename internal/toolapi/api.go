@@ -18,7 +18,33 @@ type API struct {
 	// Portrait 取得卡片角色圖（nil 表示不抓圖，改用屬性色塊）。
 	// 正式入口（CLI／MCP）會設為 WikiPortrait()；測試可注入假資料。
 	Portrait PortraitFunc
+	// userID 是本次請求的身分（0＝共享層／本機模式）。僅能透過 ForUser 設定。
+	userID int64
+	// limits 是筆記配額（nil＝不限制，本機模式）。
+	limits *Limits
 }
+
+// Limits 是每位使用者的筆記配額（serve 模式由伺服器傳入；本機模式為 nil）。
+type Limits struct {
+	MaxNotes     int64 // 私人筆記則數上限
+	MaxNoteChars int   // 單則筆記字元上限（rune）
+	MaxNoteBytes int64 // 私人筆記總位元組上限（LENGTH(text) 合計）
+}
+
+// DefaultLimits 是 serve 模式的預設配額（design-spec §8）。
+var DefaultLimits = &Limits{MaxNotes: 1000, MaxNoteChars: 4000, MaxNoteBytes: 2 << 20}
+
+// ForUser 回傳以指定使用者身分運作的淺拷貝。
+// 每個請求都必須使用獨立實例，絕不可改動共用 API 的身分（會造成跨租戶資料外洩）。
+func (a *API) ForUser(userID int64, limits *Limits) *API {
+	c := *a
+	c.userID = userID
+	c.limits = limits
+	return &c
+}
+
+// UserID 回傳目前請求的身分（0＝共享層／本機模式）。
+func (a *API) UserID() int64 { return a.userID }
 
 // New 建立 API。
 func New(d *db.DB) *API { return &API{DB: d} }
