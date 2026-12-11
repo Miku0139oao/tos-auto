@@ -19,6 +19,7 @@ import (
 	"github.com/Miku0139oao/tos-auto/internal/db"
 	"github.com/Miku0139oao/tos-auto/internal/mcp"
 	"github.com/Miku0139oao/tos-auto/internal/toolapi"
+	"github.com/go-webauthn/webauthn/webauthn"
 )
 
 // ToolsFor 依請求身分組裝工具集（含 per-request API 的閉包）。
@@ -27,6 +28,9 @@ type ToolsFor func(api *toolapi.API, admin bool) []mcp.Tool
 // Config 是伺服器設定；數值型配額留 0 時採用 design-spec §9 的預設值。
 type Config struct {
 	BaseURL string // 例：https://tos-ai.app
+
+	WebAuthnRPID    string   // 選填；留空由 BaseURL 推導 hostname
+	WebAuthnOrigins []string // 選填；留空由 BaseURL 推導 scheme://host
 
 	DiscordClientID     string
 	DiscordClientSecret string
@@ -92,6 +96,8 @@ type Server struct {
 	limiter  *Limiter
 	fails    *FailWindow
 	usage    *Usage
+	webauthn *webauthn.WebAuthn
+	passkeys *passkeyStore
 	now      func() time.Time
 	logf     func(string, ...any)
 }
@@ -112,6 +118,8 @@ func New(cfg Config, d *db.DB, am *auth.Manager, baseAPI *toolapi.API, toolsFor 
 		limiter:  NewLimiter(now),
 		fails:    NewFailWindow(now),
 		usage:    newUsage(d, now, logf),
+		webauthn: newWebAuthn(cfg, logf),
+		passkeys: newPasskeyStore(now),
 		now:      now,
 		logf:     logf,
 	}
@@ -144,6 +152,13 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /account/export", s.requireSession(s.handleExport))
 	mux.HandleFunc("GET /account/delete", s.requireSession(s.handleDeleteForm))
 	mux.HandleFunc("POST /account/delete", s.requireSession(s.handleDelete))
+	mux.HandleFunc("POST /account/password", s.requireSession(s.handlePasswordPost))
+	mux.HandleFunc("POST /account/discord/unlink", s.requireSession(s.handleDiscordUnlink))
+	mux.HandleFunc("POST /account/passkey/register/begin", s.requireSession(s.handlePasskeyRegisterBegin))
+	mux.HandleFunc("POST /account/passkey/register/finish", s.requireSession(s.handlePasskeyRegisterFinish))
+	mux.HandleFunc("POST /account/passkey/login/begin", s.handlePasskeyLoginBegin)
+	mux.HandleFunc("POST /account/passkey/login/finish", s.handlePasskeyLoginFinish)
+	mux.HandleFunc("POST /account/passkey/delete", s.requireSession(s.handlePasskeyDelete))
 
 	mux.HandleFunc("GET /oauth/discord/start", s.handleDiscordStart)
 	mux.HandleFunc("GET /oauth/discord/callback", s.handleDiscordCallback)
@@ -159,7 +174,7 @@ func (s *Server) secureHeaders(next http.Handler) http.Handler {
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("Cache-Control", "no-store")
 		if strings.HasPrefix(r.URL.Path, "/account") || strings.HasPrefix(r.URL.Path, "/oauth") {
-			h.Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'")
+			h.Set("Content-Security-Policy", accountCSP)
 		}
 		next.ServeHTTP(w, r)
 	})

@@ -78,8 +78,9 @@ var columnMigrations = []struct{ table, column, ddl string }{
 // v9 新增隊伍技（team_skills，來源 tos-tools 社群資料），
 // v10 隊伍技加版本（version／version_rank，檢索時現行版本優先）並新增 Agent 筆記（agent_notes），
 // v11 多租戶：新增 users／api_tokens／sessions／invite_codes／recovery_codes／usage_daily／
-// usage_ip_daily，agent_notes 加租戶欄位（user_id／origin_user_id／promoted_at）。
-const schemaVersion = 11
+// usage_ip_daily，agent_notes 加租戶欄位（user_id／origin_user_id／promoted_at）；
+// v12 新增 passkeys（WebAuthn 無密碼登入憑證）。
+const schemaVersion = 12
 
 // migrate 將既有資料庫補上缺少的欄位與資料表內容（幂等）。
 func (d *DB) migrate() error {

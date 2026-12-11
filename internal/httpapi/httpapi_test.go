@@ -540,3 +540,77 @@ func extractToken(body string) string {
 	}
 	return body[i:j]
 }
+
+// 驗證：Token TTL 選項、已登入密碼變更、無密碼時阻擋解除 Discord 綁定、以及 CSP script-src sha256 一致。
+func TestAccountPasswordDiscordUnlinkAndTokenTTL(t *testing.T) {
+	e := newTestEnv(t, nil)
+	// 建立無密碼 Discord 帳號
+	u, err := e.auth.CreateUser(auth.CreateUserParams{
+		Username:  "duser",
+		Email:     "duser@example.com",
+		DiscordID: "999888777",
+		Role:      "user",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, err := e.auth.CreateSession(u.ID, "ua", "127.0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	uURL, _ := url.Parse(e.ts.URL + "/")
+	e.client.Jar.SetCookies(uURL, []*http.Cookie{{Name: sessCookie, Value: sess, Path: "/"}})
+
+	// 取得 /account 並驗證 CSP sha256 含實際腳本雜湊
+	resp := e.get(t, "/account")
+	csp := resp.Header.Get("Content-Security-Policy")
+	body := bodyOf(t, resp)
+	if !strings.Contains(csp, "script-src 'sha256-"+accountScriptHash+"'") {
+		t.Fatalf("CSP 未包含預期 sha256：%q", csp)
+	}
+	if !strings.Contains(body, accountScript) {
+		t.Fatal("渲染頁面未完整包含 accountScript")
+	}
+
+	// 無密碼時解除 Discord 綁定必須被拒
+	resp = e.postForm(t, "/account/discord/unlink", url.Values{"csrf": {e.csrf(t)}})
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("無密碼解除綁定 = %d，期望 400", resp.StatusCode)
+	}
+
+	// 設定備援密碼後才可解除 Discord 綁定
+	resp = e.postForm(t, "/account/password", url.Values{
+		"csrf": {e.csrf(t)}, "password": {"BackupPass#2026"}, "password2": {"BackupPass#2026"},
+	})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("設定備援密碼 = %d", resp.StatusCode)
+	}
+	_ = bodyOf(t, resp)
+	resp = e.postForm(t, "/account/discord/unlink", url.Values{"csrf": {e.csrf(t)}})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("設密碼後解除綁定 = %d", resp.StatusCode)
+	}
+	updated, _ := e.auth.FindUserByID(u.ID)
+	if updated.DiscordID != "" {
+		t.Fatalf("DiscordID 應已清空，實際=%q", updated.DiscordID)
+	}
+
+	// 建立 30 天與永久 token
+	e.get(t, "/account/tokens")
+	for _, ttl := range []string{"30d", "never"} {
+		r := e.postForm(t, "/account/tokens", url.Values{
+			"csrf": {e.csrf(t)}, "action": {"create"}, "name": {"tok-" + ttl}, "ttl": {ttl},
+		})
+		b := bodyOf(t, r)
+		if r.StatusCode != http.StatusOK || extractToken(b) == "" {
+			t.Fatalf("建立 ttl=%s token 失敗 (%d)", ttl, r.StatusCode)
+		}
+	}
+	tokens, err := e.auth.ListTokens(u.ID)
+	if err != nil || len(tokens) != 2 {
+		t.Fatalf("tokens = %+v, err=%v", tokens, err)
+	}
+	if tokens[0].ExpiresAt == "" || tokens[1].ExpiresAt != "" {
+		t.Fatalf("TTL 寫入不符：30d=%q, never=%q", tokens[0].ExpiresAt, tokens[1].ExpiresAt)
+	}
+}

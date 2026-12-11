@@ -140,3 +140,18 @@ func (u *Usage) Allow(userID, userLimit int64, ipHash string, ipLimit int64) boo
 	}
 	return true
 }
+
+// TodayCount 回傳該使用者今日（Asia/Singapore）累計 MCP 呼叫次數。
+func (u *Usage) TodayCount(userID int64) int64 {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.ensureDayLocked()
+	if n, ok := u.users[userID]; ok {
+		return n
+	}
+	n, err := u.db.UsageDailyCount(userID, u.day)
+	if err == nil {
+		u.users[userID] = n
+	}
+	return n
+}

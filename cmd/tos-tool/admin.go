@@ -41,7 +41,7 @@ func openAdminDB(path string) (*db.DB, *auth.Manager, error) {
 		path = os.Getenv("TOS_DB")
 	}
 	if path == "" {
-		path = "/srv/tos-ai/data/tos.db"
+		path = "/var/lib/tos-ai/tos.db"
 	}
 	d, err := db.Open(path)
 	if err != nil {

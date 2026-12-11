@@ -35,6 +35,17 @@ func (a *API) RememberNote(n db.AgentNote) (int, error) {
 	return a.DB.SaveAgentNoteFor(a.userID, n)
 }
 
+// RememberSharedNote 直接寫入或更新共享知識層（user_id=0、origin_user_id=NULL）。
+// 權限控管由呼叫端（僅管理員或本機模式）把關；不計入個人私人筆記數量上限。
+func (a *API) RememberSharedNote(n db.AgentNote) (int, error) {
+	if lim := a.limits; lim != nil && lim.MaxNoteChars > 0 {
+		if utf8.RuneCountInString(strings.TrimSpace(n.Text)) > lim.MaxNoteChars {
+			return 0, fmt.Errorf("筆記過長（上限 %d 字元）", lim.MaxNoteChars)
+		}
+	}
+	return a.DB.SaveAgentNoteFor(0, n)
+}
+
 // RecallNotes 檢索筆記（共享層＋自己，confirmed 優先），並累計被召回次數。
 func (a *API) RecallNotes(query, kind string, limit int) ([]db.AgentNote, error) {
 	notes, err := a.DB.SearchAgentNotesFor(a.userID, query, kind, limit)

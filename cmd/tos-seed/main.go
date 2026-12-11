@@ -121,8 +121,8 @@ func seed(ctx context.Context, from, to string) (Summary, error) {
 	if fromVer == "" {
 		return sum, fmt.Errorf("來源資料庫缺少 meta.schema_version，看起來不是 tos-auto 資料庫")
 	}
-	if v, err := strconv.Atoi(fromVer); err != nil || v > 11 {
-		return sum, fmt.Errorf("來源 schema_version=%q 無法解析或比此工具支援的 11 新", fromVer)
+	if v, err := strconv.Atoi(fromVer); err != nil || v > 12 {
+		return sum, fmt.Errorf("來源 schema_version=%q 無法解析或比此工具支援的 12 新", fromVer)
 	}
 
 	// 確認來源具備全部待複製的表。

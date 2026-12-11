@@ -427,4 +427,21 @@ CREATE TABLE IF NOT EXISTS usage_ip_daily (
   calls   INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (ip_hash, day)
 ) WITHOUT ROWID;
+
+CREATE TABLE IF NOT EXISTS passkeys (
+  id                INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id           INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  name              TEXT NOT NULL DEFAULT '',
+  credential_id     BLOB NOT NULL UNIQUE,
+  public_key        BLOB NOT NULL,
+  attestation_type  TEXT NOT NULL DEFAULT '',
+  transport         TEXT NOT NULL DEFAULT '',  -- 逗號分隔 WebAuthn transports
+  flags_json        TEXT NOT NULL DEFAULT '{}',
+  authenticator_json TEXT NOT NULL DEFAULT '{}',
+  credential_json   TEXT NOT NULL DEFAULT '{}',
+  created_at        TEXT NOT NULL,
+  last_used_at      TEXT NOT NULL DEFAULT ''
+);
+
+CREATE INDEX IF NOT EXISTS idx_passkeys_user ON passkeys(user_id);
 -- idx_agent_notes_user 於 migrate() 建立：舊庫需先補 user_id 欄位。

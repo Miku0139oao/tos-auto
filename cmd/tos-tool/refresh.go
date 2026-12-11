@@ -159,7 +159,7 @@ func cmdCron(args []string) error {
 	}
 
 	c := cron.New(cron.WithLocation(time.Local))
-	if _, err := c.AddFunc("30 4 * * *", func() { runWeekly("排程 04:30") }); err != nil {
+	if _, err := c.AddFunc("30 4 * * 0", func() { runWeekly("排程 04:30") }); err != nil {
 		return err
 	}
 	if _, err := c.AddFunc("30 6 * * *", runCanary); err != nil {

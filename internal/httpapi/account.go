@@ -9,10 +9,12 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/Miku0139oao/tos-auto/internal/auth"
 )
@@ -92,6 +94,15 @@ func (s *Server) checkCSRF(r *http.Request) bool {
 	return fv != "" && subtle.ConstantTimeCompare([]byte(fv), []byte(c.Value)) == 1
 }
 
+func (s *Server) checkCSRFHeader(r *http.Request) bool {
+	c, err := r.Cookie(csrfCookie)
+	if err != nil || c.Value == "" {
+		return false
+	}
+	hv := r.Header.Get("X-CSRF-Token")
+	return hv != "" && subtle.ConstantTimeCompare([]byte(hv), []byte(c.Value)) == 1
+}
+
 // limitForm 限制表單 body 大小並解析（CSRF 檢查前必須先解析）。
 func limitForm(w http.ResponseWriter, r *http.Request) bool {
 	r.Body = http.MaxBytesReader(w, r.Body, formLimit)
@@ -107,13 +118,161 @@ func safeNext(next string) string {
 	return next
 }
 
-func (s *Server) handleAccountHome(w http.ResponseWriter, r *http.Request, u auth.User, _ string) {
+func (s *Server) populateAccountStats(u auth.User, d *pageData) {
 	count, bytes, _ := s.db.NoteUsageFor(u.ID)
 	tokens, _ := s.auth.ListTokens(u.ID)
-	s.renderPage(w, r, http.StatusOK, tmplAccount, pageData{
-		Title: "帳號", User: &u,
-		NoteCount: count, NoteBytes: bytes, TokenCount: len(tokens),
-	})
+	passkeys, _ := s.auth.ListPasskeys(u.ID)
+	now := s.now().UTC()
+	active := 0
+	for _, t := range tokens {
+		if t.RevokedAt != "" {
+			continue
+		}
+		if t.ExpiresAt != "" {
+			if exp, err := time.Parse(time.RFC3339, t.ExpiresAt); err != nil || !exp.After(now) {
+				continue
+			}
+		}
+		active++
+	}
+	d.NoteCount = count
+	d.NoteBytes = bytes
+	d.NoteBytesLabel = formatBytes(bytes)
+	d.TokenCount = len(tokens)
+	d.ActiveTokens = active
+	d.Passkeys = buildPasskeyViews(passkeys)
+	d.PasskeyCount = len(passkeys)
+	d.TodayCalls = s.usage.TodayCount(u.ID)
+	d.DailyLimit = s.cfg.UserDaily
+	d.HasPassword = u.PasswordHash != ""
+	d.DiscordLinked = u.DiscordID != ""
+	d.UserInitial = initialOf(u.Username)
+	d.CreatedDate = shortDate(u.CreatedAt)
+}
+
+func initialOf(name string) string {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return "U"
+	}
+	r, _ := utf8.DecodeRuneInString(name)
+	return strings.ToUpper(string(r))
+}
+
+func shortDate(ts string) string {
+	if len(ts) >= 10 {
+		return ts[:10]
+	}
+	return ts
+}
+
+func formatBytes(b int64) string {
+	switch {
+	case b >= 1<<20:
+		return fmt.Sprintf("%.2f MiB", float64(b)/(1<<20))
+	case b >= 1024:
+		return fmt.Sprintf("%.1f KiB", float64(b)/1024)
+	default:
+		return fmt.Sprintf("%d B", b)
+	}
+}
+
+func (s *Server) buildTokenViews(tokens []auth.TokenInfo) []tokenView {
+	now := s.now().UTC()
+	out := make([]tokenView, 0, len(tokens))
+	for _, t := range tokens {
+		tv := tokenView{
+			ID:         t.ID,
+			Name:       t.Name,
+			Prefix:     t.Prefix,
+			CreatedAt:  shortDate(t.CreatedAt),
+			LastUsedAt: shortDate(t.LastUsedAt),
+		}
+		switch {
+		case t.RevokedAt != "":
+			tv.Status = "已撤銷"
+			tv.StateClass = "muted"
+			tv.Revoked = true
+		case t.ExpiresAt != "":
+			exp, err := time.Parse(time.RFC3339, t.ExpiresAt)
+			tv.ExpiresAt = shortDate(t.ExpiresAt)
+			if err != nil || !exp.After(now) {
+				tv.Status = "已過期"
+				tv.StateClass = "warn"
+				tv.Expired = true
+			} else {
+				tv.Status = "有效"
+				tv.StateClass = "ok"
+				tv.Active = true
+			}
+		default:
+			tv.ExpiresAt = "永久有效"
+			tv.Status = "有效"
+			tv.StateClass = "ok"
+			tv.Active = true
+		}
+		out = append(out, tv)
+	}
+	return out
+}
+
+func buildPasskeyViews(list []auth.PasskeyInfo) []passkeyView {
+	out := make([]passkeyView, 0, len(list))
+	for _, p := range list {
+		last := shortDate(p.LastUsedAt)
+		if last == "" {
+			last = "尚未使用"
+		}
+		out = append(out, passkeyView{
+			ID:             p.ID,
+			Name:           p.Name,
+			TransportLabel: formatTransports(p.Transport),
+			CreatedAt:      shortDate(p.CreatedAt),
+			LastUsedAt:     last,
+		})
+	}
+	return out
+}
+
+func formatTransports(raw string) string {
+	if strings.TrimSpace(raw) == "" {
+		return "標準金鑰"
+	}
+	var labels []string
+	for _, part := range strings.Split(raw, ",") {
+		switch strings.TrimSpace(part) {
+		case "internal":
+			labels = append(labels, "裝置內建")
+		case "hybrid":
+			labels = append(labels, "跨裝置")
+		case "usb":
+			labels = append(labels, "USB")
+		case "nfc":
+			labels = append(labels, "NFC")
+		case "ble":
+			labels = append(labels, "藍牙")
+		}
+	}
+	if len(labels) == 0 {
+		return "標準金鑰"
+	}
+	return strings.Join(labels, " / ")
+}
+
+func (s *Server) handleAccountHome(w http.ResponseWriter, r *http.Request, u auth.User, _ string) {
+	d := pageData{Title: "帳號總覽", User: &u, Section: "overview", IsAdmin: u.Role == "admin"}
+	switch r.URL.Query().Get("ok") {
+	case "password":
+		d.Flash = "帳號密碼已更新。"
+	case "unlinked":
+		d.Flash = "已解除 Discord 帳號綁定。"
+	case "pk_added":
+		d.Flash = "已新增 Passkey，之後可直接無密碼登入。"
+	case "pk_del":
+		d.Flash = "已移除 Passkey。"
+	}
+	s.populateAccountStats(u, &d)
+	s.renderPage(w, r, http.StatusOK, tmplAccount, d)
 }
 
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
@@ -273,7 +432,9 @@ func (s *Server) finishSignup(w http.ResponseWriter, r *http.Request, userID int
 	}
 	s.setSessionCookie(w, raw)
 	u, _ := s.auth.FindUserByID(userID)
-	s.renderPage(w, r, http.StatusOK, tmplCodes, pageData{Title: "恢復碼", User: &u, Codes: codes})
+	d := pageData{Title: "恢復碼", User: &u, Section: "recovery", Codes: codes}
+	s.populateAccountStats(u, &d)
+	s.renderPage(w, r, http.StatusOK, tmplCodes, d)
 }
 
 func (s *Server) handleTokens(w http.ResponseWriter, r *http.Request, u auth.User, _ string) {
@@ -281,7 +442,9 @@ func (s *Server) handleTokens(w http.ResponseWriter, r *http.Request, u auth.Use
 	if err != nil {
 		s.logf("列出 token 失敗：%v", err)
 	}
-	s.renderPage(w, r, http.StatusOK, tmplTokens, pageData{Title: "API Token", User: &u, Tokens: tokens})
+	d := pageData{Title: "API Token", User: &u, Section: "tokens", Tokens: s.buildTokenViews(tokens)}
+	s.populateAccountStats(u, &d)
+	s.renderPage(w, r, http.StatusOK, tmplTokens, d)
 }
 
 func (s *Server) handleTokensPost(w http.ResponseWriter, r *http.Request, u auth.User, _ string) {
@@ -299,8 +462,19 @@ func (s *Server) handleTokensPost(w http.ResponseWriter, r *http.Request, u auth
 			name = string(r[:64])
 		}
 		ttl := auth.TokenTTL
-		if r.PostFormValue("enduring") == "1" {
-			ttl = -1 // 永久
+		switch r.PostFormValue("ttl") {
+		case "30d":
+			ttl = 30 * 24 * time.Hour
+		case "90d":
+			ttl = 90 * 24 * time.Hour
+		case "365d":
+			ttl = 365 * 24 * time.Hour
+		case "never":
+			ttl = -1
+		default:
+			if r.PostFormValue("enduring") == "1" {
+				ttl = -1
+			}
 		}
 		raw, _, err := s.auth.CreateToken(u.ID, name, ttl)
 		if err != nil {
@@ -308,7 +482,9 @@ func (s *Server) handleTokensPost(w http.ResponseWriter, r *http.Request, u auth
 			s.renderPage(w, r, http.StatusInternalServerError, tmplMessage, pageData{Title: "建立失敗", User: &u, Message: "無法建立 token，請稍後再試。"})
 			return
 		}
-		s.renderPage(w, r, http.StatusOK, tmplTokenCreated, pageData{Title: "Token 已建立", User: &u, Token: raw})
+		d := pageData{Title: "Token 已建立", User: &u, Section: "tokens", Token: raw, TokenName: name}
+		s.populateAccountStats(u, &d)
+		s.renderPage(w, r, http.StatusOK, tmplTokenCreated, d)
 	case "revoke":
 		id, _ := strconv.ParseInt(r.PostFormValue("id"), 10, 64)
 		if id > 0 {
@@ -323,7 +499,9 @@ func (s *Server) handleTokensPost(w http.ResponseWriter, r *http.Request, u auth
 }
 
 func (s *Server) handleRecovery(w http.ResponseWriter, r *http.Request, u auth.User, _ string) {
-	s.renderPage(w, r, http.StatusOK, tmplRecovery, pageData{Title: "恢復碼", User: &u})
+	d := pageData{Title: "恢復碼與安全", User: &u, Section: "recovery"}
+	s.populateAccountStats(u, &d)
+	s.renderPage(w, r, http.StatusOK, tmplRecovery, d)
 }
 
 func (s *Server) handleRecoveryPost(w http.ResponseWriter, r *http.Request, u auth.User, _ string) {
@@ -337,7 +515,9 @@ func (s *Server) handleRecoveryPost(w http.ResponseWriter, r *http.Request, u au
 		s.renderPage(w, r, http.StatusInternalServerError, tmplMessage, pageData{Title: "產生失敗", User: &u, Message: "無法產生恢復碼，請稍後再試。"})
 		return
 	}
-	s.renderPage(w, r, http.StatusOK, tmplCodes, pageData{Title: "恢復碼", User: &u, Codes: codes})
+	d := pageData{Title: "恢復碼", User: &u, Section: "recovery", Codes: codes}
+	s.populateAccountStats(u, &d)
+	s.renderPage(w, r, http.StatusOK, tmplCodes, d)
 }
 
 func (s *Server) handleResetForm(w http.ResponseWriter, r *http.Request) {
@@ -384,10 +564,12 @@ func (s *Server) handleExport(w http.ResponseWriter, r *http.Request, u auth.Use
 		return
 	}
 	tokens, _ := s.auth.ListTokens(u.ID)
+	passkeys, _ := s.auth.ListPasskeys(u.ID)
 	payload := map[string]any{
 		"exported_at": time.Now().UTC().Format(time.RFC3339),
 		"user":        u,
 		"tokens":      tokens,
+		"passkeys":    passkeys,
 		"notes":       notes,
 	}
 	name := sanitizeFilename(u.Username)
@@ -413,16 +595,22 @@ func sanitizeFilename(s string) string {
 }
 
 func (s *Server) handleDeleteForm(w http.ResponseWriter, r *http.Request, u auth.User, _ string) {
-	s.renderPage(w, r, http.StatusOK, tmplDelete, pageData{Title: "刪除帳號", User: &u})
+	d := pageData{Title: "刪除帳號", User: &u, Section: "delete"}
+	s.populateAccountStats(u, &d)
+	s.renderPage(w, r, http.StatusOK, tmplDelete, d)
 }
 
 func (s *Server) handleDelete(w http.ResponseWriter, r *http.Request, u auth.User, _ string) {
 	if !limitForm(w, r) || !s.checkCSRF(r) {
-		s.renderPage(w, r, http.StatusForbidden, tmplDelete, pageData{Title: "刪除帳號", User: &u, Error: "表單已過期，請重新載入後再試。"})
+		d := pageData{Title: "刪除帳號", User: &u, Section: "delete", Error: "表單已過期，請重新載入後再試。"}
+		s.populateAccountStats(u, &d)
+		s.renderPage(w, r, http.StatusForbidden, tmplDelete, d)
 		return
 	}
 	if !strings.EqualFold(strings.TrimSpace(r.PostFormValue("confirm")), u.Username) {
-		s.renderPage(w, r, http.StatusBadRequest, tmplDelete, pageData{Title: "刪除帳號", User: &u, Error: "輸入的名稱與帳號不符，未刪除任何資料。"})
+		d := pageData{Title: "刪除帳號", User: &u, Section: "delete", Error: "輸入的名稱與帳號不符，未刪除任何資料。"}
+		s.populateAccountStats(u, &d)
+		s.renderPage(w, r, http.StatusBadRequest, tmplDelete, d)
 		return
 	}
 	if err := s.auth.DeleteAccount(u.ID); err != nil {
@@ -432,4 +620,57 @@ func (s *Server) handleDelete(w http.ResponseWriter, r *http.Request, u auth.Use
 	}
 	s.clearSessionCookie(w)
 	s.renderPage(w, r, http.StatusOK, tmplMessage, pageData{Title: "帳號已刪除", Message: "你的帳號、token、session、恢復碼與私人筆記已永久刪除。"})
+}
+
+func (s *Server) handlePasswordPost(w http.ResponseWriter, r *http.Request, u auth.User, sessionRaw string) {
+	if !limitForm(w, r) || !s.checkCSRF(r) {
+		s.renderPage(w, r, http.StatusForbidden, tmplMessage, pageData{Title: "表單已過期", User: &u, Message: "請重新載入頁面後再試。"})
+		return
+	}
+	renderErr := func(status int, msg string) {
+		d := pageData{Title: "帳號總覽", User: &u, Section: "overview", IsAdmin: u.Role == "admin", Error: msg}
+		s.populateAccountStats(u, &d)
+		s.renderPage(w, r, status, tmplAccount, d)
+	}
+	if u.PasswordHash != "" {
+		ok, err := s.auth.CheckPassword(u.ID, r.PostFormValue("current_password"))
+		if err != nil || !ok {
+			renderErr(http.StatusUnauthorized, "目前密碼不正確。")
+			return
+		}
+	}
+	pw := r.PostFormValue("password")
+	if pw != r.PostFormValue("password2") {
+		renderErr(http.StatusBadRequest, "兩次輸入的新密碼不一致。")
+		return
+	}
+	if err := s.auth.SetPassword(u.ID, pw); err != nil {
+		renderErr(http.StatusBadRequest, "新密碼不符要求（至少 10 字元）。")
+		return
+	}
+	// 輪換目前瀏覽器 session 以確保安全。
+	if newSess, err := s.auth.CreateSession(u.ID, r.UserAgent(), s.clientIP(r)); err == nil {
+		_ = s.auth.DeleteSession(sessionRaw)
+		s.setSessionCookie(w, newSess)
+	}
+	http.Redirect(w, r, "/account?ok=password", http.StatusSeeOther)
+}
+
+func (s *Server) handleDiscordUnlink(w http.ResponseWriter, r *http.Request, u auth.User, _ string) {
+	if !limitForm(w, r) || !s.checkCSRF(r) {
+		s.renderPage(w, r, http.StatusForbidden, tmplMessage, pageData{Title: "表單已過期", User: &u, Message: "請重新載入頁面後再試。"})
+		return
+	}
+	if u.PasswordHash == "" {
+		d := pageData{Title: "帳號總覽", User: &u, Section: "overview", IsAdmin: u.Role == "admin", Error: "僅透過 Discord 登入的帳號須先設定密碼，才能解除 Discord 綁定。"}
+		s.populateAccountStats(u, &d)
+		s.renderPage(w, r, http.StatusBadRequest, tmplAccount, d)
+		return
+	}
+	if err := s.auth.SetDiscordID(u.ID, ""); err != nil {
+		s.logf("解除綁定 Discord 失敗：%v", err)
+		s.renderPage(w, r, http.StatusInternalServerError, tmplMessage, pageData{Title: "操作失敗", User: &u, Message: "無法解除 Discord 綁定，請稍後再試。"})
+		return
+	}
+	http.Redirect(w, r, "/account?ok=unlinked", http.StatusSeeOther)
 }

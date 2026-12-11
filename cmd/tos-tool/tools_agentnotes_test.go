@@ -53,3 +53,48 @@ func TestMCPAgentNotes(t *testing.T) {
 		t.Fatalf("查無筆記應回 0：%v %+v", err, out)
 	}
 }
+
+func TestServeRememberSharedRole(t *testing.T) {
+	base := testWritableAPI(t)
+	userAPI := base.ForUser(2, toolapi.DefaultLimits)
+	adminAPI := base.ForUser(1, toolapi.DefaultLimits)
+
+	userTools := serveToolsFor(userAPI, false)
+	if len(userTools) != 15 {
+		t.Fatalf("一般使用者可見工具數 = %d，預期 15", len(userTools))
+	}
+	adminTools := serveToolsFor(adminAPI, true)
+	if len(adminTools) != 20 {
+		t.Fatalf("管理員可見工具數 = %d，預期 20", len(adminTools))
+	}
+
+	userRem := findTool(userTools, "tos_remember")
+	if userRem == nil {
+		t.Fatal("找不到 tos_remember")
+	}
+	if _, err := userRem.Handler(map[string]any{"kind": "機制", "key": "test", "text": "不可寫共用", "shared": true}); err == nil {
+		t.Fatal("一般使用者呼叫 shared=true 應被拒絕")
+	}
+
+	adminRem := findTool(adminTools, "tos_remember")
+	out, err := adminRem.Handler(map[string]any{"kind": "機制", "key": "test", "text": "共用層官方規則", "shared": true})
+	if err != nil {
+		t.Fatalf("管理員 shared=true 失敗: %v", err)
+	}
+	if shared, _ := out.(map[string]any)["shared"].(bool); !shared {
+		t.Fatalf("期望回傳 shared=true: %+v", out)
+	}
+
+	// 一般使用者應能從共享層讀到該筆記，但私人配額仍為 0。
+	got, err := userAPI.RecallNotes("共用層官方規則", "", 10)
+	if err != nil || len(got) != 1 {
+		t.Fatalf("user recall 共用筆記 = %+v, err=%v", got, err)
+	}
+	var noteUID int64
+	if err := base.DB.SQL().QueryRow(`SELECT user_id FROM agent_notes WHERE id = ?`, got[0].ID).Scan(&noteUID); err != nil || noteUID != 0 {
+		t.Fatalf("共享筆記 user_id = %d, err=%v（預期 0）", noteUID, err)
+	}
+	if cnt, _, err := base.DB.NoteUsageFor(2); err != nil || cnt != 0 {
+		t.Fatalf("共用層筆記不應佔用使用者私人配額: cnt=%d err=%v", cnt, err)
+	}
+}

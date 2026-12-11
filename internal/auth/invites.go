@@ -91,13 +91,13 @@ func (m *Manager) GenerateRecoveryCodes(userID int64) ([]string, error) {
 	return codes, nil
 }
 
-// ResetPasswordWithRecovery 以「使用者名稱＋恢復碼」重設密碼。
+// ResetPasswordWithRecovery 以「使用者名稱或 email＋恢復碼」重設密碼。
 // 同一交易內：標記恢復碼已用、更新密碼、撤銷全部 session 與 token（design-spec §4.4）。
-func (m *Manager) ResetPasswordWithRecovery(username, code, newPassword string) error {
+func (m *Manager) ResetPasswordWithRecovery(login, code, newPassword string) error {
 	if err := ValidatePassword(newPassword); err != nil {
 		return err
 	}
-	u, err := m.FindUserByUsername(username)
+	u, err := m.FindUserByLogin(login)
 	if err != nil {
 		return err
 	}
@@ -139,6 +139,20 @@ func (m *Manager) AdminResetPassword(userID int64, newPassword string) error {
 	})
 }
 
+// SetPassword 由已登入使用者設定或變更密碼（不強制撤銷 API token）。
+func (m *Manager) SetPassword(userID int64, newPassword string) error {
+	if err := ValidatePassword(newPassword); err != nil {
+		return err
+	}
+	hash, err := HashPassword(newPassword)
+	if err != nil {
+		return err
+	}
+	return m.d.Tx(func(tx *sql.Tx) error {
+		return updatePasswordTx(tx, userID, hash)
+	})
+}
+
 func updatePasswordTx(tx *sql.Tx, userID int64, hash string) error {
 	res, err := tx.Exec(`UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?`, hash, stamp(), userID)
 	if err != nil {
@@ -161,6 +175,7 @@ func (m *Manager) DeleteAccount(userID int64) error {
 		for _, q := range []string{
 			`DELETE FROM sessions WHERE user_id = ?`,
 			`DELETE FROM api_tokens WHERE user_id = ?`,
+			`DELETE FROM passkeys WHERE user_id = ?`,
 			`DELETE FROM recovery_codes WHERE user_id = ?`,
 			`DELETE FROM usage_daily WHERE user_id = ?`,
 			`DELETE FROM agent_notes WHERE user_id = ?`,

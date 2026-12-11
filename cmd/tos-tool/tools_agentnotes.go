@@ -26,6 +26,7 @@ func agentNoteMCPTools(api *toolapi.API) []mcp.Tool {
 				"status": strProp("confirmed（使用者確認）或 unverified（預設）"),
 				"ref":    strProp("相關卡號／關卡，逗號分隔（tos_get_card 會依卡號附掛）"),
 				"id":     intProp("要更新的既有筆記編號（tos_recall 取得；0 表示新增）"),
+				"shared": boolProp("僅管理員：設為 true 時直接寫入共享知識層（所有使用者唯讀可見）"),
 			}),
 			Handler: func(args map[string]any) (any, error) {
 				return mcpRemember(api, args)
@@ -47,12 +48,22 @@ func agentNoteMCPTools(api *toolapi.API) []mcp.Tool {
 	}
 }
 
+func argBool(args map[string]any, key string) bool {
+	switch v := args[key].(type) {
+	case bool:
+		return v
+	case string:
+		return strings.EqualFold(strings.TrimSpace(v), "true")
+	}
+	return false
+}
+
 func mcpRemember(api *toolapi.API, args map[string]any) (any, error) {
 	status := strings.TrimSpace(argStr(args, "status"))
 	if status != "confirmed" {
 		status = "unverified"
 	}
-	id, err := api.RememberNote(db.AgentNote{
+	note := db.AgentNote{
 		ID:     argInt(args, "id", 0),
 		Kind:   strings.TrimSpace(argStr(args, "kind")),
 		Key:    strings.TrimSpace(argStr(args, "key")),
@@ -60,15 +71,30 @@ func mcpRemember(api *toolapi.API, args map[string]any) (any, error) {
 		Source: strings.TrimSpace(argStr(args, "source")),
 		Status: status,
 		Ref:    strings.TrimSpace(argStr(args, "ref")),
-	})
+	}
+	shared := argBool(args, "shared")
+	var (
+		id  int
+		err error
+	)
+	if shared {
+		id, err = api.RememberSharedNote(note)
+	} else {
+		id, err = api.RememberNote(note)
+	}
 	if err != nil {
 		return nil, err
+	}
+	msg := "已寫入知識庫；之後可用 tos_recall 召回，卡片相關筆記會附在 tos_get_card。"
+	if shared {
+		msg = "已寫入共享知識層；所有使用者可用 tos_recall／tos_get_card 讀取。"
 	}
 	return map[string]any{
 		"id":     id,
 		"saved":  true,
+		"shared": shared,
 		"status": status,
-		"note":   "已寫入知識庫；之後可用 tos_recall 召回，卡片相關筆記會附在 tos_get_card。",
+		"note":   msg,
 	}, nil
 }
 
