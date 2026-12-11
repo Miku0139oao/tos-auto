@@ -67,7 +67,7 @@ export interface ShowcaseTab {
   tool: { name: string; input: string; meta: string };
   answerTitle: string;
   rows: { label: string; value: string }[];
-  image?: { src: string; alt: string; width: number; height: number };
+  image?: { src: string; lightSrc?: string; alt: string; width: number; height: number };
   note: string;
 }
 
@@ -112,6 +112,7 @@ export const hero = {
   ],
   preview: {
     image: 'generated/card-2770.svg',
+    lightImage: 'generated/card-2770-light.svg',
     alt: 'tos-tool image 生成的染香綺狐 ‧ 妲己攻略圖卡（#2770，木屬性妖精類，含三圍、雙主動技、隊長技與隊伍技）',
     width: 900,
     height: 1760,
@@ -266,6 +267,7 @@ export const showcase: ShowcaseTab[] = [
     rows: [],
     image: {
       src: 'generated/enemy-1c11aaf6.svg',
+      lightSrc: 'generated/enemy-1c11aaf6-light.svg',
       alt: 'tos-tool image 生成的拼圖盾敵技圖卡，列出效果、機制說明與硬解/軟解對策',
       width: 900,
       height: 911

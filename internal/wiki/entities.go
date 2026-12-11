@@ -284,6 +284,7 @@ func ParseStagePage(pc PageContent) ([]model.Stage, error) {
 
 	var stages []model.Stage
 	var cur *model.Stage
+	var curPrefixes []string
 	var pendingMetas []*model.Stage // 外層子關卡列：頁面頂部會先全部出現，內層再依序出現
 	var openRecords []map[string]string
 	rewards := map[string][]any{}
@@ -291,12 +292,16 @@ func ParseStagePage(pc PageContent) ([]model.Stage, error) {
 
 	closeStage := func() {
 		if cur == nil {
+			curPrefixes = nil
 			return
 		}
 		if len(cur.Waves) == 0 {
 			cur = nil // 沒有波次的空段落不入庫
+			curPrefixes = nil
 			return
 		}
+		assignWaveRounds(cur.Waves, curPrefixes)
+		curPrefixes = nil
 		if cur.Name == "" {
 			cur.Name = heading
 			if cur.Name == "" {
@@ -449,12 +454,13 @@ func ParseStagePage(pc PageContent) ([]model.Stage, error) {
 			}
 		case "關卡數據":
 			st := ensure()
-			w, err := parseWave(tp)
+			w, prefix, err := parseWave(tp)
 			if err != nil {
 				continue
 			}
 			w.Idx = len(st.Waves) + 1
 			st.Waves = append(st.Waves, w)
+			curPrefixes = append(curPrefixes, prefix)
 		case "系列關卡":
 			st := ensure()
 			if name := strings.TrimSpace(tp.Get("name")); name != "" {
@@ -628,12 +634,12 @@ func renderStamina(raw string) string {
 	return renderGameTemplates(raw)
 }
 
-// parseWave 解析一列 {{關卡數據|敵人編號|stage=…|damage=…|…}}。
-func parseWave(tp *Template) (model.Wave, error) {
+// parseWave 解析一列 {{關卡數據|敵人編號|stage=…|damage=…|…}}，同時回傳 stage= 的前導回合文字（空表示延續前一波）。
+func parseWave(tp *Template) (model.Wave, string, error) {
 	w := model.Wave{}
 	pos := tp.Positional()
 	if len(pos) == 0 {
-		return w, fmt.Errorf("關卡數據缺少敵人編號")
+		return w, "", fmt.Errorf("關卡數據缺少敵人編號")
 	}
 	cardID := pos[0]
 	if n, err := strconv.Atoi(cardID); err == nil {
@@ -649,8 +655,9 @@ func parseWave(tp *Template) (model.Wave, error) {
 	w.CD = cleanNumber(tp.Get("turn"))
 	w.Coin = atoiSafe(tp.Get("coin"))
 
-	// stage= 承載波次群組與標記（{{隨機}}、{{雙血}}、{{掉落|白金}}、{{初始CD|2}}）
+	// stage= 承載波次群組（如 "1"、"2"、"1-3"、""）與標記（{{隨機}}、{{雙血}}、{{三血}}、{{亂入}}、{{掉落|白金}}、{{初始CD|2}}）
 	stageRaw := tp.Get("stage")
+	roundPrefix := extractRoundPrefix(stageRaw)
 	var notes []string
 	for _, raw := range FindTemplates(stageRaw) {
 		inner := ParseTemplateBody(raw[2:len(raw)-2], raw)
@@ -662,6 +669,10 @@ func parseWave(tp *Template) (model.Wave, error) {
 			w.Flags = appendUnique(w.Flags, "隨機")
 		case "雙血":
 			w.Flags = appendUnique(w.Flags, "雙血")
+		case "三血":
+			w.Flags = appendUnique(w.Flags, "三血")
+		case "亂入":
+			w.Flags = appendUnique(w.Flags, "亂入")
 		case "掉落":
 			w.Flags = appendUnique(w.Flags, "掉落:"+strings.Join(inner.Positional(), ""))
 		case "初始CD":
@@ -669,6 +680,9 @@ func parseWave(tp *Template) (model.Wave, error) {
 				notes = append(notes, "初始CD "+v)
 			}
 		}
+	}
+	if num := strings.TrimSpace(tp.Get("num")); num != "" && num != "1" {
+		w.Flags = appendUnique(w.Flags, "×"+num)
 	}
 	// turn= 中也可能夾帶 {{初始CD|…}}
 	for _, raw := range FindTemplates(tp.Get("turn")) {
@@ -707,7 +721,94 @@ func parseWave(tp *Template) (model.Wave, error) {
 	for _, id := range reDigitRuns.FindAllString(esRaw, -1) {
 		w.ESIDs = appendUnique(w.ESIDs, id)
 	}
-	return w, nil
+	return w, roundPrefix, nil
+}
+
+// extractRoundPrefix 從 stage= 參數移除 {{...}} 模板後取出回合／範圍標記（如 "2"、"1-3"）。
+func extractRoundPrefix(stageRaw string) string {
+	stripped := stageRaw
+	for _, raw := range FindTemplates(stageRaw) {
+		stripped = strings.ReplaceAll(stripped, raw, "")
+	}
+	s := strings.TrimSpace(stripped)
+	s = strings.TrimPrefix(strings.TrimPrefix(s, "R"), "r")
+	s = strings.TrimRight(strings.TrimSpace(s), "/")
+	return strings.TrimSpace(s)
+}
+
+func hasWaveFlag(w model.Wave, target string) bool {
+	for _, f := range w.Flags {
+		if f == target {
+			return true
+		}
+	}
+	return false
+}
+
+// assignWaveRounds 依維基 stage= 群組語意指派每筆波次的 Round（例如 2-1/2-2、同場多敵、隨機候選）。
+func assignWaveRounds(waves []model.Wave, prefixes []string) {
+	if len(waves) == 0 || len(waves) != len(prefixes) {
+		return
+	}
+	var (
+		curBase    string
+		curMode    string // "hp" | "random" | "coexist"
+		hpTotal    int
+		hpPhase    int
+		groupStart = -1
+	)
+	for i := range waves {
+		prefix := strings.TrimSpace(prefixes[i])
+		hasDouble := hasWaveFlag(waves[i], "雙血")
+		hasTriple := hasWaveFlag(waves[i], "三血")
+		hasRandom := hasWaveFlag(waves[i], "隨機")
+
+		if prefix != "" {
+			curBase = prefix
+			groupStart = i
+			switch {
+			case hasTriple:
+				curMode, hpTotal, hpPhase = "hp", 3, 1
+				waves[i].Round = curBase + "-1"
+			case hasDouble:
+				curMode, hpTotal, hpPhase = "hp", 2, 1
+				waves[i].Round = curBase + "-1"
+			case hasRandom:
+				curMode, hpTotal, hpPhase = "random", 0, 0
+				waves[i].Round = curBase
+			default:
+				curMode, hpTotal, hpPhase = "coexist", 0, 0
+				waves[i].Round = curBase
+			}
+			continue
+		}
+
+		// prefix == ""：延續上一個回合編號
+		if curBase == "" {
+			curBase = strconv.Itoa(i + 1)
+			groupStart = i
+		}
+		switch {
+		case hasTriple:
+			curMode, hpTotal, hpPhase = "hp", 3, 1
+			waves[i].Round = curBase + "-1"
+		case hasDouble:
+			curMode, hpTotal, hpPhase = "hp", 2, 1
+			waves[i].Round = curBase + "-1"
+		case curMode == "hp" && hpPhase < hpTotal:
+			hpPhase++
+			waves[i].Round = fmt.Sprintf("%s-%d", curBase, hpPhase)
+		case curMode == "random":
+			waves[i].Round = curBase
+			waves[i].Flags = appendUnique(waves[i].Flags, "隨機")
+		default:
+			waves[i].Round = curBase
+			waves[i].Flags = appendUnique(waves[i].Flags, "同場")
+			if groupStart >= 0 && groupStart < i {
+				waves[groupStart].Flags = appendUnique(waves[groupStart].Flags, "同場")
+			}
+		}
+	}
 }
 
 // ───────────────────────── 共用工具 ─────────────────────────

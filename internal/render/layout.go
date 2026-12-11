@@ -96,7 +96,7 @@ func layoutPills(items []pillItem, maxW, gap float64) pillLayout {
 	return pl
 }
 
-func renderPillRows(b *strings.Builder, x0, y0 float64, pl pillLayout, gap float64) {
+func renderPillRows(b *strings.Builder, x0, y0 float64, pl pillLayout, gap float64, p themePalette) {
 	y := y0
 	for _, row := range pl.rows {
 		x := x0
@@ -108,15 +108,15 @@ func renderPillRows(b *strings.Builder, x0, y0 float64, pl pillLayout, gap float
 			}
 			bg := it.Bg
 			if bg == "" {
-				bg = colWell
+				bg = p.Well
 			}
 			line := it.Line
 			if line == "" {
-				line = colLineStrong
+				line = p.LineStrong
 			}
 			color := it.Color
 			if color == "" {
-				color = colBody
+				color = p.Body
 			}
 			fam := fontStack
 			if it.Mono {
@@ -332,8 +332,8 @@ func layoutBlocks(blocks []Block, startY float64) ([]placedBlock, float64) {
 	return placed, y
 }
 
-func renderBlockCard(b *strings.Builder, pb preparedBlock, x, y float64, attr attrTheme) {
-	t := tonePalette(pb.block.Tone, attr)
+func renderBlockCard(b *strings.Builder, pb preparedBlock, x, y float64, attr attrTheme, p themePalette) {
+	t := tonePalette(pb.block.Tone, attr, p)
 	fmt.Fprintf(b, `<rect x="%.1f" y="%.1f" width="%.1f" height="%.1f" rx="14" fill="%s" stroke="%s"/>`,
 		x, y, pb.w, pb.h, t.CardBg, t.CardLine)
 
@@ -345,7 +345,7 @@ func renderBlockCard(b *strings.Builder, pb preparedBlock, x, y float64, attr at
 			mw := textEm(pb.block.Meta)*11.5 + 18
 			mx := rightEdge - mw
 			fmt.Fprintf(b, `<rect x="%.1f" y="%.1f" width="%.1f" height="22" rx="6" fill="%s" stroke="%s"/>`,
-				mx, y+12, mw, colWell, colLineStrong)
+				mx, y+12, mw, p.Well, p.LineStrong)
 			fmt.Fprintf(b, `<text x="%.1f" y="%.1f" text-anchor="middle" font-family="%s" font-size="11.5" font-weight="600" fill="%s">%s</text>`,
 				mx+mw/2, y+27, monoStack, attr.Ink, esc(pb.block.Meta))
 			rightEdge = mx - 10
@@ -360,7 +360,7 @@ func renderBlockCard(b *strings.Builder, pb preparedBlock, x, y float64, attr at
 		}
 		if pb.block.Title != "" {
 			avail := rightEdge - tx
-			titleColor := colText
+			titleColor := p.Text
 			if pb.block.Tag == "" {
 				titleColor = attr.Ink
 			}
@@ -369,7 +369,7 @@ func renderBlockCard(b *strings.Builder, pb preparedBlock, x, y float64, attr at
 				tx, y+28, titleColor, fa, esc(pb.block.Title))
 		}
 		fmt.Fprintf(b, `<line x1="%.1f" y1="%.1f" x2="%.1f" y2="%.1f" stroke="%s"/>`,
-			x+20, y+46, x+pb.w-20, y+46, colLine)
+			x+20, y+46, x+pb.w-20, y+46, p.Line)
 		curY = y + 60
 	}
 
@@ -378,7 +378,7 @@ func renderBlockCard(b *strings.Builder, pb preparedBlock, x, y float64, attr at
 		for idx, pi := range pb.items {
 			if idx > 0 {
 				fmt.Fprintf(b, `<line x1="%.1f" y1="%.1f" x2="%.1f" y2="%.1f" stroke="%s" stroke-opacity="0.7"/>`,
-					x+20, curY-2, x+pb.w-20, curY-2, colLine)
+					x+20, curY-2, x+pb.w-20, curY-2, p.Line)
 				curY += 6
 			}
 			if pi.badge != "" || pi.heading != "" || pi.meta != "" {
@@ -388,7 +388,7 @@ func renderBlockCard(b *strings.Builder, pb preparedBlock, x, y float64, attr at
 					mw := textEm(pi.meta)*11 + 14
 					mx := rightEdge - mw
 					fmt.Fprintf(b, `<text x="%.1f" y="%.1f" text-anchor="end" font-family="%s" font-size="11.5" fill="%s">%s</text>`,
-						rightEdge, curY+14, monoStack, colDim, esc(pi.meta))
+						rightEdge, curY+14, monoStack, p.Dim, esc(pi.meta))
 					rightEdge = mx - 8
 				}
 				if pi.badge != "" {
@@ -403,12 +403,12 @@ func renderBlockCard(b *strings.Builder, pb preparedBlock, x, y float64, attr at
 					avail := rightEdge - hx
 					fa := fitAttrs(pi.heading, 14.5, avail)
 					fmt.Fprintf(b, `<text x="%.1f" y="%.1f" font-size="14.5" font-weight="600" fill="%s"%s>%s</text>`,
-						hx, curY+15, colText, fa, esc(pi.heading))
+						hx, curY+15, p.Text, fa, esc(pi.heading))
 				}
 				curY += 24
 			}
 			for _, ln := range pi.lines {
-				renderPreparedLine(b, x+20, curY, ln, pb.block.Tone == "muted", attr)
+				renderPreparedLine(b, x+20, curY, ln, pb.block.Tone == "muted", attr, p)
 				curY += bodyLH
 			}
 			if len(pi.sub) > 0 {
@@ -416,7 +416,7 @@ func renderBlockCard(b *strings.Builder, pb preparedBlock, x, y float64, attr at
 				for _, sl := range pi.sub {
 					fa := fitAttrs(sl, subSize, innerW)
 					fmt.Fprintf(b, `<text x="%.1f" y="%.1f" font-size="%.1f" fill="%s"%s>%s</text>`,
-						x+20, curY+13, subSize, colMuted, fa, esc(sl))
+						x+20, curY+13, subSize, p.Muted, fa, esc(sl))
 					curY += subLH
 				}
 			}
@@ -430,15 +430,15 @@ func renderBlockCard(b *strings.Builder, pb preparedBlock, x, y float64, attr at
 			curY += 8
 			continue
 		}
-		renderPreparedLine(b, x+20, curY, ln, pb.block.Tone == "muted", attr)
+		renderPreparedLine(b, x+20, curY, ln, pb.block.Tone == "muted", attr, p)
 		curY += bodyLH
 	}
 }
 
-func renderPreparedLine(b *strings.Builder, x0, y float64, ln preparedLine, blockMuted bool, attr attrTheme) {
-	fill := colBody
+func renderPreparedLine(b *strings.Builder, x0, y float64, ln preparedLine, blockMuted bool, attr attrTheme, p themePalette) {
+	fill := p.Body
 	if blockMuted || ln.muted {
-		fill = colMuted
+		fill = p.Muted
 	}
 	if ln.accent {
 		if strings.HasPrefix(ln.text, "⇒") {
@@ -461,7 +461,7 @@ type preparedWave struct {
 	h        float64
 }
 
-func prepareWave(wb WaveBlock) preparedWave {
+func prepareWave(wb WaveBlock, p themePalette) preparedWave {
 	pw := preparedWave{wave: wb}
 	var shortPills []pillItem
 	for _, sk := range wb.Skills {
@@ -469,13 +469,13 @@ func prepareWave(wb WaveBlock) preparedWave {
 		if name == "" {
 			continue
 		}
-		bg, line, fg := skillTierPalette(sk.Tier)
+		bg, line, fg := skillTierPalette(sk.Tier, p)
 		dot := ""
 		switch sk.Tier {
 		case "critical":
 			dot = "#ef4444"
 		case "shield":
-			dot = "#818cf8"
+			dot = "#6366f1"
 		case "hazard":
 			dot = "#f59e0b"
 		}
@@ -507,16 +507,16 @@ func prepareWave(wb WaveBlock) preparedWave {
 	return pw
 }
 
-func renderWaveCard(b *strings.Builder, pw preparedWave, specID string, portraits map[int]string, x, y float64, stageAttr attrTheme) {
+func renderWaveCard(b *strings.Builder, pw preparedWave, specID string, portraits map[int]string, x, y float64, stageAttr attrTheme, p themePalette) {
 	wb := pw.wave
-	waveAttr := attrPalette(wb.Attr)
+	waveAttr := attrPalette(wb.Attr, p.IsLight)
 	if wb.Attr == "" {
 		waveAttr = stageAttr
 	}
-	cardBg := colCard
-	cardLine := colLine
+	cardBg := p.Card
+	cardLine := p.Line
 	if wb.IsBoss {
-		cardBg = "#18151a"
+		cardBg = p.BossBg
 		cardLine = waveAttr.Line
 	}
 	fmt.Fprintf(b, `<rect x="%.1f" y="%.1f" width="%.1f" height="%.1f" rx="12" fill="%s" stroke="%s"/>`,
@@ -528,7 +528,7 @@ func renderWaveCard(b *strings.Builder, pw preparedWave, specID string, portrait
 	thumbY := y + 14
 	if wb.CardID > 0 && portraits[wb.CardID] != "" {
 		fmt.Fprintf(b, `<rect x="%.1f" y="%.1f" width="%.0f" height="%.0f" rx="10" fill="%s"/>`,
-			thumbX, thumbY, thumbSz, thumbSz, colWell)
+			thumbX, thumbY, thumbSz, thumbSz, p.Well)
 		fmt.Fprintf(b, `<use href="#wimg-%s-%d" x="%.1f" y="%.1f"/>`,
 			specID, wb.CardID, thumbX, thumbY)
 		fmt.Fprintf(b, `<rect x="%.1f" y="%.1f" width="%.0f" height="%.0f" rx="10" fill="none" stroke="%s" stroke-width="1.2"/>`,
@@ -555,9 +555,9 @@ func renderWaveCard(b *strings.Builder, pw preparedWave, specID string, portrait
 
 	if wb.CD != "" {
 		cdLabel := "CD " + wb.CD
-		cdBg, cdLine, cdFg := colWell, colLineStrong, colBody
+		cdBg, cdLine, cdFg := p.Well, p.LineStrong, p.Body
 		if wb.CD == "1" {
-			cdBg, cdLine, cdFg = "#271f11", "#78561e", colSoftText
+			cdBg, cdLine, cdFg = p.SoftTagBg, p.SoftLine, p.SoftText
 		}
 		cw := textEm(cdLabel)*12 + 20
 		cx := rightEdge - cw
@@ -571,18 +571,18 @@ func renderWaveCard(b *strings.Builder, pw preparedWave, specID string, portrait
 	if wb.IsBoss {
 		bw := 48.0
 		fmt.Fprintf(b, `<rect x="%.1f" y="%.1f" width="%.1f" height="24" rx="6" fill="%s" stroke="%s"/>`,
-			curX, rowY+1, bw, colCritBg, colCritLine)
+			curX, rowY+1, bw, p.CritBg, p.CritLine)
 		fmt.Fprintf(b, `<text x="%.1f" y="%.1f" text-anchor="middle" font-family="%s" font-size="11" font-weight="700" fill="%s">BOSS</text>`,
-			curX+bw/2, rowY+16.5, monoStack, colCritText)
+			curX+bw/2, rowY+16.5, monoStack, p.CritText)
 		curX += bw + 8
 	}
 
 	if wb.Label != "" {
 		lw := textEm(wb.Label)*11.5 + 16
 		fmt.Fprintf(b, `<rect x="%.1f" y="%.1f" width="%.1f" height="24" rx="6" fill="%s" stroke="%s"/>`,
-			curX, rowY+1, lw, colWell, colLineStrong)
+			curX, rowY+1, lw, p.Well, p.LineStrong)
 		fmt.Fprintf(b, `<text x="%.1f" y="%.1f" text-anchor="middle" font-family="%s" font-size="11.5" font-weight="600" fill="%s">%s</text>`,
-			curX+lw/2, rowY+16.5, monoStack, colMuted, esc(wb.Label))
+			curX+lw/2, rowY+16.5, monoStack, p.Muted, esc(wb.Label))
 		curX += lw + 8
 	}
 
@@ -602,12 +602,14 @@ func renderWaveCard(b *strings.Builder, pw preparedWave, specID string, portrait
 		if fl == "" {
 			continue
 		}
-		bg, ln, fg := colWell, colLineStrong, colMuted
+		bg, ln, fg := p.Well, p.LineStrong, p.Muted
 		switch {
-		case strings.Contains(fl, "雙血"):
-			bg, ln, fg = colCritBg, colCritLine, colCritText
-		case strings.Contains(fl, "掉落"):
-			bg, ln, fg = "#271f11", "#78561e", colSoftText
+		case strings.Contains(fl, "雙血"), strings.Contains(fl, "三血"):
+			bg, ln, fg = p.CritBg, p.CritLine, p.CritText
+		case strings.Contains(fl, "同場"):
+			bg, ln, fg = p.ShieldBg, p.ShieldLine, p.ShieldText
+		case strings.Contains(fl, "掉落"), strings.Contains(fl, "亂入"):
+			bg, ln, fg = p.SoftTagBg, p.SoftLine, p.SoftText
 		}
 		flagPills = append(flagPills, pillItem{Text: fl, Bg: bg, Line: ln, Color: fg, FontSz: 11, Height: 22, Radius: 6})
 	}
@@ -625,7 +627,7 @@ func renderWaveCard(b *strings.Builder, pw preparedWave, specID string, portrait
 	}
 	na := fitAttrs(name, 16, nameAvail)
 	fmt.Fprintf(b, `<text x="%.1f" y="%.1f" font-size="16" font-weight="700" fill="%s"%s>%s</text>`,
-		curX, rowY+18, colText, na, esc(name))
+		curX, rowY+18, p.Text, na, esc(name))
 	nameW := textEm(name) * 16
 	if nameW > nameAvail {
 		nameW = nameAvail
@@ -633,14 +635,14 @@ func renderWaveCard(b *strings.Builder, pw preparedWave, specID string, portrait
 	if len(flagPills) > 0 && curX+nameW+10+flagsTotalW <= rightEdge+6 {
 		fx := curX + nameW + 10
 		fpl := layoutPills(flagPills, rightEdge-fx+6, 6)
-		renderPillRows(b, fx, rowY+2, fpl, 6)
+		renderPillRows(b, fx, rowY+2, fpl, 6, p)
 	}
 
 	// Row 2（縮圖右側）: 4 欄對齊數值條（HP | ATK | DEF | 備註）
 	stripY := rowY + 34
 	stripW := float64(contentW) - 14 - thumbSz - 14 - 14 // 728
 	fmt.Fprintf(b, `<rect x="%.1f" y="%.1f" width="%.1f" height="32" rx="8" fill="%s" stroke="%s"/>`,
-		startX, stripY, stripW, colWell, colLine)
+		startX, stripY, stripW, p.Well, p.Line)
 
 	hpVal := orDash(wb.HP)
 	atkVal := orDash(wb.ATK)
@@ -654,38 +656,38 @@ func renderWaveCard(b *strings.Builder, pw preparedWave, specID string, portrait
 		val   string
 		color string
 	}{
-		{startX + 12, 198, "HP", hpVal, colText},
-		{startX + 222, 148, "ATK", atkVal, "#fca5a5"},
-		{startX + 382, 138, "DEF", defVal, colBody},
-		{startX + 532, 184, "備註", noteVal, colMuted},
+		{startX + 12, 198, "HP", hpVal, p.Text},
+		{startX + 222, 148, "ATK", atkVal, p.CritText},
+		{startX + 382, 138, "DEF", defVal, p.Body},
+		{startX + 532, 184, "備註", noteVal, p.Muted},
 	}
 	for i, c := range cols {
 		if i > 0 {
 			fmt.Fprintf(b, `<line x1="%.1f" y1="%.1f" x2="%.1f" y2="%.1f" stroke="%s"/>`,
-				c.x-10, stripY+7, c.x-10, stripY+25, colLine)
+				c.x-10, stripY+7, c.x-10, stripY+25, p.Line)
 		}
 		txt := c.label + " " + c.val
 		fa := fitAttrs(txt, 12.5, c.w)
 		fmt.Fprintf(b, `<text x="%.1f" y="%.1f" font-family="%s" font-size="12.5"%s><tspan fill="%s" font-weight="500">%s </tspan><tspan fill="%s" font-weight="700">%s</tspan></text>`,
-			c.x, stripY+20.5, monoStack, fa, colDim, esc(c.label), c.color, esc(c.val))
+			c.x, stripY+20.5, monoStack, fa, p.Dim, esc(c.label), c.color, esc(c.val))
 	}
 
 	// Row 3: 敵技威脅分級膠囊（展開於縮圖與數值條下方全寬）
 	if pw.skillPL.height > 0 || len(pw.longRows) > 0 {
 		sy := stripY + 42
 		fmt.Fprintf(b, `<text x="%.1f" y="%.1f" font-size="11.5" font-weight="600" fill="%s">敵技</text>`,
-			x+16, sy+17, colDim)
+			x+16, sy+17, p.Dim)
 		if pw.skillPL.height > 0 {
-			renderPillRows(b, x+54, sy, pw.skillPL, 6)
+			renderPillRows(b, x+54, sy, pw.skillPL, 6, p)
 			sy += pw.skillPL.height + 6
 		}
 		for _, lr := range pw.longRows {
 			bh := float64(len(lr))*18 + 10
 			fmt.Fprintf(b, `<rect x="%.1f" y="%.1f" width="754" height="%.1f" rx="7" fill="%s" stroke="%s"/>`,
-				x+54, sy, bh, "#271f11", "#78561e")
+				x+54, sy, bh, p.SoftTagBg, p.SoftLine)
 			for i, l := range lr {
 				fmt.Fprintf(b, `<text x="%.1f" y="%.1f" font-size="12.5" fill="%s">%s</text>`,
-					x+66, sy+17+float64(i)*18, colSoftText, esc(l))
+					x+66, sy+17+float64(i)*18, p.SoftText, esc(l))
 			}
 			sy += bh + 6
 		}
@@ -700,7 +702,7 @@ func orDash(s string) string {
 	return s
 }
 
-func renderExtrasGrid(b *strings.Builder, extras []ExtraList, startY float64, attr attrTheme) float64 {
+func renderExtrasGrid(b *strings.Builder, extras []ExtraList, startY float64, attr attrTheme, p themePalette) float64 {
 	if len(extras) == 0 {
 		return startY
 	}
@@ -720,7 +722,7 @@ func renderExtrasGrid(b *strings.Builder, extras []ExtraList, startY float64, at
 	}
 	placed, endY := layoutBlocks(blocks, startY)
 	for _, pb := range placed {
-		renderBlockCard(b, pb.pb, pb.x, pb.y, attr)
+		renderBlockCard(b, pb.pb, pb.x, pb.y, attr, p)
 	}
 	return endY
 }

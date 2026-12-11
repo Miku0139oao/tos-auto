@@ -179,9 +179,9 @@ func TestStagesWithWaves(t *testing.T) {
 	st := model.Stage{
 		Page: "一諾千金", Name: "誓言的重量 地獄級", Category: "地獄級", Stamina: 50, Battles: 7,
 		Waves: []model.Wave{
-			{Idx: 1, CardID: 367, EnemyName: "戒律守衛", Damage: "7752", HP: "1086570", Def: "660", CD: "2",
+			{Idx: 1, Round: "1", CardID: 367, EnemyName: "戒律守衛", Damage: "7752", HP: "1086570", Def: "660", CD: "2",
 				ESIDs: []string{"853"}, ESNames: []string{"中毒 50%"}},
-			{Idx: 2, CardID: 1077, EnemyName: "弗爾克范格女皇", Flags: []string{"雙血", "掉落"},
+			{Idx: 2, Round: "7-1", CardID: 1077, EnemyName: "弗爾克范格女皇", Flags: []string{"雙血", "掉落"},
 				ESIDs: []string{"909", "911"}, ESNames: []string{"首消水符石盾", "隨機轉珠"}},
 		},
 	}
@@ -194,6 +194,9 @@ func TestStagesWithWaves(t *testing.T) {
 	}
 	if len(found[0].Waves) != 2 || found[0].Waves[1].ESIDs[1] != "911" {
 		t.Errorf("波次資料錯誤：%+v", found[0].Waves)
+	}
+	if found[0].Waves[0].Round != "1" || found[0].Waves[1].Round != "7-1" || len(found[0].Waves[1].Flags) != 2 {
+		t.Errorf("波次回合/Flags 還原錯誤：%+v", found[0].Waves)
 	}
 	// 以頁面名查詢
 	found, err = d.FindStages("一諾千金", 5)

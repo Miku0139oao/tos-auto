@@ -19,6 +19,7 @@ func cmdImage(args []string) error {
 	force := fs.Bool("force", false, "即使資料未變也重新生成（卡片會重新抓角色圖）")
 	noImage := fs.Bool("no-image", false, "不抓角色圖，改用屬性色塊")
 	png := fs.Bool("png", false, "同時輸出 PNG（本機需有 rsvg-convert／Inkscape 或 Chrome／Edge／Firefox）")
+	theme := fs.String("theme", "dark", "配色主題：dark（深色，預設）或 light（淺色）")
 	if err := parseFlags(fs, rest); err != nil {
 		return err
 	}
@@ -38,7 +39,7 @@ func cmdImage(args []string) error {
 			return fmt.Errorf("請提供要渲染的%s名稱", map[string]string{"card": "卡片", "enemy": "敵技", "stage": "關卡"}[sub])
 		}
 		res, err := api.Render(sub, key, toolapi.RenderOptions{
-			OutDir: dir, Force: *force, WithImage: !*noImage, PNG: *png,
+			OutDir: dir, Force: *force, WithImage: !*noImage, PNG: *png, Theme: *theme,
 		})
 		if err != nil {
 			return err

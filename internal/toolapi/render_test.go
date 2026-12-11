@@ -628,3 +628,63 @@ func TestCompactVersionUsesNewerSnapshot(t *testing.T) {
 		t.Errorf("頁尾應取較新的全量時間：%s", v)
 	}
 }
+
+func TestRenderStageRoundsAndBossPhases(t *testing.T) {
+	a := testAPI(t)
+	if err := a.DB.UpsertStages([]model.Stage{{
+		Page: "測試雙血頁", Name: "測試回合分群", Battles: 3,
+		Waves: []model.Wave{
+			{Idx: 1, Round: "1", CardID: 1, EnemyName: "左護法", Flags: []string{"同場"}},
+			{Idx: 2, Round: "1", CardID: 2, EnemyName: "右護法", Flags: []string{"同場"}},
+			{Idx: 3, Round: "2", CardID: 3, EnemyName: "隨機怪", Flags: []string{"隨機"}},
+			{Idx: 4, Round: "3-1", CardID: 4, EnemyName: "最終王", Flags: []string{"雙血"}},
+			{Idx: 5, Round: "3-2", CardID: 4, EnemyName: "最終王"},
+		},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	res, err := a.RenderImage("stage", "測試回合分群", t.TempDir(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(res.File)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svg := string(raw)
+	for _, want := range []string{"R1", "R2", "R3-1", "R3-2", "共 3 層（5 筆敵人）", "同場"} {
+		if !strings.Contains(svg, want) {
+			t.Errorf("回合圖卡缺少 %q", want)
+		}
+	}
+	// 最終回合 3-1 與 3-2 兩條血都要標記為 BOSS
+	if strings.Count(svg, ">BOSS<") != 2 {
+		t.Errorf("王關雙血應有 2 枚 BOSS 標記，實際 %d", strings.Count(svg, ">BOSS<"))
+	}
+}
+
+func TestRenderLightTheme(t *testing.T) {
+	a := testAPI(t)
+	if err := a.DB.UpsertCards([]model.Card{{ID: 1, Name: "淺色測試卡", Attr: "木"}}); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	darkRes, err := a.Render("card", "1", RenderOptions{OutDir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lightRes, err := a.Render("card", "1", RenderOptions{OutDir: dir, Theme: "light"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if darkRes.File == lightRes.File {
+		t.Fatalf("深淺主題輸出檔名不應衝突：%s", lightRes.File)
+	}
+	if !strings.HasSuffix(lightRes.File, "-light.svg") {
+		t.Errorf("淺色檔名應以 -light.svg 結尾：%s", lightRes.File)
+	}
+	raw, _ := os.ReadFile(lightRes.File)
+	if !strings.Contains(string(raw), `fill="#ffffff"`) {
+		t.Error("淺色主題 SVG 應包含白色卡片底色")
+	}
+}

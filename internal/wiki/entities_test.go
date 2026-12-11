@@ -278,6 +278,19 @@ func TestParseStagePage(t *testing.T) {
 	if len(st.Waves) != 6 {
 		t.Fatalf("波次 = %d，期望 6", len(st.Waves))
 	}
+	wantRounds := []string{"1", "1", "2", "2", "7-1", "7-2"}
+	for i, wantR := range wantRounds {
+		if st.Waves[i].Round != wantR {
+			t.Errorf("Wave[%d].Round = %q，期望 %q", i, st.Waves[i].Round, wantR)
+		}
+	}
+	// R1 同場雙敵應標記「同場」，R2 兩候選都應標記「隨機」
+	if !hasWaveFlag(st.Waves[0], "同場") || !hasWaveFlag(st.Waves[1], "同場") {
+		t.Errorf("R1 兩隻敵人應都標記「同場」：%v / %v", st.Waves[0].Flags, st.Waves[1].Flags)
+	}
+	if !hasWaveFlag(st.Waves[2], "隨機") || !hasWaveFlag(st.Waves[3], "隨機") {
+		t.Errorf("R2 兩個候選都應標記「隨機」：%v / %v", st.Waves[2].Flags, st.Waves[3].Flags)
+	}
 	w := st.Waves[0]
 	if w.CardID != 367 || w.HP != "1086570" || w.Damage != "7752" || w.Def != "660" || w.CD != "2" {
 		t.Errorf("W1 數值錯誤：%+v", w)

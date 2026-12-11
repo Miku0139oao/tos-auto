@@ -160,9 +160,13 @@ func TestStructuredBlocksAndWaves(t *testing.T) {
 		Alert:  "入場限制：僅限魔族",
 		Waves: []WaveBlock{
 			{
-				Label: "W1", CardID: 99, EnemyName: "Boss", Attr: "暗", HP: "385,000,000,000", ATK: "99,999", CD: "1",
+				Label: "R7-1", Group: "7", CardID: 99, EnemyName: "Boss", Attr: "暗", HP: "385,000,000,000", ATK: "99,999", CD: "1",
 				IsBoss: true, Flags: []string{"雙血"},
 				Skills: []EnemySkillTag{{Name: "先攻", Tier: "critical"}, {Name: "拼圖盾", Tier: "shield"}},
+			},
+			{
+				Label: "R7-2", Group: "7", CardID: 99, EnemyName: "Boss", Attr: "暗", HP: "420,000,000,000", ATK: "120,000", CD: "1",
+				IsBoss: true,
 			},
 		},
 		WavePortraits: map[int]string{99: "data:image/png;base64,AAAA"},
@@ -175,10 +179,20 @@ func TestStructuredBlocksAndWaves(t *testing.T) {
 	if w != 900 || h <= 220 {
 		t.Fatalf("畫布尺寸異常：%dx%d", w, h)
 	}
-	for _, want := range []string{"ST-1", "入場限制", "僅限魔族", "BOSS", "385,000,000,000", "先攻", "拼圖盾", "成就1", "獎勵1", `<use href="#wimg-ST-1-99"`} {
+	for _, want := range []string{"ST-1", "入場限制", "僅限魔族", "BOSS", "R7-1", "R7-2", "共 1 層（2 筆敵人）", "385,000,000,000", "先攻", "拼圖盾", "成就1", "獎勵1", `<use href="#wimg-ST-1-99"`} {
 		if !strings.Contains(out, want) {
 			t.Errorf("缺少結構元素 %q", want)
 		}
+	}
+
+	lightSpec := spec
+	lightSpec.Theme = "light"
+	lightOut, lw, lh := SVGOpaque(lightSpec)
+	if lw != 900 || lh != h {
+		t.Errorf("淺色版尺寸不一致：%dx%d vs %dx%d", lw, lh, w, h)
+	}
+	if !strings.Contains(lightOut, `fill="#fafafa"`) || !strings.Contains(lightOut, `fill="#ffffff"`) {
+		t.Error("淺色版應使用淺色背景與白色主卡")
 	}
 }
 

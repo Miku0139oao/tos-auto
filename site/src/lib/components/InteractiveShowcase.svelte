@@ -113,13 +113,30 @@
 
                 {#if tab.image}
                   <div class="mt-4">
-                    <img
-                      src={tab.image.src}
-                      alt={tab.image.alt}
-                      width={tab.image.width}
-                      height={tab.image.height}
-                      class="h-auto w-full rounded-xl border border-border shadow-md shadow-zinc-950/10 dark:shadow-black/40"
-                    />
+                    {#if tab.image.lightSrc}
+                      <img
+                        src={tab.image.lightSrc}
+                        alt={tab.image.alt}
+                        width={tab.image.width}
+                        height={tab.image.height}
+                        class="block h-auto w-full rounded-xl border border-border shadow-md shadow-zinc-950/10 dark:hidden"
+                      />
+                      <img
+                        src={tab.image.src}
+                        alt={tab.image.alt}
+                        width={tab.image.width}
+                        height={tab.image.height}
+                        class="hidden h-auto w-full rounded-xl border border-border shadow-md dark:block dark:shadow-black/40"
+                      />
+                    {:else}
+                      <img
+                        src={tab.image.src}
+                        alt={tab.image.alt}
+                        width={tab.image.width}
+                        height={tab.image.height}
+                        class="h-auto w-full rounded-xl border border-border shadow-md shadow-zinc-950/10 dark:shadow-black/40"
+                      />
+                    {/if}
                   </div>
                 {/if}
               </div>

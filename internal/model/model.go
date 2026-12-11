@@ -106,6 +106,7 @@ type Stage struct {
 // Wave 是關卡中的一波敵人。
 type Wave struct {
 	Idx       int      `json:"idx"`
+	Round     string   `json:"round,omitempty"`   // 關卡回合／層數（如 "1"、"2-1"、"2-2"、"1-3"）
 	CardID    int      `json:"card_id,omitempty"` // 敵人所屬卡片編號（可能為 0）
 	EnemyName string   `json:"enemy_name,omitempty"`
 	Attr      string   `json:"attr,omitempty"`

@@ -881,7 +881,14 @@ func (d *DB) Waves(stageID int64) ([]model.Wave, error) {
 			&w.Def, &w.CD, &w.Coin, &flags, &esIDs, &esNames, &w.Note); err != nil {
 			return nil, err
 		}
-		w.Flags = parseJSONList(flags)
+		rawFlags := parseJSONList(flags)
+		for _, f := range rawFlags {
+			if strings.HasPrefix(f, "@r:") {
+				w.Round = strings.TrimPrefix(f, "@r:")
+				continue
+			}
+			w.Flags = append(w.Flags, f)
+		}
 		w.ESIDs = parseJSONList(esIDs)
 		w.ESNames = parseJSONList(esNames)
 		out = append(out, w)

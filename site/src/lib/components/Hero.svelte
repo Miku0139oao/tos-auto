@@ -75,13 +75,30 @@
       </div>
 
       <figure class="mx-auto w-full max-w-[420px] lg:justify-self-end">
-        <img
-          src={hero.preview.image}
-          alt={hero.preview.alt}
-          width={hero.preview.width}
-          height={hero.preview.height}
-          class="h-auto w-full rounded-2xl border border-border shadow-xl shadow-zinc-950/15 dark:shadow-black/60"
-        />
+        {#if hero.preview.lightImage}
+          <img
+            src={hero.preview.lightImage}
+            alt={hero.preview.alt}
+            width={hero.preview.width}
+            height={hero.preview.height}
+            class="block h-auto w-full rounded-2xl border border-border shadow-xl shadow-zinc-950/15 dark:hidden"
+          />
+          <img
+            src={hero.preview.image}
+            alt={hero.preview.alt}
+            width={hero.preview.width}
+            height={hero.preview.height}
+            class="hidden h-auto w-full rounded-2xl border border-border shadow-xl dark:block dark:shadow-black/60"
+          />
+        {:else}
+          <img
+            src={hero.preview.image}
+            alt={hero.preview.alt}
+            width={hero.preview.width}
+            height={hero.preview.height}
+            class="h-auto w-full rounded-2xl border border-border shadow-xl shadow-zinc-950/15 dark:shadow-black/60"
+          />
+        {/if}
         <figcaption class="mt-3 flex flex-col gap-1 text-xs text-muted-foreground sm:flex-row sm:items-center sm:justify-between">
           <code class="w-fit rounded bg-muted px-2 py-0.5 font-mono text-foreground">
             {hero.preview.command}

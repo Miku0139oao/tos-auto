@@ -288,7 +288,11 @@ RETURNING id`,
 		return err
 	}
 	for _, w := range st.Waves {
-		flags := JSONOr(w.Flags, "[]")
+		dbFlags := w.Flags
+		if w.Round != "" {
+			dbFlags = append([]string{"@r:" + w.Round}, w.Flags...)
+		}
+		flags := JSONOr(dbFlags, "[]")
 		esIDs := JSONOr(w.ESIDs, "[]")
 		esNames := JSONOr(w.ESNames, "[]")
 		if _, err := tx.Exec(`

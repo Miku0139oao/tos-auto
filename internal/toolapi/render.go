@@ -40,8 +40,9 @@ type RenderResult struct {
 type RenderOptions struct {
 	OutDir    string
 	Force     bool
-	WithImage bool // 是否嵌入維基圖片
-	PNG       bool // 是否同時輸出 PNG
+	WithImage bool   // 是否嵌入維基圖片
+	PNG       bool   // 是否同時輸出 PNG
+	Theme     string // "dark"（預設）| "light"
 }
 
 // CheckEntry 是 manifest 中單一圖卡的狀態。
@@ -649,6 +650,42 @@ func classifyEnemySkillTier(name string) string {
 	}
 }
 
+// resolveWaveGroups 回傳與 waves 等長的回合群組鍵，將雙血／三血（如 "7-1"、"7-2"）歸為同一組 "7"，
+// 並保留獨立範圍（如 "1-3"）與同場雙敵共組語意。
+func resolveWaveGroups(waves []WaveView) []string {
+	groups := make([]string, len(waves))
+	for i, w := range waves {
+		r := strings.TrimSpace(w.Round)
+		if r == "" {
+			groups[i] = strconv.Itoa(w.Idx)
+			continue
+		}
+		if dash := strings.LastIndexByte(r, '-'); dash > 0 {
+			suf := r[dash+1:]
+			base := r[:dash]
+			isHP := hasWaveFlag(w.Flags, "雙血") || hasWaveFlag(w.Flags, "三血")
+			if !isHP && (suf == "2" || suf == "3") && i > 0 && groups[i-1] == base {
+				isHP = true
+			}
+			if isHP {
+				groups[i] = base
+				continue
+			}
+		}
+		groups[i] = r
+	}
+	return groups
+}
+
+func hasWaveFlag(flags []string, target string) bool {
+	for _, f := range flags {
+		if f == target {
+			return true
+		}
+	}
+	return false
+}
+
 // buildStageSpec 把關卡詳情組成結構化圖卡內容（屬性層徽章、體力／層數／EXP、波次卡片、成就與獎勵）。
 func (a *API) buildStageSpec(sv StageView) render.CardSpec {
 	st := sv.Stage
@@ -699,13 +736,12 @@ func (a *API) buildStageSpec(sv StageView) render.CardSpec {
 		spec.Alert = "入場限制：" + parser.NormalizeWikiText(st.LimitText)
 	}
 
-	lastIdx := 0
-	for _, w := range sv.Waves {
-		if w.Idx > lastIdx {
-			lastIdx = w.Idx
-		}
+	groups := resolveWaveGroups(sv.Waves)
+	lastGroup := ""
+	if len(groups) > 0 {
+		lastGroup = groups[len(groups)-1]
 	}
-	for _, w := range sv.Waves {
+	for idx, w := range sv.Waves {
 		eName := parser.NormalizeWikiText(strings.TrimSpace(w.EnemyName))
 		if eName == "" {
 			eName = "未知敵人"
@@ -739,14 +775,19 @@ func (a *API) buildStageSpec(sv StageView) render.CardSpec {
 			}
 		}
 
-		isBoss := lastIdx > 0 && w.Idx == lastIdx
+		isBoss := lastGroup != "" && groups[idx] == lastGroup
 		for _, fl := range w.Flags {
 			if strings.Contains(fl, "BOSS") || strings.Contains(fl, "王關") {
 				isBoss = true
 			}
 		}
+		label := fmt.Sprintf("R%d", w.Idx)
+		if strings.TrimSpace(w.Round) != "" {
+			label = "R" + strings.TrimSpace(w.Round)
+		}
 		spec.Waves = append(spec.Waves, render.WaveBlock{
-			Label:     fmt.Sprintf("W%d", w.Idx),
+			Label:     label,
+			Group:     groups[idx],
 			CardID:    w.CardID,
 			EnemyName: eName,
 			Attr:      wAttr,
@@ -996,6 +1037,11 @@ func (a *API) Render(kind, key string, opt RenderOptions) (*RenderResult, error)
 
 	dataVersion := a.DB.DataVersion()
 	spec.Footer = a.compactVersion()
+	if strings.EqualFold(strings.TrimSpace(opt.Theme), "light") {
+		spec.Theme = "light"
+		fileBase += "-light"
+		manifestKey += ":light"
+	}
 	raw, err := json.Marshal(spec)
 	if err != nil {
 		return nil, err
