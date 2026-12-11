@@ -93,8 +93,11 @@ func (s *Server) verifySessionMCPToken(raw string, now time.Time) (auth.User, bo
 }
 
 // handleAPISession GET /api/session。
-// 回應：{"user_id","username","role","mcp_token","mcp_token_expires_at"}；
+// 回應：{"user_id","username","role","plan","chat_daily_quota","mcp_token","mcp_token_expires_at"}；
 // 未登入或 session 失效一律 401 JSON（不導向登入頁，方便其他服務判斷）。
+//
+// plan 為 "free"|"pro"；chat_daily_quota 是使用者的每日配額覆寫值
+// （0＝交回 go-agent 預設 member_per_day、-1＝無限制、>0＝每日上限；§7.2）。
 //
 // 限流分兩層：呼叫端 IP（chat 後端是共用來源，給較寬的 10 rps／burst 300，避免
 // 全體使用者共用一個小桶）＋單一 session（5 rps／burst 30，防單一工作階段狂打）。
@@ -146,6 +149,16 @@ func (s *Server) handleAPISession(w http.ResponseWriter, r *http.Request) {
 	// 換發可用於 /mcp 的憑證屬敏感操作，寫入使用者日誌（不含 token 本身）。
 	s.recordRequestLog(r, u.ID, "token", "token:session", "", "ok", 0)
 
+	// 方案與 chat 配額（§7.2）：go-agent 只透傳與強制，不自行計算配額。
+	plan, chatQuota, err := s.db.UserPlanAndChatQuota(u.ID)
+	if err != nil {
+		s.logf("讀取方案配額失敗 user=%d：%v", u.ID, err)
+		plan, chatQuota = "", 0
+	}
+	if strings.TrimSpace(plan) != "pro" {
+		plan = "free"
+	}
+
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Vary", "Cookie")
@@ -153,6 +166,8 @@ func (s *Server) handleAPISession(w http.ResponseWriter, r *http.Request) {
 		"user_id":              u.ID,
 		"username":             u.Username,
 		"role":                 u.Role,
+		"plan":                 plan,
+		"chat_daily_quota":     chatQuota,
 		"mcp_token":            token,
 		"mcp_token_expires_at": exp.Format(time.RFC3339),
 	})

@@ -7,6 +7,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -69,6 +70,25 @@ func FilterVisible(tools []Tool, admin bool) []Tool {
 		out = append(out, t)
 	}
 	return out
+}
+
+// MaxToolImageBytes 是單張隨工具結果回傳圖片的上限（5 MiB）。
+// 超過上限的圖片會被略過，避免把過大的 payload 塞進單一 JSON-RPC 回應。
+const MaxToolImageBytes = 5 << 20
+
+// ImageContent 是一張隨工具結果回傳的 MCP image content。
+// Data 由 server 以 base64 編碼後放進 content 的 data 欄位。
+type ImageContent struct {
+	MIMEType string
+	Data     []byte
+}
+
+// MediaResult 是「資料＋圖片」的複合工具結果：Result 依一般規則序列化為
+// text content，Images 逐一轉成 MCP image content 接在其後。
+// Handler 回傳 MediaResult（或 *MediaResult）即觸發此行為；其他回傳值不變。
+type MediaResult struct {
+	Result any
+	Images []ImageContent
 }
 
 // Server 是 MCP stdio server。
@@ -354,6 +374,17 @@ func (s *Server) handle(ctx context.Context, req *request) *response {
 					"isError": true,
 				})
 			}
+			// MediaResult 拆成「結果本體＋圖片」；圖片轉成 MCP image content
+			// （base64），client 可據此直接顯示圖卡。
+			var images []ImageContent
+			switch mr := out.(type) {
+			case MediaResult:
+				images, out = mr.Images, mr.Result
+			case *MediaResult:
+				if mr != nil {
+					images, out = mr.Images, mr.Result
+				}
+			}
 			text, _, _, merr := MarshalToolResult(out, MaxToolTextBytes)
 			if merr != nil {
 				return reply(map[string]any{
@@ -361,8 +392,20 @@ func (s *Server) handle(ctx context.Context, req *request) *response {
 					"isError": true,
 				})
 			}
+			content := make([]map[string]any, 0, 1+len(images))
+			content = append(content, map[string]any{"type": "text", "text": text})
+			for _, img := range images {
+				if img.MIMEType == "" || len(img.Data) == 0 || len(img.Data) > MaxToolImageBytes {
+					continue
+				}
+				content = append(content, map[string]any{
+					"type":     "image",
+					"data":     base64.StdEncoding.EncodeToString(img.Data),
+					"mimeType": img.MIMEType,
+				})
+			}
 			return reply(map[string]any{
-				"content": []map[string]any{{"type": "text", "text": text}},
+				"content": content,
 				"isError": false,
 			})
 		}
@@ -377,6 +420,18 @@ func (s *Server) handle(ctx context.Context, req *request) *response {
 // 回傳已序列化的回應；replied=false 表示通知或無回應，HTTP 層應回 202、無 body。
 // batch（JSON 陣列）與無法解析的輸入會得到 -32600／-32700 錯誤回應。
 func (s *Server) HandleMessage(ctx context.Context, raw []byte) (out []byte, replied bool, err error) {
+	// stateless（HTTP）路徑沒有 stdio 的 per-call goroutine 保護，panic 會直接
+	// 穿透到 handler；在此兜底回 -32603，避免整個請求連線被帶走。
+	defer func() {
+		if r := recover(); r != nil {
+			s.logf("HandleMessage panic：%v", r)
+			out, replied, err = marshalHTTPResponse(map[string]any{
+				"jsonrpc": "2.0",
+				"id":      nil,
+				"error":   map[string]any{"code": -32603, "message": fmt.Sprintf("內部錯誤：%v", r)},
+			})
+		}
+	}()
 	if !json.Valid(raw) {
 		return marshalHTTPResponse(map[string]any{
 			"jsonrpc": "2.0",

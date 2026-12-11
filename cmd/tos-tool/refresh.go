@@ -1,9 +1,10 @@
 // refresh 子命令（每週資料刷新）與 cron 子命令（長駐排程器）。
 // 契約見 docs/tos-ai-mcp/integration-spec.md §6：
-//   - `tos-tool refresh weekly`：維基增量 → 隊伍技 → 論壇；flags 依 §6；
-//   - `tos-tool cron`：robfig/cron v3 長駐排程——每週 04:30 刷新、每日 06:30
-//     巴哈 canary（失敗 → Discord webhook）、開機補跑（上次成功刷新超過
-//     7 天即立即執行）；systemd 只需 Type=simple＋Restart=always；
+//   - `tos-tool refresh weekly`：維基增量 → 官方 gameAsset → 隊伍技 → 論壇；flags 依 §6；
+//   - `tos-tool cron`：robfig/cron v3 長駐排程——每週日 04:30 刷新、每日 05:15 官方
+//     gameAsset 增量（有變更時自動比對）、每日 06:30 巴哈 canary（失敗 → Discord
+//     webhook）、開機補跑（上次成功刷新超過 7 天即立即執行）；systemd 只需
+//     Type=simple＋Restart=always；
 //   - 不入互動輸入；憑證（webhook）一律經環境變數注入。
 package main
 
@@ -23,6 +24,7 @@ import (
 	"github.com/robfig/cron/v3"
 
 	"github.com/Miku0139oao/tos-auto/internal/db"
+	"github.com/Miku0139oao/tos-auto/internal/official"
 	"github.com/Miku0139oao/tos-auto/internal/refresh"
 )
 
@@ -35,6 +37,10 @@ func cmdRefresh(args []string) error {
 	skipStages := fs.Bool("skip-stages", false, "跳過維基關卡")
 	skipForum := fs.Bool("skip-forum", false, "跳過論壇")
 	skipTeam := fs.Bool("skip-team", false, "跳過 tos-tools 隊伍技")
+	skipOfficial := fs.Bool("skip-official", false, "跳過官方 gameAsset 第二來源")
+	officialSource := fs.String("official-source", "", "官方資料來源（loginConfigs URL／索引 URL／快照目錄；預設用版本化 URL）")
+	officialVersion := fs.String("official-version", "", "官方遊戲版本（預設 TOS_OFFICIAL_VERSION → official_config）")
+	officialVersionKey := fs.String("official-version-key", "", "官方版本金鑰（預設 TOS_OFFICIAL_VERSION_KEY → official_config）")
 	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
@@ -57,13 +63,19 @@ func cmdRefresh(args []string) error {
 	defer cancel()
 	start := time.Now()
 	sum, err := refresh.RunWeekly(ctx, refresh.Options{
-		DBPath:     path,
-		ForumPages: *forumPages,
-		SkipCards:  *skipCards,
-		SkipStages: *skipStages,
-		SkipForum:  *skipForum,
-		SkipTeam:   *skipTeam,
-		Logf:       progress,
+		DBPath:       path,
+		ForumPages:   *forumPages,
+		SkipCards:    *skipCards,
+		SkipStages:   *skipStages,
+		SkipForum:    *skipForum,
+		SkipTeam:     *skipTeam,
+		SkipOfficial: *skipOfficial,
+		Official: official.Options{
+			Source:     *officialSource,
+			Version:    *officialVersion,
+			VersionKey: *officialVersionKey,
+		},
+		Logf: progress,
 	})
 
 	if *jsonOut {
@@ -108,6 +120,10 @@ func resolveRefreshDBPath(flagPath string) string {
 // 時區跟隨系統；systemd unit 可用 Environment=TZ=Asia/Taipei 指定。
 func cmdCron(args []string) error {
 	fs, dbPath, _ := newFlagSet("cron")
+	skipOfficial := fs.Bool("skip-official", false, "全域關閉每日官方 gameAsset 更新")
+	officialSource := fs.String("official-source", "", "官方資料來源（loginConfigs URL／索引 URL／快照目錄）")
+	officialVersion := fs.String("official-version", "", "官方遊戲版本（預設 TOS_OFFICIAL_VERSION → official_config）")
+	officialVersionKey := fs.String("official-version-key", "", "官方版本金鑰（預設 TOS_OFFICIAL_VERSION_KEY → official_config）")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -157,9 +173,36 @@ func cmdCron(args []string) error {
 		}
 		logf("cron：canary OK（%d 筆，%d ms）", res.Refs, res.Ms)
 	}
+	runOfficial := func(trigger string) {
+		logf("cron：開始官方 gameAsset 更新（%s）", trigger)
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+		defer cancel()
+		sum, err := refresh.RunOfficial(ctx, refresh.Options{
+			DBPath:       path,
+			SkipOfficial: *skipOfficial,
+			Official: official.Options{
+				Source:     *officialSource,
+				Version:    *officialVersion,
+				VersionKey: *officialVersionKey,
+			},
+			Logf: logf,
+		})
+		if err != nil {
+			if strings.Contains(err.Error(), "已在執行中") {
+				logf("cron：略過本輪官方更新（%v）", err)
+				return
+			}
+			alert("tos-ai 官方資料更新失敗（" + trigger + "）：" + err.Error())
+			return
+		}
+		logf("cron：官方資料更新完成（OK=%v）", sum.OK)
+	}
 
 	c := cron.New(cron.WithLocation(time.Local))
 	if _, err := c.AddFunc("30 4 * * 0", func() { runWeekly("排程 04:30") }); err != nil {
+		return err
+	}
+	if _, err := c.AddFunc("15 5 * * *", func() { runOfficial("排程 05:15") }); err != nil {
 		return err
 	}
 	if _, err := c.AddFunc("30 6 * * *", runCanary); err != nil {
@@ -182,7 +225,7 @@ func cmdCron(args []string) error {
 	}()
 
 	c.Start()
-	logf("cron：排程已啟動（每週 04:30 刷新、每日 06:30 canary；時區 %s）", time.Local)
+	logf("cron：排程已啟動（每週日 04:30 刷新、每日 05:15 官方更新、每日 06:30 canary；時區 %s）", time.Local)
 
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)

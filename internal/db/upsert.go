@@ -64,8 +64,54 @@ ON CONFLICT(id) DO UPDATE SET
 	if err := replaceJoinTags(tx, "card_tags", "card_id", int64(c.ID), c.Tags); err != nil {
 		return err
 	}
-	body := c.Name + " " + c.Series + " " + c.Attr + " " + c.Race + " " + c.Source
+	body := cardFTSBodyTx(tx, c)
 	return refreshFTS(tx, "card", int64(c.ID), c.Name, body)
+}
+
+// cardFTSBodyTx 組合卡片的全文檢索文本，涵蓋卡名、系列、屬性、種族、取得來源，
+// 以及已收錄的主動／隊長技效果、隊伍技描述與標籤中文名稱，讓技能與隊伍技關鍵字可直接查到卡。
+func cardFTSBodyTx(tx *sql.Tx, c *model.Card) string {
+	parts := []string{c.Name, c.Series, c.Attr, c.Race, c.Source}
+	for _, skName := range []string{c.ActiveSkill, c.ActiveSkill2, c.LeaderSkill} {
+		skName = strings.TrimSpace(skName)
+		if skName == "" {
+			continue
+		}
+		var eff string
+		if err := tx.QueryRow(`SELECT effect FROM skills WHERE name = ? AND kind IN ('active','leader','combo') ORDER BY id LIMIT 1`, skName).Scan(&eff); err == nil && eff != "" {
+			parts = append(parts, eff)
+		}
+	}
+	if rows, err := tx.Query(`SELECT description, skill_tags FROM team_skills WHERE card_id = ? ORDER BY seq`, c.ID); err == nil {
+		var ts []string
+		for rows.Next() {
+			var desc, stags string
+			if rows.Scan(&desc, &stags) == nil {
+				if desc != "" {
+					ts = append(ts, desc)
+				}
+				if stags != "" {
+					ts = append(ts, stags)
+				}
+			}
+		}
+		rows.Close()
+		parts = append(parts, ts...)
+	}
+	if len(c.Tags) > 0 {
+		if rows, err := tx.Query(`SELECT name FROM tags WHERE slug IN (`+placeholders(len(c.Tags))+`)`, anyArgs(c.Tags)...); err == nil {
+			var tnames []string
+			for rows.Next() {
+				var nm string
+				if rows.Scan(&nm) == nil && nm != "" {
+					tnames = append(tnames, nm)
+				}
+			}
+			rows.Close()
+			parts = append(parts, tnames...)
+		}
+	}
+	return strings.Join(parts, " ")
 }
 
 // ───────────────────────── 寫入：技能 ─────────────────────────

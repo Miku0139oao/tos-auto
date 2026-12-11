@@ -246,8 +246,8 @@ func cmdCheckupImport(args []string) error {
 		nick = "（未提供顯示名稱）"
 	}
 	fmt.Printf("匯入完成：UID %d %s\n", summary.UID, nick)
-	fmt.Printf("背包：%d 張不同卡片（API 回傳 %d 筆，含重複副本；滿等 %d 張）\n",
-		summary.UniqueCards, summary.Copies, summary.LevelMax)
+	fmt.Printf("背包：%d 張 · %d 種（滿等 %d 種；副本逐份保存）\n",
+		summary.Copies, summary.UniqueCards, summary.LevelMax)
 	fmt.Printf("遊戲內資料更新：%s\n", dash(summary.CardsUpdatedAt))
 	return nil
 }
@@ -294,10 +294,11 @@ func cmdCheckupShow(args []string) error {
 	}
 	if *jsonOut {
 		return printJSON(map[string]any{
-			"player": prof.Player, "card_count": len(cards), "level_max": levelMax, "cards": cards[:n],
+			"player": prof.Player, "card_count": len(cards), "copy_count": prof.Copies,
+			"level_max": levelMax, "cards": cards[:n],
 		})
 	}
-	fmt.Printf("UID %d %s：%d 張卡（滿等 %d）\n", prof.Player.UID, dash(prof.Player.Nickname), len(cards), levelMax)
+	fmt.Printf("UID %d %s：%d 張 · %d 種（滿等 %d 種）\n", prof.Player.UID, dash(prof.Player.Nickname), prof.Copies, len(cards), levelMax)
 	if n < len(cards) {
 		fmt.Printf("（顯示前 %d 張；--all 顯示全部）\n", n)
 	}

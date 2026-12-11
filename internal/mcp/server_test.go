@@ -3,8 +3,10 @@ package mcp
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -315,6 +317,30 @@ func TestHandleMessage(t *testing.T) {
 	}
 }
 
+// 工具 handler panic 不得穿透 HandleMessage（HTTP stateless 路徑沒有 goroutine 保護）。
+func TestHandleMessageRecoversToolPanic(t *testing.T) {
+	srv := &Server{
+		Name: "panic-server", Version: "0.0.1",
+		Tools: []Tool{{
+			Name:    "boom",
+			Handler: func(map[string]any) (any, error) { panic("boom") },
+		}},
+	}
+	out, replied, err := srv.HandleMessage(context.Background(),
+		[]byte(`{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"boom","arguments":{}}}`))
+	if err != nil || !replied {
+		t.Fatalf("panic 應轉成錯誤回應：replied=%v err=%v", replied, err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(out, &m); err != nil {
+		t.Fatalf("回應不是合法 JSON：%s", out)
+	}
+	errObj := m["error"].(map[string]any)
+	if errObj["code"].(float64) != -32603 || !strings.Contains(fmt.Sprint(errObj["message"]), "boom") {
+		t.Fatalf("panic 回應 = %v", errObj)
+	}
+}
+
 // 隱藏工具不得出現在 tools/list，也無法被呼叫（FilterVisible）。
 func TestFilterVisible(t *testing.T) {
 	tools := []Tool{
@@ -381,5 +407,52 @@ func TestMarshalToolResultFallback(t *testing.T) {
 	var m map[string]any
 	if err := json.Unmarshal([]byte(text), &m); err != nil || m["truncated"] != true {
 		t.Fatalf("fallback 內容 = %q", text)
+	}
+}
+
+// MediaResult：Result 序列化為 text content，Images 轉成 MCP image content
+// （base64 data＋mimeType）；空 mime、空資料與超過 MaxToolImageBytes 的圖片
+// 一律略過，不得混進 content。
+func TestToolsCallMediaResult(t *testing.T) {
+	srv := &Server{
+		Name: "media", Version: "0",
+		Tools: []Tool{{
+			Name:        "render",
+			InputSchema: map[string]any{"type": "object"},
+			Handler: func(args map[string]any) (any, error) {
+				return MediaResult{
+					Result: map[string]any{"file": "card-1.svg"},
+					Images: []ImageContent{
+						{MIMEType: "image/svg+xml", Data: []byte("<svg>ok</svg>")},
+						{MIMEType: "", Data: []byte("no-mime")},
+						{MIMEType: "image/png", Data: nil},
+						{MIMEType: "image/png", Data: make([]byte, MaxToolImageBytes+1)},
+					},
+				}, nil
+			},
+		}},
+	}
+	resps := responsesByID(t, runRequests(t, srv, []string{
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"render","arguments":{}}}`,
+	}))
+	result := resps[1]["result"].(map[string]any)
+	if result["isError"].(bool) {
+		t.Fatalf("MediaResult 呼叫不應標記 isError：%v", result)
+	}
+	content := result["content"].([]any)
+	if len(content) != 2 {
+		t.Fatalf("content 數 = %d，預期 text＋1 張圖：%v", len(content), content)
+	}
+	text := content[0].(map[string]any)
+	if text["type"] != "text" || !strings.Contains(text["text"].(string), "card-1.svg") {
+		t.Fatalf("text content = %v", text)
+	}
+	img := content[1].(map[string]any)
+	if img["type"] != "image" || img["mimeType"] != "image/svg+xml" {
+		t.Fatalf("image content = %v", img)
+	}
+	data, err := base64.StdEncoding.DecodeString(img["data"].(string))
+	if err != nil || string(data) != "<svg>ok</svg>" {
+		t.Fatalf("image data 解碼 = %q err=%v", data, err)
 	}
 }

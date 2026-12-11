@@ -21,7 +21,13 @@ func TestCheckupProfileRoundTrip(t *testing.T) {
 		{CardID: 2, Level: 60, SkillLevel: 3, EnhanceLevel: 1},
 		{CardID: 999, Level: 7}, // 本機卡片庫沒有
 	}
-	if err := d.SaveCheckupProfile(player, cards, `{"raw":true}`); err != nil {
+	copies := []CheckupCardCopy{
+		{Index: 1, CardID: 1, Level: 50, SkillLevel: 10, AcquiredAt: 1380946493},
+		{Index: 2, CardID: 2, Level: 60, SkillLevel: 3, AcquiredAt: 1380946500},
+		{Index: 3, CardID: 1, Level: 99, SkillLevel: 8, EnhanceLevel: 4}, // 同卡第二份
+		{Index: 4, CardID: 999, Level: 7},
+	}
+	if err := d.SaveCheckupProfile(player, cards, copies, `{"raw":true}`); err != nil {
 		t.Fatalf("SaveCheckupProfile: %v", err)
 	}
 	prof, err := d.CheckupProfile(347037565)
@@ -30,6 +36,10 @@ func TestCheckupProfileRoundTrip(t *testing.T) {
 	}
 	if prof.Player.Nickname != "唯愛" || len(prof.Cards) != 3 {
 		t.Fatalf("玩家 = %+v，卡片 %d 張", prof.Player, len(prof.Cards))
+	}
+	// 背包張數應逐份計算（4 份），與去重後的種類數（3 種）不同。
+	if prof.Copies != 4 {
+		t.Fatalf("Copies = %d，應為 4（副本逐份保存）", prof.Copies)
 	}
 	byID := map[int64]CheckupCard{}
 	for _, c := range prof.Cards {
@@ -62,9 +72,10 @@ func TestCheckupProfileRoundTrip(t *testing.T) {
 		}
 	}
 
-	// 重新匯入較少卡片：舊資料應被覆蓋（不是累加）。
+	// 重新匯入較少卡片：舊資料應被覆蓋（不是累加）；副本表也要一起覆寫。
 	player.Nickname = "改名"
-	if err := d.SaveCheckupProfile(player, []CheckupCard{{CardID: 2, Level: 10}}, "{}"); err != nil {
+	if err := d.SaveCheckupProfile(player, []CheckupCard{{CardID: 2, Level: 10}},
+		[]CheckupCardCopy{{CardID: 2, Level: 10}}, "{}"); err != nil {
 		t.Fatal(err)
 	}
 	prof, err = d.CheckupProfile(347037565)
@@ -73,6 +84,10 @@ func TestCheckupProfileRoundTrip(t *testing.T) {
 	}
 	if prof.Player.Nickname != "改名" || len(prof.Cards) != 1 || prof.Cards[0].CardID != 2 {
 		t.Fatalf("重新匯入後 = %+v / %+v", prof.Player, prof.Cards)
+	}
+	// 沒有 index 的副本以序號補上，仍應計入張數。
+	if prof.Copies != 1 {
+		t.Fatalf("重新匯入後 Copies = %d，應為 1", prof.Copies)
 	}
 	if prof.Cards[0].LevelMax {
 		t.Fatal("等級 10 < 50，不應為滿等")

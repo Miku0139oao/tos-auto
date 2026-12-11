@@ -165,7 +165,7 @@ internal/secure/      機密加密與金鑰派生（AES-256-GCM 健檢 token、�
 internal/db/          SQLite schema、upsert、查詢、別名、維護與使用日誌
 internal/httpapi/     Streamable HTTP `/mcp`、帳號中心網頁、Discord OAuth、Passkey 與限流
 internal/parser/      CJK 斷詞（FTS5）、技能文字正規化、功能標籤規則、敵技家族登錄表
-internal/refresh/     每週三階段資料刷新（Wiki → TeamSkill → Forum）與 Canary 檢查
+internal/refresh/     資料刷新（維基 → 官方 gameAsset → 隊伍技 → 論壇）、每日官方更新與 Canary 檢查
 internal/render/      攻略圖卡 SVG 渲染與 manifest 版本控制
 internal/extreme/     巴哈「通關隊長彙整」與 Google 試算表匯入（極限通關隊伍）
 internal/forum/       巴哈神魔板社群文章爬取（手機版列表／搜尋／文章解析）與匯入
@@ -324,17 +324,17 @@ MCP 端的外部記憶：Agent 把學到的遊戲知識寫進本機 `agent_notes
 `tos-tool checkup` 串接官方健檢中心（<https://checkup.tosgame.com>）的後端 API，全部以標準庫實作：
 
 - **登入**：`checkup login --uid <UID>`，輸入遊戲內「設定 → 其他 → 遊戲公告」左上角的**活動驗證碼**。驗證碼只在遊戲內顯示、有有效期，本工具只從 stdin 或環境變數 `TOS_CHECKUP_AUTH` 讀取，不落地也不進 shell history；換得的 token 存於使用者設定目錄（Windows `%AppData%\tos-auto\checkup.json`，Unix 權限 0600，`TOS_CONFIG_DIR` 可改），不寫入資料庫。
-- **匯入**：`checkup import` 抓取背包（卡片編號、等級、技能等級、昇華等級；同一張卡多個副本只留最強的一份），存入本機 SQLite。`--uid` 可匯入他人的公開資料。
+- **匯入**：`checkup import` 抓取背包（卡片編號、等級、技能等級、昇華等級），每份副本逐份保存（同一張卡多張副本不再去重），存入本機 SQLite；介面同時顯示「N 張 · M 種」。`--uid` 可匯入他人的公開資料。
 - **個人化排行**：`checkup rank --stage <關卡>` 把背包與極限通關隊伍比對；投稿列出的隊長與隊員需自備、**戰友可借用**，列出可組出的隊長／隊伍與缺卡最少的隊長。彙整表常只列關鍵卡片（少數投稿才列滿 4 名隊員），因此「可組出」是指**投稿列出的卡片都持有**，不代表已驗證完整 6 人隊；輸出會標示投稿張數、時光牌數與「部分名單」。因為本機只有卡片的滿等等級，標示為「滿等」；技能與昇華等級原樣呈現，不硬猜官方 All Max。
 - **全體統計**：`checkup popular leaders`（常用隊長）、`members --leader N`（常見隊員組合）、`floors`（建議關卡）、`teams --floor N`（建議隊伍）。這四個端點免登入即可查；排行 API 的 `count` 欄位是**名次**（1＝最常用、同分同名次），不是使用次數。
-- **隱私**：登入狀態與背包只留在本機；`checkup logout` 刪除 token，`checkup status` 看目前狀態。資料表為 `checkup_players`／`checkup_cards`。
+- **隱私**：登入狀態與背包只留在本機；`checkup logout` 刪除 token，`checkup status` 看目前狀態。資料表為 `checkup_players`／`checkup_cards`（每種卡）／`checkup_card_copies`（每份副本）。
 - **加好友**：作者遊戲 UID [`347037565`](https://checkup.tosgame.com/case/347037565)（公開健檢頁面）。神魔之塔好友邀請請註明「來自 GitHub」；驗證碼不在 repo、也不公開。
 
 
 
 ## MCP 設定（給 Agent 使用）
 
-`tos-tool mcp` 以 stdio 提供 22 個工具：`tos_search`、`tos_get_card`（含隊伍技與相關筆記）、`tos_get_skill`、`tos_get_stage`、`tos_list_stages`、`tos_enemy_skills`、`tos_counters`、`tos_find_cards_by_tag`、`tos_db_stats`、`tos_render_image`（卡片／敵技／關卡圖卡；`png:true` 同時輸出 PNG；輸出目錄讀 `TOS_IMG_DIR`）、`tos_extreme_rank`（極限通關排行）、`tos_extreme_refresh`（即時抓取彙整串與試算表，`thread` 可只刷新單一串；呼叫期間其他工具仍可用、可取消，同時間僅允許一個刷新；keyword 模式可能數分鐘）、`tos_forum_search`（社群文章檢索，`type` 可篩文章類型）、`tos_forum_get`（討論串第一樓全文）、`tos_forum_refresh`（即時抓取板上文章，同步、可取消）、`tos_terms`（社群術語表：黑話／簡稱／玩法與隊伍類型用語）、`tos_team_skill`（隊伍技原文與發動條件；檢索會合併同內容技能並列 `also_on`）、`tos_remember`（寫入 Agent 筆記）、`tos_recall`（檢索 Agent 筆記）、`tos_checkup_profile`（背包快照）、`tos_checkup_rank`（背包 × 極限通關隊伍）、`tos_checkup_popular`（常用隊長／建議組合）。
+`tos-tool mcp` 以 stdio 提供 24 個工具：`tos_search`、`tos_get_card`（含隊伍技與相關筆記）、`tos_get_skill`、`tos_get_stage`、`tos_list_stages`、`tos_enemy_skills`、`tos_counters`、`tos_find_cards_by_tag`、`tos_db_stats`、`tos_render_image`（卡片／敵技／關卡圖卡；結果附 SVG 圖檔本體、`png:true` 同時附 PNG；`image_error` 說明未附圖原因；輸出目錄讀 `TOS_IMG_DIR`）、`tos_extreme_rank`（極限通關排行）、`tos_extreme_refresh`（即時抓取彙整串與試算表，`thread` 可只刷新單一串；呼叫期間其他工具仍可用、可取消，同時間僅允許一個刷新；keyword 模式可能數分鐘）、`tos_forum_search`（社群文章檢索，`type` 可篩文章類型）、`tos_forum_get`（討論串第一樓全文）、`tos_forum_refresh`（即時抓取板上文章，同步、可取消）、`tos_terms`（社群術語表：黑話／簡稱／玩法與隊伍類型用語）、`tos_team_skill`（隊伍技原文與發動條件；檢索會合併同內容技能並列 `also_on`）、`tos_remember`（寫入 Agent 筆記）、`tos_recall`（檢索 Agent 筆記）、`tos_checkup_profile`（背包快照）、`tos_checkup_rank`（背包 × 極限通關隊伍）、`tos_checkup_popular`（常用隊長／建議組合）。
 
 Claude Code 專案範圍 `.mcp.json`（Windows 請用絕對路徑）：
 
@@ -388,7 +388,7 @@ printf 'YourStrongAdminPassword\n' | bin/tos-tool admin bootstrap --username adm
 TOS_STATE_KEY="$(openssl rand -hex 32)" TOS_IP_HASH_KEY="$(openssl rand -hex 32)" \
   bin/tos-tool serve --addr 127.0.0.1:18080 --base-url https://your-domain.example --db /var/lib/tos-ai/tos.db
 
-# 4. 另開一個長駐程序跑每週資料刷新與每日 canary（可交給 systemd／tmux 管理）
+# 4. 另開一個長駐程序跑每週刷新、每日官方更新與每日 canary（可交給 systemd／tmux 管理）
 bin/tos-tool cron --db /var/lib/tos-ai/tos.db
 ```
 
@@ -415,6 +415,7 @@ schtasks /Create /SC WEEKLY /D MON /TN "tos-scraper" /TR "\"C:\path\to\tos-auto\
 ## 資料來源與授權
 
 - 遊戲資料來源：**神魔之塔繁體中文維基**（<https://tos.fandom.com/zh>，社群維護，CC BY-SA）。本專案只做結構化擷取與查詢，不重新散布原始文本；使用與再散布時請遵守維基授權並註明出處。
+- 第二來源：**官方客戶端 gameAsset 資料表**（`cf.tosconfig.com`，經 loginConfigs／gameAsset 索引取得，base64＋ChaCha20 解密）。作為官方數值的交叉驗證來源，只在使用者本機資料庫與 `data/` 保存，**不隨 repo 散布、不進 `tos-seed`**；重製或再散布前請自行確認官方服務條款。金鑰內建於程式並可用 `TOS_OFFICIAL_ASSET_KEY` 覆寫（不會寫入 DB 或日誌，只記指紋）。
 - 極限通關隊伍來源：**巴哈姆特神魔之塔板「通關隊長彙整」系列**與其連結的 Google 試算表（各串作者整理）。本專案只在使用者本機抓取與檢索，不重新散布試算表內容；引用時請尊重原作者並附上原串。
 - 社群文章來源：**巴哈姆特神魔之塔哈啦板**（`bsn=23805`）公開文章第一樓，以手機版頁面抓取並遵守禮貌延遲。內容為各原作者觀點（非官方）；本專案只在使用者本機儲存與檢索，不重新散布全文，引用時請附上原作者與原串連結。`community_terms` 為自語料整理出的衍生資料，出處欄標注來源討論串。
 - 健檢中心資料：<https://checkup.tosgame.com>（官方）。API 為非公開介面，可能隨網站改版失效；登入 token 與背包只存在使用者本機（token 於設定目錄、背包於 `data/tos.db`），`checkup logout` 可刪除 token。活動驗證碼不保存。
@@ -423,3 +424,28 @@ schtasks /Create /SC WEEKLY /D MON /TN "tos-scraper" /TR "\"C:\path\to\tos-auto\
 - 名詞與功能標籤體系參考社群工具 [`tinghan33704/tos_tools`](https://github.com/tinghan33704/tos_tools) 的公開詞彙。
 - 本專案程式碼授權：**MIT**（見 [`LICENSE`](LICENSE)）。維基資料的 CC BY-SA 條款不受此授權取代，重製資料時仍須遵守維基授權。
 - `data/tos.db` 為建置產物，不隨 repo 散布。
+
+### 官方 gameAsset 第二來源
+
+每日 cron 會在維基之後嘗試更新官方資料；首次使用可先手動抓一次：
+
+```bash
+bin/tos-tool official fetch --import          # 抓取＋匯入（版本化 URL，預設 2026.701）
+bin/tos-tool official status                  # 狀態統計（ok/empty/excluded/missing）、新鮮度、失敗表、最近比對
+bin/tos-tool official list                    # 逐表狀態（索引列數 vs 實際列數、空表、排除表）
+bin/tos-tool official show monsters 1         # 檢視原始列（--fields a,b、--raw、--id、--offset、--json）
+bin/tos-tool official diff                    # 立即比對官方 vs wiki（--run N、--history、--summary）
+bin/tos-tool official fetch --import=false --out data/official --force   # 離線快照
+bin/tos-tool official fetch --source data/official --import              # 由快照匯入
+```
+
+資料完整性與可見性：
+
+- 索引中的 225 張表全部有紀錄：`ok`（已入庫）、`empty`（索引 rows=0，約 74 張未啟用的活動／條件式表）、`excluded`（預設不下載的 `patchInfo@ios`）、`missing`（上次有、本次索引已消失，保留舊資料並標記）與 `failed`。`official status` 會印出各狀態數量與索引表數，不再只顯示「有抓到幾張」。
+- 下載後強制重算索引 checksum（實測為下載原文的 CRC32）並比對，不符即該表失敗（必要表則整輪失敗），不再只印警告。
+- 索引宣告 0 列的表會清掉舊資料（活動結束不再留下過期內容）；表格從索引消失時保留資料但標記 `missing`；`patchInfo@ios` 以 `excluded` 顯示索引列數。
+- 快照 manifest 會保留上述狀態，離線匯入也能重現空表／排除表。
+- 差異比對：卡片數值、進化邊、進化素材與主動技 CD 不一致記為 error；wiki 端明顯占位（數值 0、CD 0/0、「沒有技能」）降為 info。造型卡會沿用 base 卡的官方技能，wiki 放在 `target.evo_from` 的反向進化邊也算涵蓋，分歧進化只要 wiki 對上任一 target 即不算錯誤。`official diff --summary` 可按 entity／field 聚合，歷史只保留最近 50 次。
+- `official show --limit` 可到 1000 並支援 `--offset` 分頁；`official diff --entity`／`--field`／`--offset` 可篩選與分頁。
+
+版本未設定時 `cron` 會跳過官方階段（不算錯誤、不告警）；`cron --skip-official` 可全域關閉。若 loginConfigs 回應的版本與設定不同，**不自動升級**：該輪更新會警示並沿用既有資料，需更新版本設定後再抓。換版時由新版 APK／客戶端取得 `version`／`versionKey`（必要時新的 `GameAssetKey`），設 `TOS_OFFICIAL_VERSION`／`TOS_OFFICIAL_VERSION_KEY`（或 `--official-version` 等旗標）後執行 `official fetch --import`，再以 `official status` 確認各表列數與版本。`status` 會在 `fetched_at` 超過 48 小時時提示日更 cron 可能未執行。差異明細保存在 `official_diff_*`。

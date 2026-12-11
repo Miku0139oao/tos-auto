@@ -92,11 +92,17 @@ func writeFileAtomic(path string, data []byte) error {
 // portraitDataURI 取得卡片角色圖並轉成 data URI。
 // 圖檔快取在 <outDir>/.cache/card-<編號>.img；force=true 時重新抓取，
 // 抓取失敗仍會退回既有快取。回傳 ok=false 時改用屬性色塊。
-func (a *API) portraitDataURI(cardID int, outDir string, force bool) (string, bool) {
+// 抓取失敗會留下 card-<編號>.fail 標記，24 小時內不再重試（避免每次渲染
+// 都對 CDN 重打一次）；外層 ctx 被取消不記為失敗。
+func (a *API) portraitDataURI(ctx context.Context, cardID int, outDir string, force bool) (string, bool) {
 	if a.Portrait == nil {
 		return "", false
 	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	cachePath := filepath.Join(outDir, ".cache", fmt.Sprintf("card-%03d.img", cardID))
+	failPath := filepath.Join(outDir, ".cache", fmt.Sprintf("card-%03d.fail", cardID))
 	readCache := func() ([]byte, bool) {
 		b, err := os.ReadFile(cachePath)
 		if err != nil || len(b) == 0 {
@@ -114,15 +120,32 @@ func (a *API) portraitDataURI(cardID int, outDir string, force bool) (string, bo
 		data, ok = readCache()
 	}
 	if !ok {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		b, _, err := a.Portrait(ctx, cardID)
+		// 最近抓失敗過就不再重打；force 仍允許重試一次。
+		if !force {
+			if st, err := os.Stat(failPath); err == nil && time.Since(st.ModTime()) < 24*time.Hour {
+				return "", false
+			}
+		}
+		fctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		b, _, err := a.Portrait(fctx, cardID)
 		cancel()
 		if err == nil && len(b) > 0 {
 			if _, isImage := imageMIME(b); isImage {
 				if err := os.MkdirAll(filepath.Dir(cachePath), 0o755); err == nil {
 					_ = writeFileAtomic(cachePath, b)
+					_ = os.Remove(failPath)
 				}
 				data, ok = b, true
+			}
+		} else if err == nil && len(b) > 0 {
+			// 抓到了但不是可安全嵌入的圖片（例如 WebP）：同樣視為失敗。
+			if err := os.MkdirAll(filepath.Dir(failPath), 0o755); err == nil {
+				_ = os.WriteFile(failPath, []byte(time.Now().UTC().Format(time.RFC3339)), 0o644)
+			}
+		} else if ctx.Err() == nil {
+			// 真正失敗（非取消、無資料）才記錄負向快取。
+			if err := os.MkdirAll(filepath.Dir(failPath), 0o755); err == nil {
+				_ = os.WriteFile(failPath, []byte(time.Now().UTC().Format(time.RFC3339)), 0o644)
 			}
 		}
 		if !ok && force {

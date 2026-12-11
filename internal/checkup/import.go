@@ -53,12 +53,21 @@ func (im *Importer) Import(ctx context.Context, targetUID int64) (*ImportSummary
 		uid = targetUID
 	}
 	cards := make([]db.CheckupCard, 0, len(ud.Cards))
-	for _, c := range ud.Cards {
+	copies := make([]db.CheckupCardCopy, 0, len(ud.Cards))
+	for i, c := range ud.Cards {
 		if c.ID <= 0 {
 			continue
 		}
 		cards = append(cards, db.CheckupCard{
 			CardID: c.ID, Level: c.Level, SkillLevel: c.SkillLevel, EnhanceLevel: c.EnhanceLevel,
+		})
+		idx := c.Index
+		if idx <= 0 {
+			idx = int64(i + 1)
+		}
+		copies = append(copies, db.CheckupCardCopy{
+			Index: idx, CardID: c.ID, Level: c.Level, SkillLevel: c.SkillLevel,
+			EnhanceLevel: c.EnhanceLevel, AcquiredAt: c.AcquiredAt,
 		})
 	}
 	// 空背包視為異常回應：避免 API 改版或錯誤封包把既有快照清空後仍回報成功。
@@ -71,7 +80,7 @@ func (im *Importer) Import(ctx context.Context, targetUID int64) (*ImportSummary
 		CardsUpdatedAt: ud.CardsUpdatedAt, ProfileUpdatedAt: ud.RequestUpdatedAt,
 		FetchedAt: fetchedAt,
 	}
-	if err := im.DB.SaveCheckupProfile(player, cards, string(prof.Raw)); err != nil {
+	if err := im.DB.SaveCheckupProfile(player, cards, copies, string(prof.Raw)); err != nil {
 		return nil, err
 	}
 	saved, err := im.DB.CheckupProfile(uid)
@@ -79,7 +88,7 @@ func (im *Importer) Import(ctx context.Context, targetUID int64) (*ImportSummary
 		return nil, err
 	}
 	summary := &ImportSummary{
-		UID: uid, Nickname: saved.Player.Nickname, Copies: len(cards),
+		UID: uid, Nickname: saved.Player.Nickname, Copies: saved.Copies,
 		UniqueCards: len(saved.Cards), CardsUpdatedAt: saved.Player.CardsUpdatedAt,
 		FetchedAt: fetchedAt,
 	}

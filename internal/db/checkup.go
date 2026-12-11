@@ -32,10 +32,22 @@ type CheckupCard struct {
 	Raw          string `json:"-"`
 }
 
+// CheckupCardCopy 是背包中的一份卡片副本（同卡多份各自一列）。
+type CheckupCardCopy struct {
+	Index        int64 `json:"index"`
+	CardID       int64 `json:"card_id"`
+	Level        int   `json:"level"`
+	SkillLevel   int   `json:"skill_level,omitempty"`
+	EnhanceLevel int   `json:"enhance_level,omitempty"`
+	AcquiredAt   int64 `json:"acquired_at,omitempty"`
+}
+
 // CheckupProfile 是一位玩家的完整快照。
 type CheckupProfile struct {
 	Player CheckupPlayer `json:"player"`
 	Cards  []CheckupCard `json:"cards"`
+	// Copies 是背包副本總張數（checkup_card_copies）；Cards 則是去重後的種類數。
+	Copies int `json:"copies"`
 }
 
 // CardBrief 是卡片的最小顯示資訊。
@@ -98,7 +110,8 @@ func (d *DB) CardsByIDs(ids []int64) (map[int64]CardBrief, error) {
 }
 
 // SaveCheckupProfile 以交易覆寫一位玩家的背包快照，並補上本機卡片資料。
-func (d *DB) SaveCheckupProfile(p *CheckupPlayer, cards []CheckupCard, raw string) error {
+// cards 會依 card_id 去重（保留育成最高的一份）；copies 則是逐份副本，供張數統計。
+func (d *DB) SaveCheckupProfile(p *CheckupPlayer, cards []CheckupCard, copies []CheckupCardCopy, raw string) error {
 	if p == nil || p.UID <= 0 {
 		return fmt.Errorf("缺少玩家 UID")
 	}
@@ -150,6 +163,33 @@ func (d *DB) SaveCheckupProfile(p *CheckupPlayer, cards []CheckupCard, raw strin
 		if err != nil {
 			return fmt.Errorf("寫入玩家 %d: %w", p.UID, err)
 		}
+		if _, err := tx.Exec(`DELETE FROM checkup_card_copies WHERE uid=?`, p.UID); err != nil {
+			return fmt.Errorf("清除舊副本 %d: %w", p.UID, err)
+		}
+		cstmt, err := tx.Prepare(`INSERT OR REPLACE INTO checkup_card_copies
+			(uid, idx, card_id, level, skill_level, enhance_level, acquired_at)
+			VALUES (?,?,?,?,?,?,?)`)
+		if err != nil {
+			return err
+		}
+		defer cstmt.Close()
+		seenIdx := make(map[int64]bool, len(copies))
+		for i, c := range copies {
+			if c.CardID <= 0 {
+				continue
+			}
+			idx := c.Index
+			if idx <= 0 {
+				idx = int64(i + 1) // 舊資料沒有 index 時以序號補上
+			}
+			if seenIdx[idx] {
+				continue
+			}
+			seenIdx[idx] = true
+			if _, err := cstmt.Exec(p.UID, idx, c.CardID, c.Level, c.SkillLevel, c.EnhanceLevel, c.AcquiredAt); err != nil {
+				return fmt.Errorf("寫入背包副本 %d: %w", c.CardID, err)
+			}
+		}
 		return nil
 	})
 }
@@ -188,7 +228,12 @@ func (d *DB) CheckupProfile(uid int64) (*CheckupProfile, error) {
 		}
 		prof.Cards = append(prof.Cards, c)
 	}
-	return prof, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	// 副本表可能尚未建立（舊版 DB 或未重新匯入），忽略查詢錯誤。
+	_ = d.sql.QueryRow(`SELECT COUNT(*) FROM checkup_card_copies WHERE uid=?`, uid).Scan(&prof.Copies)
+	return prof, nil
 }
 
 // CheckupPlayers 列出已匯入的玩家（依 UID）。

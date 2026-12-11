@@ -285,8 +285,9 @@ func (c *Client) NewTokenAuth(ctx context.Context, token string) (*LoginResult, 
 
 // ───────────────────────── 玩家資料 ─────────────────────────
 
-// OwnedCard 是背包中的一張卡。
+// OwnedCard 是背包中的一張卡（同一張卡可能有多份，index 為遊戲內背包序）。
 type OwnedCard struct {
+	Index        int64  `json:"index,omitempty"`
 	ID           int64  `json:"id"`
 	GroupID      string `json:"groupId,omitempty"`
 	Level        int    `json:"level"`

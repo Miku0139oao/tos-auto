@@ -47,6 +47,9 @@ func TestSeedCopiesContentOnly(t *testing.T) {
 		`INSERT INTO users(username, email, created_at, updated_at) VALUES('admin', 'a@example.com', 't', 't')`,
 		`INSERT INTO checkup_players(uid, nickname) VALUES(123, '玩家')`,
 		`INSERT INTO checkup_cards(uid, card_id) VALUES(123, 1)`,
+		// 官方 raw 資料（可重抓、授權敏感）同樣不得被複製：
+		`INSERT INTO official_assets(table_name, idx, row_id, data) VALUES('monsters', 0, 1, '1|1')`,
+		`INSERT INTO official_tables(table_name, rows) VALUES('monsters', 1)`,
 	}
 	for _, stmt := range inserts {
 		if _, err := old.SQL().Exec(stmt); err != nil {
@@ -79,6 +82,7 @@ func TestSeedCopiesContentOnly(t *testing.T) {
 		"extreme_threads": 1, "extreme_tabs": 1, "extreme_teams": 1, "extreme_card_stats": 1,
 		"forum_threads": 1, "community_terms": 1, "team_skills": 1,
 		"users": 0, "agent_notes": 0, "checkup_players": 0, "checkup_cards": 0,
+		"official_assets": 0, "official_tables": 0, "official_config": 0,
 	}
 	for table, n := range want {
 		var got int
@@ -112,8 +116,8 @@ func TestSeedCopiesContentOnly(t *testing.T) {
 	if !errors.Is(err, sql.ErrNoRows) {
 		t.Errorf("meta.scrape_full_at 不應被複製（err=%v, value=%q）", err, v)
 	}
-	if err := q.SQL().QueryRow(`SELECT value FROM meta WHERE key = 'schema_version'`).Scan(&v); err != nil || v != "15" {
-		t.Errorf("schema_version = %q（err=%v），want 15", v, err)
+	if err := q.SQL().QueryRow(`SELECT value FROM meta WHERE key = 'schema_version'`).Scan(&v); err != nil || v != "19" {
+		t.Errorf("schema_version = %q（err=%v），want 19", v, err)
 	}
 
 	// 重複執行 idempotent。

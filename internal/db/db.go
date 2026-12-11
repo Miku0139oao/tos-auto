@@ -68,6 +68,15 @@ var columnMigrations = []struct{ table, column, ddl string }{
 	{"agent_notes", "origin_user_id", "ALTER TABLE agent_notes ADD COLUMN origin_user_id INTEGER"},
 	{"agent_notes", "promoted_at", "ALTER TABLE agent_notes ADD COLUMN promoted_at TEXT NOT NULL DEFAULT ''"},
 	{"sessions", "last_seen_at", "ALTER TABLE sessions ADD COLUMN last_seen_at TEXT NOT NULL DEFAULT ''"},
+	{"official_tables", "state", "ALTER TABLE official_tables ADD COLUMN state TEXT NOT NULL DEFAULT 'ok'"},
+	{"official_tables", "index_rows", "ALTER TABLE official_tables ADD COLUMN index_rows INTEGER NOT NULL DEFAULT -1"},
+	// v19 Admin Console：5 個新欄位只能走 columnMigrations（schema.sql 每次 Open 重跑，
+	// SQLite 無 ADD COLUMN IF NOT EXISTS）。
+	{"users", "plan", "ALTER TABLE users ADD COLUMN plan TEXT NOT NULL DEFAULT ''"},
+	{"users", "daily_quota_override", "ALTER TABLE users ADD COLUMN daily_quota_override INTEGER NOT NULL DEFAULT 0"},
+	{"users", "admin_note", "ALTER TABLE users ADD COLUMN admin_note TEXT NOT NULL DEFAULT ''"},
+	{"user_logs", "token_id", "ALTER TABLE user_logs ADD COLUMN token_id INTEGER NOT NULL DEFAULT 0"},
+	{"api_tokens", "last_ip", "ALTER TABLE api_tokens ADD COLUMN last_ip TEXT NOT NULL DEFAULT ''"},
 }
 
 // 目前 schema 版本；v3 新增 fts_rowids（FTS5 rowid 對照表），
@@ -83,8 +92,17 @@ var columnMigrations = []struct{ table, column, ddl string }{
 // v12 新增 passkeys（WebAuthn 無密碼登入憑證）；
 // v13 新增 user_logs（使用者操作、IP 與 MCP 呼叫日誌）；
 // v14 sessions 新增 last_seen_at（帳號中心顯示工作階段最後活動）；
-// v15 新增 checkup_bindings（帳號中心健檢綁定；token 以 AES-256-GCM 密文保存）。
-const schemaVersion = 15
+// v15 新增 checkup_bindings（帳號中心健檢綁定；token 以 AES-256-GCM 密文保存）；
+// v16 新增官方遊戲資料來源（official_config／official_tables／official_assets／
+// official_diff_runs／official_diffs；定義於 schema.sql，不參與 wiki 查詢）；
+// v17 official_tables 新增 state（ok|empty|excluded|missing|failed）與 index_rows，
+// 讓索引中的空表、刻意排除表與已消失表在 official status 可見；
+// v18 新增 checkup_card_copies（背包副本逐份保存；張數才算得準）；
+// v19 Admin Console：新增 notifications／security_events／alert_rules／alert_events／
+// ip_blocks／audit_digests／chat_feedback／chat_questions（定義於 schema.sql），
+// users 加 plan／daily_quota_override／admin_note、user_logs 加 token_id、api_tokens 加 last_ip
+// （實作於 columnMigrations），meta 種子 plan.free.daily=200、plan.pro.daily=3000、alert.enabled=1。
+const schemaVersion = 19
 
 // migrate 將既有資料庫補上缺少的欄位與資料表內容（幂等）。
 func (d *DB) migrate() error {

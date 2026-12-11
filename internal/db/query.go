@@ -116,6 +116,7 @@ func (d *DB) ftsSearch(match, kind string, opt SearchOptions, cap int) ([]Hit, e
 			q += ` AND c.cost <= ?`
 			args = append(args, opt.MaxCost)
 		}
+		q += ` ORDER BY (CASE WHEN c.name LIKE '%造型%' THEN 1 ELSE 0 END) ASC, bm25(fts, 0.0, 0.0, 0.0, 4.0, 1.0) ASC, c.star DESC, c.id DESC LIMIT ?`
 	} else {
 		q = `SELECT fts.kind, fts.ref_id, fts.ref_key FROM fts WHERE fts MATCH ?`
 		args = append(args, match)
@@ -127,8 +128,8 @@ func (d *DB) ftsSearch(match, kind string, opt SearchOptions, cap int) ([]Hit, e
 			// 混進通用結果只會出現 name=編號的假命中，還會佔用 limit。
 			q += ` AND fts.kind <> 'forum'`
 		}
+		q += ` ORDER BY bm25(fts, 0.0, 0.0, 0.0, 4.0, 1.0) LIMIT ?`
 	}
-	q += ` ORDER BY bm25(fts) LIMIT ?`
 	args = append(args, cap)
 
 	rows, err := d.sql.Query(q, args...)
@@ -209,7 +210,11 @@ func (d *DB) likeCards(like string, opt SearchOptions, limit int) ([]Hit, error)
 		q += ` AND cost <= ?`
 		args = append(args, opt.MaxCost)
 	}
-	q += ` ORDER BY id LIMIT ?`
+	q += ` ORDER BY
+		(CASE WHEN name LIKE '%造型%' THEN 1 ELSE 0 END) ASC,
+		(CASE WHEN race IN ('進化素材','強化素材','素材') THEN 1 ELSE 0 END) ASC,
+		COALESCE((SELECT SUM(appearances) FROM extreme_card_stats WHERE card_id = cards.id), 0) DESC,
+		star DESC, id DESC LIMIT ?`
 	args = append(args, limit)
 	rows, err := d.sql.Query(q, args...)
 	if err != nil {
@@ -295,7 +300,11 @@ func (d *DB) listCards(opt SearchOptions, limit int) ([]Hit, error) {
 		q += ` AND cost <= ?`
 		args = append(args, opt.MaxCost)
 	}
-	q += ` ORDER BY id LIMIT ?`
+	q += ` ORDER BY
+		(CASE WHEN name LIKE '%造型%' THEN 1 ELSE 0 END) ASC,
+		(CASE WHEN race IN ('進化素材','強化素材','素材') THEN 1 ELSE 0 END) ASC,
+		COALESCE((SELECT SUM(appearances) FROM extreme_card_stats WHERE card_id = cards.id), 0) DESC,
+		star DESC, id DESC LIMIT ?`
 	args = append(args, limit)
 	rows, err := d.sql.Query(q, args...)
 	if err != nil {
@@ -506,8 +515,23 @@ func (d *DB) GetCard(ident string) (*model.Card, string, error) {
 			return d.finishCard(c), "alias", nil
 		}
 	}
-	c, err = one(d.sql.QueryRow(`SELECT `+cardCols+` FROM cards WHERE name LIKE ? ORDER BY LENGTH(name) LIMIT 1`,
-		"%"+ident+"%"))
+	escaped := escapeLikeStr(ident)
+	like := "%" + escaped + "%"
+	sep1 := "% ‧ " + escaped
+	sep2 := "%‧ " + escaped
+	sep3 := "%・" + escaped
+	c, err = one(d.sql.QueryRow(`SELECT `+cardCols+` FROM cards WHERE name LIKE ? ESCAPE '\'
+		ORDER BY
+		  (CASE WHEN name LIKE '%造型%' THEN 1 ELSE 0 END) ASC,
+		  (CASE WHEN race IN ('進化素材','強化素材','素材') THEN 1 ELSE 0 END) ASC,
+		  (CASE WHEN name LIKE ? ESCAPE '\' OR name LIKE ? ESCAPE '\' OR name LIKE ? ESCAPE '\' THEN 0 ELSE 1 END) ASC,
+		  COALESCE((SELECT SUM(appearances) FROM extreme_card_stats WHERE card_id = cards.id), 0) DESC,
+		  (evo_to = 0) DESC,
+		  star DESC,
+		  id DESC,
+		  LENGTH(name) ASC
+		LIMIT 1`,
+		like, sep1, sep2, sep3))
 	if err != nil {
 		return nil, "", err
 	}
@@ -1021,7 +1045,14 @@ func (d *DB) CardsByTag(tag string, limit int) ([]model.Card, error) {
 	rows, err := d.sql.Query(`SELECT c.`+strings.ReplaceAll(cardCols, ", ", ", c.")+`
 		FROM card_tags ct JOIN cards c ON c.id = ct.card_id
 		WHERE ct.tag IN (`+placeholders(len(slugs))+`)
-		ORDER BY c.star DESC, c.id LIMIT ?`, append(anyArgs(slugs), limit)...)
+		GROUP BY c.id
+		ORDER BY
+		  (CASE WHEN c.name LIKE '%造型%' THEN 1 ELSE 0 END) ASC,
+		  (CASE WHEN c.race IN ('進化素材','強化素材','素材') THEN 1 ELSE 0 END) ASC,
+		  COALESCE((SELECT SUM(appearances) FROM extreme_card_stats WHERE card_id = c.id), 0) DESC,
+		  c.star DESC,
+		  c.id DESC
+		LIMIT ?`, append(anyArgs(slugs), limit)...)
 	if err != nil {
 		return nil, err
 	}

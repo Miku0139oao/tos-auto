@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -42,6 +43,12 @@ func TestGetImageInfoAndDownload(t *testing.T) {
 			}
 			_ = json.NewEncoder(w).Encode(resp)
 		case "/thumb/001i.webp":
+			if ua := r.Header.Get("User-Agent"); !strings.HasPrefix(ua, "Mozilla/") {
+				t.Errorf("CDN 圖檔下載應使用瀏覽器 UA：%q", ua)
+			}
+			if ref := r.Header.Get("Referer"); ref != wikiReferer {
+				t.Errorf("CDN 圖檔下載必須帶 Referer（熱連結保護，缺了回 403）：%q", ref)
+			}
 			w.Header().Set("Content-Type", "image/webp")
 			_, _ = w.Write(webp)
 		default:

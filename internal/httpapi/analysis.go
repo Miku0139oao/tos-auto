@@ -61,6 +61,7 @@ func (s *Server) handleCheckupAnalysis(w http.ResponseWriter, r *http.Request, u
 		analysis.Bound = true
 		if prof != nil {
 			analysis.CardCount = len(prof.Cards)
+			analysis.CopyCount = prof.Copies
 			for _, c := range prof.Cards {
 				if c.LevelMax {
 					analysis.LevelMax++

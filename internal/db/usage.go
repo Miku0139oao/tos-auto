@@ -23,13 +23,14 @@ type UserLog struct {
 	UserID    int64  `json:"user_id"`
 	Username  string `json:"username,omitempty"`
 	TS        string `json:"ts"`
-	Kind      string `json:"kind"` // mcp | auth | passkey | token | account
+	Kind      string `json:"kind"` // mcp | auth | passkey | token | account | admin
 	Action    string `json:"action"`
 	Detail    string `json:"detail,omitempty"`
 	IP        string `json:"ip,omitempty"`
 	UserAgent string `json:"user_agent,omitempty"`
 	Status    string `json:"status"` // ok | err | denied
 	LatencyMS int64  `json:"latency_ms,omitempty"`
+	TokenID   int64  `json:"token_id,omitempty"` // v19：0＝session／短效／匿名
 }
 
 // AdminUserSummary 供管理員總覽每位使用者的配額、資產與最後來源 IP。
@@ -170,12 +171,12 @@ func (d *DB) AddUserLog(e UserLog) error {
 		e.LatencyMS = 0
 	}
 	return execWithBusyRetry(d,
-		`INSERT INTO user_logs(user_id, ts, kind, action, detail, ip, user_agent, status, latency_ms)
-		 SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?
+		`INSERT INTO user_logs(user_id, ts, kind, action, detail, ip, user_agent, status, latency_ms, token_id)
+		 SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
 		 WHERE EXISTS(SELECT 1 FROM users WHERE id = ?)`,
 		e.UserID, ts, clampRunes(e.Kind, 24), clampRunes(e.Action, 64),
 		clampRunes(e.Detail, 180), clampRunes(e.IP, 64), clampRunes(e.UserAgent, 120),
-		status, e.LatencyMS, e.UserID)
+		status, e.LatencyMS, e.TokenID, e.UserID)
 }
 
 // ListUserLogs 查詢使用紀錄；userID==0 表示全部使用者（管理員視角），kind 可篩選分類。

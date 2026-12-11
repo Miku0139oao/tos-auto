@@ -16,8 +16,9 @@ import (
 // lockStaleAfter 是鎖檔的過期時間；每週更新的單次執行時間遠低於此值。
 const lockStaleAfter = 6 * time.Hour
 
-// acquireLock 建立鎖檔；成功回傳釋放函式（僅在鎖仍屬於自己時刪除）。
-func acquireLock(path string) (func(), error) {
+// AcquireLock 建立 refresh 防重入鎖檔；成功回傳釋放函式（僅在鎖仍屬於自己時刪除）。
+// 供 RunWeekly／RunOfficial 與 `tos-tool official fetch --import` 共用同一把鎖。
+func AcquireLock(path string) (func(), error) {
 	token := newLockToken()
 	for attempt := 0; attempt < 3; attempt++ {
 		f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)

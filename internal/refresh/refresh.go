@@ -1,6 +1,7 @@
-// Package refresh 提供每週資料更新的程式入口（tos-tool cron 子程序與
+// Package refresh 提供資料更新的程式入口（tos-tool cron 子程序與
 // `refresh weekly` 子命令共用）：
-//   - RunWeekly：維基增量 → 隊伍技 → 論壇，各階段獨立、失敗不互相中斷；
+//   - RunWeekly：維基增量 → 官方 gameAsset → 隊伍技 → 論壇，各階段獨立、失敗不互相中斷；
+//   - RunOfficial：每日官方 gameAsset 增量更新（有變更時附帶 wiki 差異比對）；
 //   - Canary：唯讀的每日巴哈連線檢查（不寫 DB）。
 //
 // 契約（docs/tos-ai-mcp/integration-spec.md §6）：
@@ -17,6 +18,7 @@ import (
 
 	"github.com/Miku0139oao/tos-auto/internal/db"
 	"github.com/Miku0139oao/tos-auto/internal/forum"
+	"github.com/Miku0139oao/tos-auto/internal/official"
 	"github.com/Miku0139oao/tos-auto/internal/scraper"
 	"github.com/Miku0139oao/tos-auto/internal/teamskill"
 )
@@ -38,6 +40,11 @@ type Options struct {
 	SkipForum  bool
 	// SkipTeam 跳過 tos-tools 隊伍技（預設會更新；契約旗標之外的自選項）。
 	SkipTeam bool
+	// SkipOfficial 跳過官方 gameAsset 第二來源（預設會嘗試更新）。
+	SkipOfficial bool
+	// Official 是官方資料的來源設定；Version／VersionKey 空白時依 env → official_config
+	// 決定，仍未設定則該階段 skip（不算錯誤、不告警）。
+	Official official.Options
 	// ForumMaxThreads 是論壇單次最多嘗試抓取的串數（<=0 時用 400）。
 	ForumMaxThreads int
 	// Delay 是外部請求的最小間隔（<=0 時用站方預設：維基 250ms、論壇 700ms）。
@@ -63,7 +70,7 @@ type Summary struct {
 	Stages     []Stage `json:"stages"`
 }
 
-// RunWeekly 執行每週更新：維基增量、隊伍技、論壇（皆可跳過）。
+// RunWeekly 執行每週更新：維基增量、官方 gameAsset、隊伍技、論壇（皆可跳過）。
 // 單一階段失敗不影響其他階段；回傳值包含各階段筆數與錯誤。
 func RunWeekly(ctx context.Context, opts Options) (Summary, error) {
 	var sum Summary
@@ -81,7 +88,7 @@ func RunWeekly(ctx context.Context, opts Options) (Summary, error) {
 	if lockPath == "" {
 		lockPath = opts.DBPath + ".refresh.lock"
 	}
-	release, err := acquireLock(lockPath)
+	release, err := AcquireLock(lockPath)
 	if err != nil {
 		return sum, err
 	}
@@ -127,7 +134,55 @@ func RunWeekly(ctx context.Context, opts Options) (Summary, error) {
 		})
 	}
 
-	// 2) 隊伍技（tos-tools monsterData.tsx）。
+	// 2) 官方遊戲資料（gameAsset 第二來源；只寫 official_* 表與 meta.official_* 鍵）。
+	if opts.SkipOfficial {
+		skipStage("official", "skip-official")
+	} else if ver, vk := officialStageVersion(opts, database); (ver == "" || vk == "") && opts.Official.Source == "" {
+		skipStage("official", "未設定官方資料版本（設 TOS_OFFICIAL_VERSION／TOS_OFFICIAL_VERSION_KEY，或先執行 tos-tool official fetch）")
+	} else {
+		runStage("official", func(ctx context.Context) (int64, error) {
+			o := opts.Official
+			o.Version, o.VersionKey = ver, vk
+			o.Logf = logf
+			if o.Delay == 0 {
+				o.Delay = opts.Delay
+			}
+			o.Known = official.KnownFromDB(database)
+			res, err := official.Fetch(ctx, o)
+			if err != nil {
+				return 0, err
+			}
+			if res.Unchanged {
+				logf("official：資料無變更（版本 %s）", res.Version)
+				return 0, nil
+			}
+			stats, err := official.Import(ctx, database, res, logf)
+			if err != nil {
+				return 0, err
+			}
+			logf("official：版本 %s，%d 表更新／%d 表未變／%d 表失敗；空表 %d、排除 %d、索引已無 %d，共 %d 列",
+				stats.Version, stats.TablesChanged, stats.TablesSkipped, stats.TablesFailed,
+				stats.TablesEmpty, stats.TablesExcluded, stats.TablesMissing, stats.Rows)
+			// 遊戲資料表有變更時同步做 wiki 差異比對（asset 表與空表狀態變更不觸發）。
+			cardsChanged := false
+			for _, tr := range res.Tables {
+				if tr.Changed && tr.State == official.TableStateOK && tr.Kind != "asset" {
+					cardsChanged = true
+					break
+				}
+			}
+			if cardsChanged {
+				if cr, cerr := official.Compare(database, official.CompareOptions{Version: res.Version, Logf: logf}); cerr != nil {
+					logf("official：差異比對失敗：%v（官方資料已匯入）", cerr)
+				} else {
+					logf("official：差異比對 run %d：error %d／info %d", cr.RunID, cr.Errors, cr.Infos)
+				}
+			}
+			return int64(stats.Rows), nil
+		})
+	}
+
+	// 3) 隊伍技（tos-tools monsterData.tsx）。
 	if opts.SkipTeam {
 		skipStage("team_skills", "skip-team")
 	} else {
@@ -141,7 +196,7 @@ func RunWeekly(ctx context.Context, opts Options) (Summary, error) {
 		})
 	}
 
-	// 3) 論壇（巴哈社群文章）。
+	// 4) 論壇（巴哈社群文章）。
 	if opts.SkipForum || opts.ForumPages < 0 {
 		skipStage("forum", "skip-forum")
 	} else {
@@ -218,4 +273,117 @@ func wikiKinds(opts Options) (kinds map[string]bool, skip bool) {
 	default:
 		return nil, false
 	}
+}
+
+// officialStageVersion 解析 refresh 階段可用的版本：flag（Options.Official）> env >
+// official_config；刻意不含內建預設（未設定即 skip，不每週誤告警）。
+func officialStageVersion(opts Options, database *db.DB) (version, versionKey string) {
+	var stored official.VersionRecord
+	if v, ok, _ := database.GetOfficialConfig("version"); ok {
+		stored.Version = v
+	}
+	if k, ok, _ := database.GetOfficialConfig("version_key"); ok {
+		stored.VersionKey = k
+	}
+	ver, vk, _ := official.ResolveVersion(opts.Official.Version, opts.Official.VersionKey, stored, false)
+	return ver, vk
+}
+
+// RunOfficial 執行每日官方 gameAsset 更新：抓取 → 匯入 → 遊戲資料表有變更時做
+// wiki 差異比對。與 RunWeekly 共用防重入鎖；不寫 meta.refresh_ok_at
+// （避免每日官方更新掩蓋 wiki 資料的新鮮度）。版本未設定時為 Skipped，不算錯誤。
+func RunOfficial(ctx context.Context, opts Options) (Summary, error) {
+	var sum Summary
+	sum.StartedAt = time.Now().UTC().Format(time.RFC3339)
+	logf := func(format string, args ...any) {
+		if opts.Logf != nil {
+			opts.Logf(format, args...)
+		}
+	}
+	if strings.TrimSpace(opts.DBPath) == "" {
+		return sum, fmt.Errorf("refresh: 缺少 DBPath")
+	}
+	lockPath := opts.LockPath
+	if lockPath == "" {
+		lockPath = opts.DBPath + ".refresh.lock"
+	}
+	release, err := AcquireLock(lockPath)
+	if err != nil {
+		return sum, err
+	}
+	defer release()
+
+	database, err := db.Open(opts.DBPath)
+	if err != nil {
+		return sum, fmt.Errorf("refresh: 開啟資料庫: %w", err)
+	}
+	defer database.Close()
+
+	start := time.Now()
+	stage := Stage{Name: "official"}
+	var firstErr error
+	fail := func(err error) {
+		stage.Err = err.Error()
+		if firstErr == nil {
+			firstErr = fmt.Errorf("official: %w", err)
+		}
+	}
+
+	ver, vk := officialStageVersion(opts, database)
+	switch {
+	case opts.SkipOfficial:
+		stage.Skipped = true
+		logf("refresh official：跳過（skip-official）")
+	case (ver == "" || vk == "") && opts.Official.Source == "":
+		stage.Skipped = true
+		logf("refresh official：跳過（未設定官方資料版本）")
+	default:
+		o := opts.Official
+		o.Version, o.VersionKey = ver, vk
+		o.Logf = logf
+		if o.Delay == 0 {
+			o.Delay = opts.Delay
+		}
+		o.Known = official.KnownFromDB(database)
+		res, err := official.Fetch(ctx, o)
+		if err != nil {
+			fail(err)
+			break
+		}
+		stats, err := official.Import(ctx, database, res, logf)
+		if err != nil {
+			fail(err)
+			break
+		}
+		stage.Rows = int64(stats.Rows)
+		if res.Unchanged {
+			logf("official：資料無變更（版本 %s）", res.Version)
+			break
+		}
+		logf("official：版本 %s，%d 表更新／%d 表未變／%d 表失敗；空表 %d、排除 %d、索引已無 %d，共 %d 列",
+			stats.Version, stats.TablesChanged, stats.TablesSkipped, stats.TablesFailed,
+			stats.TablesEmpty, stats.TablesExcluded, stats.TablesMissing, stats.Rows)
+		// 有遊戲資料表變更才比對（patchInfo 等 asset 表與空表狀態變更不觸發）。
+		cardsChanged := false
+		for _, tr := range res.Tables {
+			if tr.Changed && tr.State == official.TableStateOK && tr.Kind != "asset" {
+				cardsChanged = true
+				break
+			}
+		}
+		if cardsChanged {
+			cr, cerr := official.Compare(database, official.CompareOptions{Version: res.Version, Logf: logf})
+			if cerr != nil {
+				logf("official：差異比對失敗：%v（官方資料已匯入）", cerr)
+			} else {
+				logf("official：差異比對 run %d：error %d／info %d",
+					cr.RunID, cr.Errors, cr.Infos)
+			}
+		}
+	}
+	stage.Ms = time.Since(start).Milliseconds()
+	sum.Stages = append(sum.Stages, stage)
+	sum.FinishedAt = time.Now().UTC().Format(time.RFC3339)
+	sum.OK = firstErr == nil
+	return sum, firstErr
 }

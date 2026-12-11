@@ -12,19 +12,20 @@ import (
 
 	"github.com/Miku0139oao/tos-auto/internal/db"
 	"github.com/Miku0139oao/tos-auto/internal/forum"
+	"github.com/Miku0139oao/tos-auto/internal/official"
 )
 
 func TestLockReentry(t *testing.T) {
 	lock := filepath.Join(t.TempDir(), "refresh.lock")
-	release, err := acquireLock(lock)
+	release, err := AcquireLock(lock)
 	if err != nil {
 		t.Fatalf("第一次取得鎖: %v", err)
 	}
-	if _, err := acquireLock(lock); err == nil {
+	if _, err := AcquireLock(lock); err == nil {
 		t.Fatal("鎖被持有時第二次取得應失敗")
 	}
 	release()
-	release2, err := acquireLock(lock)
+	release2, err := AcquireLock(lock)
 	if err != nil {
 		t.Fatalf("釋放後應可再次取得: %v", err)
 	}
@@ -40,7 +41,7 @@ func TestLockStale(t *testing.T) {
 	if err := os.Chtimes(lock, old, old); err != nil {
 		t.Fatal(err)
 	}
-	release, err := acquireLock(lock)
+	release, err := AcquireLock(lock)
 	if err != nil {
 		t.Fatalf("過期鎖應被清除並重新取得: %v", err)
 	}
@@ -110,6 +111,127 @@ func TestWikiKinds(t *testing.T) {
 	}
 }
 
+func TestRunWeeklyOfficialSkipped(t *testing.T) {
+	dir := t.TempDir()
+	sum, err := RunWeekly(context.Background(), Options{
+		DBPath:       filepath.Join(dir, "tos.db"),
+		SkipCards:    true,
+		SkipStages:   true,
+		SkipForum:    true,
+		SkipTeam:     true,
+		SkipOfficial: true,
+		Logf:         t.Logf,
+	})
+	if err != nil {
+		t.Fatalf("RunWeekly: %v", err)
+	}
+	if !sum.OK {
+		t.Fatalf("跳過全部階段應成功：%+v", sum)
+	}
+	want := []string{"wiki", "official", "team_skills", "forum"}
+	if len(sum.Stages) != len(want) {
+		t.Fatalf("階段數 = %d，want %d（%+v）", len(sum.Stages), len(want), sum.Stages)
+	}
+	for i, name := range want {
+		if sum.Stages[i].Name != name {
+			t.Errorf("第 %d 個階段 = %s，want %s（順序 wiki→official→team_skills→forum）", i, sum.Stages[i].Name, name)
+		}
+		if !sum.Stages[i].Skipped {
+			t.Errorf("階段 %s 應為 Skipped", name)
+		}
+	}
+}
+
+func TestRunWeeklyOfficialUnconfigured(t *testing.T) {
+	t.Setenv("TOS_OFFICIAL_VERSION", "")
+	t.Setenv("TOS_OFFICIAL_VERSION_KEY", "")
+	t.Setenv("TOS_OFFICIAL_SOURCE", "")
+	dir := t.TempDir()
+	sum, err := RunWeekly(context.Background(), Options{
+		DBPath:     filepath.Join(dir, "tos.db"),
+		SkipCards:  true,
+		SkipStages: true,
+		SkipForum:  true,
+		SkipTeam:   true,
+		Logf:       t.Logf,
+	})
+	if err != nil {
+		t.Fatalf("RunWeekly: %v", err)
+	}
+	if !sum.OK {
+		t.Fatalf("未設定官方版本應 skip 而非失敗：%+v", sum)
+	}
+	for _, st := range sum.Stages {
+		if st.Name == "official" && !st.Skipped {
+			t.Fatalf("official 應為 Skipped：%+v", st)
+		}
+	}
+}
+
+func TestRunWeeklyOfficialFailureIsolated(t *testing.T) {
+	t.Setenv("TOS_OFFICIAL_VERSION", "2026.701")
+	t.Setenv("TOS_OFFICIAL_VERSION_KEY", "ZTdhOTc1YjliYzQx")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "gone", http.StatusNotFound)
+	}))
+	defer srv.Close()
+
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "tos.db")
+	sum, err := RunWeekly(context.Background(), Options{
+		DBPath:     dbPath,
+		SkipCards:  true,
+		SkipStages: true,
+		SkipForum:  true,
+		SkipTeam:   true,
+		Official:   official.Options{Source: srv.URL},
+		Logf:       t.Logf,
+	})
+	if err == nil {
+		t.Fatal("official 來源失敗應讓 RunWeekly 回錯")
+	}
+	if sum.OK {
+		t.Fatal("sum.OK 應為 false")
+	}
+	found := false
+	for _, st := range sum.Stages {
+		if st.Name == "official" {
+			found = true
+			if st.Err == "" {
+				t.Fatalf("official 階段應有錯誤：%+v", st)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("Summary 缺少 official 階段")
+	}
+	q, qerr := db.OpenQuery(dbPath)
+	if qerr != nil {
+		t.Fatal(qerr)
+	}
+	defer q.Close()
+	var v string
+	if err := q.SQL().QueryRow(`SELECT value FROM meta WHERE key = 'refresh_ok_at'`).Scan(&v); err == nil {
+		t.Fatalf("失敗時不應寫入 refresh_ok_at（%q）", v)
+	}
+}
+
+func TestRunOfficialUnconfigured(t *testing.T) {
+	t.Setenv("TOS_OFFICIAL_VERSION", "")
+	t.Setenv("TOS_OFFICIAL_VERSION_KEY", "")
+	t.Setenv("TOS_OFFICIAL_SOURCE", "")
+	sum, err := RunOfficial(context.Background(), Options{
+		DBPath: filepath.Join(t.TempDir(), "tos.db"),
+		Logf:   t.Logf,
+	})
+	if err != nil {
+		t.Fatalf("RunOfficial: %v", err)
+	}
+	if len(sum.Stages) != 1 || sum.Stages[0].Name != "official" || !sum.Stages[0].Skipped {
+		t.Fatalf("未設定版本時應只有一個 Skipped 的 official 階段：%+v", sum.Stages)
+	}
+}
+
 func TestRunWeeklyRequiresDBPath(t *testing.T) {
 	if _, err := RunWeekly(context.Background(), Options{}); err == nil {
 		t.Fatal("空 DBPath 應回錯")
@@ -119,7 +241,7 @@ func TestRunWeeklyRequiresDBPath(t *testing.T) {
 func TestRunWeeklyLocked(t *testing.T) {
 	dir := t.TempDir()
 	lock := filepath.Join(dir, "refresh.lock")
-	release, err := acquireLock(lock)
+	release, err := AcquireLock(lock)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -139,11 +261,12 @@ func TestRunWeeklyTeamOnlyE2E(t *testing.T) {
 	dir := t.TempDir()
 	dbPath := filepath.Join(dir, "tos.db")
 	sum, err := RunWeekly(context.Background(), Options{
-		DBPath:     dbPath,
-		SkipCards:  true,
-		SkipStages: true,
-		SkipForum:  true,
-		Logf:       t.Logf,
+		DBPath:       dbPath,
+		SkipCards:    true,
+		SkipStages:   true,
+		SkipForum:    true,
+		SkipOfficial: true,
+		Logf:         t.Logf,
 	})
 	if err != nil {
 		t.Fatalf("RunWeekly: %v", err)

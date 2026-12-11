@@ -343,12 +343,15 @@ func TestMCPRateLimit(t *testing.T) {
 	}
 }
 
-// 每日配額（UserDaily=1）。
+// 每日配額（v19 三層模型：per-user override=1 優先於方案預設）。
 func TestMCPDailyQuota(t *testing.T) {
 	e := newTestEnv(t, func(c *Config) {
 		c.UserDaily = 1
 	})
 	u := mustUser(t, e.auth, "alice", "user")
+	if err := e.db.SetQuotaOverride(u.ID, 1); err != nil {
+		t.Fatalf("SetQuotaOverride: %v", err)
+	}
 	tok, _, _ := e.auth.CreateToken(u.ID, "t", 0)
 	if resp, _ := e.mcp(t, tok, `{"jsonrpc":"2.0","id":1,"method":"ping"}`); resp.StatusCode != http.StatusOK {
 		t.Fatalf("第一次 = %d", resp.StatusCode)
@@ -357,10 +360,15 @@ func TestMCPDailyQuota(t *testing.T) {
 	if resp.StatusCode != http.StatusTooManyRequests {
 		t.Fatalf("第二次 = %d，期望 429", resp.StatusCode)
 	}
-	// Close 會把計數寫進 DB。
+	// Close 會把計數寫進 DB。跨 SGT 午夜時計數落在開始那天，兩天都容許。
+	dayBefore := time.Now().In(sgt).Format("2006-01-02")
 	e.srv.Close()
 	day := time.Now().In(sgt).Format("2006-01-02")
-	if n, _ := e.db.UsageDailyCount(u.ID, day); n != 1 {
+	n, _ := e.db.UsageDailyCount(u.ID, day)
+	if n == 0 && day != dayBefore {
+		n, _ = e.db.UsageDailyCount(u.ID, dayBefore)
+	}
+	if n != 1 {
 		t.Fatalf("DB 用量 = %d，期望 1", n)
 	}
 }
@@ -769,21 +777,22 @@ func TestUserLogsAndAdminView(t *testing.T) {
 	if !strings.Contains(logsHTML, "whoami") || !strings.Contains(logsHTML, "203.0.113.42") || !strings.Contains(logsHTML, "login:password") {
 		t.Fatalf("/account/logs 缺少預期日誌或 IP：\n%s", trunc(logsHTML, 700))
 	}
+	// /account/admin 已改為 301 → /admin/overview；非管理員在 /admin/* 一律 404。
 	rAdminForbidden := e.get(t, "/account/admin")
 	_ = bodyOf(t, rAdminForbidden)
-	if rAdminForbidden.StatusCode != http.StatusForbidden {
-		t.Fatalf("非管理員存取 /account/admin = %d，期望 403", rAdminForbidden.StatusCode)
+	if rAdminForbidden.StatusCode != http.StatusNotFound {
+		t.Fatalf("非管理員存取 /account/admin = %d，期望 404", rAdminForbidden.StatusCode)
 	}
 
-	// 改用 admin 登入 -> /account/admin 可看到全站使用者統計與 Bob 的來源 IP
+	// 改用 admin 登入 -> /admin/audit 可看到全站使用者活動與 Bob 的來源 IP
 	_ = bodyOf(t, e.postForm(t, "/account/logout", url.Values{"csrf": {e.csrf(t)}}))
 	_ = bodyOf(t, e.get(t, "/account/login"))
 	_ = bodyOf(t, e.postForm(t, "/account/login", url.Values{
 		"csrf": {e.csrf(t)}, "username": {adminUser.Username}, "password": {"StrongPass#2026"},
 	}))
-	adminHTML := bodyOf(t, e.get(t, "/account/admin"))
+	adminHTML := bodyOf(t, e.get(t, "/admin/audit"))
 	if !strings.Contains(adminHTML, "@bobuser") || !strings.Contains(adminHTML, "203.0.113.42") || !strings.Contains(adminHTML, "whoami") {
-		t.Fatalf("/account/admin 未顯示使用者活動與 IP：\n%s", trunc(adminHTML, 800))
+		t.Fatalf("/admin/audit 未顯示使用者活動與 IP：\n%s", trunc(adminHTML, 800))
 	}
 
 	// 匯出 JSON 應包含 logs

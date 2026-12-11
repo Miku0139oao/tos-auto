@@ -81,6 +81,14 @@ func (c *Client) GetImageInfo(ctx context.Context, titles []string, thumbWidth i
 	return out, nil
 }
 
+// imageUserAgent 用於下載 static.wikia.nocookie.net 圖檔。Fandom 的 CDN
+// 對資料中心 IP 上的非瀏覽器 User-Agent 較不友善，用瀏覽器樣式的 UA 較穩。
+const imageUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36"
+
+// wikiReferer 是下載 Fandom CDN 圖檔時必須帶的 Referer：CDN 有熱連結保護，
+// 沒有 Referer 一律回 403（帶了之後連 bot UA 也放行）。
+const wikiReferer = "https://tos.fandom.com/"
+
 // Download 下載圖片並回傳內容與偵測到的 MIME 類型（大小上限 maxBytes）。
 func (c *Client) Download(ctx context.Context, rawURL string, maxBytes int64) ([]byte, string, error) {
 	if maxBytes <= 0 {
@@ -95,7 +103,11 @@ func (c *Client) Download(ctx context.Context, rawURL string, maxBytes int64) ([
 		if err != nil {
 			return nil, "", err
 		}
-		req.Header.Set("User-Agent", c.UserAgent)
+		// 圖檔走 static.wikia.nocookie.net：該 CDN 有熱連結保護，沒有
+		// Referer 一律 403（維基 API 端點則接受 bot UA），因此下載需要
+		// 瀏覽器樣式的 UA＋Referer；否則伺服器端渲染永遠抓不到角色圖。
+		req.Header.Set("User-Agent", imageUserAgent)
+		req.Header.Set("Referer", wikiReferer)
 		req.Header.Set("Accept", "image/*")
 		resp, err := c.HTTP.Do(req)
 		if err != nil {

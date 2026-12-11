@@ -1,4 +1,4 @@
-// Command tos-seed 以 v14 schema 建立（或沿用）目標資料庫，並從舊版資料庫
+// Command tos-seed 以 v19 schema 建立（或沿用）目標資料庫，並從舊版資料庫
 // 複製遊戲與論壇內容。
 //
 // 安全邊界（與 integration-spec 的「種子純度」一致）：
@@ -9,8 +9,11 @@
 //   - 絕不觸碰 meta／users／api_tokens／sessions／invite_codes／recovery_codes／
 //     agent_notes／usage_daily／usage_ip_daily。
 //   - 也不複製 checkup_players／checkup_cards（健檢個資，含 UID，不應上伺服器）。
+//   - 也不複製 official_*（官方 gameAsset 原始資料屬可重抓內容、有再散布授權
+//     疑慮；舊 v15 來源沒有這些表，複製會讓 seed 失敗。各部署由第一次 refresh
+//     的 official 階段自行建立）。
 //   - 來源資料庫以唯讀（PRAGMA query_only）開啟，不做 schema 遷移——舊種子
-//     必須保持 v10 原樣，否則 serve 的種子純度檢查會失效。
+//     必須保持原樣，否則 serve 的種子純度檢查會失效。
 //
 // 用法：
 //
@@ -40,7 +43,8 @@ import (
 )
 
 // copyTables 是複製清單（依 schema.sql 中「遊戲／內容」與「論壇」區塊）。
-// fts 需保留原 rowid，另由 copyColumns 特判；其餘表以 PRAGMA table_info 取欄位。
+// official_* 刻意不在清單內（見檔頭安全邊界）。fts 需保留原 rowid，另由
+// copyColumns 特判；其餘表以 PRAGMA table_info 取欄位。
 var copyTables = []string{
 	"cards",
 	"skills",
@@ -81,7 +85,7 @@ type Summary struct {
 	TotalMs   int64         `json:"total_ms"`
 }
 
-// seed 執行複製。from 以唯讀開啟；to 由 db.Open 建立 v14 schema（WAL）。
+// seed 執行複製。from 以唯讀開啟；to 由 db.Open 建立 v19 schema（WAL）。
 func seed(ctx context.Context, from, to string) (Summary, error) {
 	var sum Summary
 	sum.From, sum.To = from, to
@@ -121,8 +125,8 @@ func seed(ctx context.Context, from, to string) (Summary, error) {
 	if fromVer == "" {
 		return sum, fmt.Errorf("來源資料庫缺少 meta.schema_version，看起來不是 tos-auto 資料庫")
 	}
-	if v, err := strconv.Atoi(fromVer); err != nil || v > 15 {
-		return sum, fmt.Errorf("來源 schema_version=%q 無法解析或比此工具支援的 15 新", fromVer)
+	if v, err := strconv.Atoi(fromVer); err != nil || v > 19 {
+		return sum, fmt.Errorf("來源 schema_version=%q 無法解析或比此工具支援的 19 新", fromVer)
 	}
 
 	// 確認來源具備全部待複製的表。
@@ -137,7 +141,7 @@ func seed(ctx context.Context, from, to string) (Summary, error) {
 		}
 	}
 
-	// 目標：db.Open 會套用 v15 schema 並寫入 schema_version=15。
+	// 目標：db.Open 會套用 v19 schema 並寫入 schema_version=19。
 	target, err := db.Open(toAbs)
 	if err != nil {
 		return sum, fmt.Errorf("開啟目標資料庫: %w", err)
@@ -292,7 +296,7 @@ func copyTable(ctx context.Context, conn *sql.Conn, table string, cols []string)
 func main() {
 	var (
 		from    = flag.String("from", "data/tos.db", "來源（舊版）資料庫路徑")
-		to      = flag.String("to", "", "目標（v13）資料庫路徑，必填")
+		to      = flag.String("to", "", "目標（v19）資料庫路徑，必填")
 		jsonOut = flag.Bool("json", false, "以 JSON 輸出結果摘要")
 	)
 	flag.Parse()

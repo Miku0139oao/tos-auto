@@ -126,6 +126,7 @@ func (s *Server) handleCheckup(w http.ResponseWriter, r *http.Request, u auth.Us
 		if prof, err := s.db.CheckupProfile(b.UID); err == nil {
 			d.CheckupNickname = prof.Player.Nickname
 			d.CheckupCardCount = len(prof.Cards)
+			d.CheckupCopyCount = prof.Copies
 			for _, c := range prof.Cards {
 				if c.LevelMax {
 					d.CheckupLevelMax++

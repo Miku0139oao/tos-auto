@@ -264,6 +264,22 @@ func TestDeleteAccount(t *testing.T) {
 			}
 		}
 	}
+	// v19：通知硬刪除、chat_feedback 匿名化（spec §10），其他使用者資料不動。
+	if err := d.AddNotification(u.ID, "account", "u 的通知", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.AddNotification(other.ID, "account", "other 的通知", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	for _, fb := range []struct {
+		uid     int64
+		excerpt string
+	}{{u.ID, "u 的問題"}, {other.ID, "other 的問題"}} {
+		if _, err := d.SQL().Exec(`INSERT INTO chat_feedback(ts, user_id, rating, question_excerpt) VALUES(?,?,?,?)`,
+			time.Now().UTC().Format(time.RFC3339), fb.uid, 1, fb.excerpt); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if _, _, err := m.CreateToken(u.ID, "t", 0); err != nil {
 		t.Fatal(err)
 	}
@@ -289,5 +305,17 @@ func TestDeleteAccount(t *testing.T) {
 	}
 	if err := d.SQL().QueryRow(`SELECT COUNT(*) FROM agent_notes WHERE user_id = 0`).Scan(&n); err != nil || n != 1 {
 		t.Fatalf("共用筆記不應被動到: %d (%v)", n, err)
+	}
+	if err := d.SQL().QueryRow(`SELECT COUNT(*) FROM notifications WHERE user_id = ?`, u.ID).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("u 的通知未刪: %d (%v)", n, err)
+	}
+	if err := d.SQL().QueryRow(`SELECT COUNT(*) FROM notifications WHERE user_id = ?`, other.ID).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("other 的通知不應被動到: %d (%v)", n, err)
+	}
+	if err := d.SQL().QueryRow(`SELECT COUNT(*) FROM chat_feedback WHERE user_id = 0 AND question_excerpt = 'u 的問題'`).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("u 的 feedback 應匿名化: %d (%v)", n, err)
+	}
+	if err := d.SQL().QueryRow(`SELECT COUNT(*) FROM chat_feedback WHERE user_id = ?`, other.ID).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("other 的 feedback 不應被動到: %d (%v)", n, err)
 	}
 }

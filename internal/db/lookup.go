@@ -38,7 +38,7 @@ func (d *DB) FindTags(q string, limit int) ([]model.Tag, error) {
 	}
 	rows, err := d.sql.Query(`SELECT `+tagCols+` FROM tags
 		WHERE slug = ? OR name = ? OR family = ? OR name LIKE ? OR slug LIKE ?
-		ORDER BY (name = ?) DESC, (family = ?) DESC, LENGTH(name) LIMIT ?`,
+		ORDER BY (src = 'taxonomy') DESC, (name = ?) DESC, (family = ?) DESC, LENGTH(name) LIMIT ?`,
 		q, q, q, "%"+q+"%", "%"+q+"%", q, q, limit)
 	if err != nil {
 		return nil, err

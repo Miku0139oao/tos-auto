@@ -196,7 +196,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /account/recovery", s.requireSession(s.handleRecovery))
 	mux.HandleFunc("POST /account/recovery", s.requireSession(s.handleRecoveryPost))
 	mux.HandleFunc("GET /account/logs", s.requireSession(s.handleLogs))
-	mux.HandleFunc("GET /account/admin", s.requireSession(s.handleAdminLogs))
+	// 舊管理頁→ Admin Console（設計規範 §5：301）。POST /account/admin 保留給
+	// 尚未遷移的舊表單（新 UI 一律走 /admin/users/{id}）。
+	mux.HandleFunc("GET /account/admin", s.handleAccountAdminLegacy)
 	mux.HandleFunc("POST /account/admin", s.requireSession(s.handleAdminPost))
 	mux.HandleFunc("GET /account/reset", s.handleResetForm)
 	mux.HandleFunc("POST /account/reset", s.handleReset)
@@ -215,6 +217,16 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /oauth/discord/start", s.handleDiscordStart)
 	mux.HandleFunc("GET /oauth/discord/callback", s.handleDiscordCallback)
 
+	// Admin Console（P1；設計規範 §5）：所有路由經 requireAdmin，非 admin 一律 404。
+	mux.HandleFunc("GET /admin", s.handleAdminIndex)
+	mux.HandleFunc("GET /admin/overview", s.requireAdmin(s.handleAdminOverview))
+	mux.HandleFunc("GET /admin/users", s.requireAdmin(s.handleAdminUsers))
+	mux.HandleFunc("POST /admin/plans", s.requireAdmin(s.handleAdminPlansPost))
+	mux.HandleFunc("GET /admin/users/{id}", s.requireAdmin(s.handleAdminUserDetail))
+	mux.HandleFunc("POST /admin/users/{id}", s.requireAdmin(s.handleAdminUserPost))
+	mux.HandleFunc("GET /admin/audit", s.requireAdmin(s.handleAdminAudit))
+	mux.HandleFunc("GET /admin/audit/export.csv", s.requireAdmin(s.handleAdminAuditExport))
+
 	return s.secureHeaders(mux)
 }
 
@@ -225,7 +237,8 @@ func (s *Server) secureHeaders(next http.Handler) http.Handler {
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("Cache-Control", "no-store")
-		if r.URL.Path == "/login" || strings.HasPrefix(r.URL.Path, "/account") || strings.HasPrefix(r.URL.Path, "/oauth") {
+		if r.URL.Path == "/login" || strings.HasPrefix(r.URL.Path, "/account") ||
+			strings.HasPrefix(r.URL.Path, "/oauth") || strings.HasPrefix(r.URL.Path, "/admin") {
 			h.Set("Content-Security-Policy", accountCSP)
 		}
 		next.ServeHTTP(w, r)

@@ -178,7 +178,9 @@ func updatePasswordTx(tx *sql.Tx, userID int64, hash string) error {
 }
 
 // DeleteAccount 硬刪除帳號與其全部資料（design-spec §13）：
-// sessions／api_tokens／recovery_codes／usage_daily／agent_notes（僅該使用者的列）與使用者本身。
+// sessions／api_tokens／passkeys／user_logs／recovery_codes／usage_daily／
+// agent_notes（僅該使用者的列）／notifications 與使用者本身；
+// chat_feedback 依 §6.8 匿名化（user_id=0，保留聚合價值）。
 // 共用知識層（user_id=0）絕不會被觸及。
 func (m *Manager) DeleteAccount(userID int64) error {
 	if userID <= 0 {
@@ -193,6 +195,8 @@ func (m *Manager) DeleteAccount(userID int64) error {
 			`DELETE FROM recovery_codes WHERE user_id = ?`,
 			`DELETE FROM usage_daily WHERE user_id = ?`,
 			`DELETE FROM agent_notes WHERE user_id = ?`,
+			`DELETE FROM notifications WHERE user_id = ?`,
+			`UPDATE chat_feedback SET user_id = 0 WHERE user_id = ?`,
 		} {
 			if _, err := tx.Exec(q, userID); err != nil {
 				return err

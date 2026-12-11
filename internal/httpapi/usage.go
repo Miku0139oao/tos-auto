@@ -118,15 +118,15 @@ func (u *Usage) Allow(userID, userLimit int64, ipHash string, ipLimit int64) boo
 	defer u.mu.Unlock()
 	u.ensureDayLocked()
 
-	if userLimit > 0 {
-		if _, ok := u.users[userID]; !ok {
-			if n, err := u.db.UsageDailyCount(userID, u.day); err == nil {
-				u.users[userID] = n
-			}
+	// 無論目前是否有限制，都以 DB 當日累計初始化記憶體計數：-1（無限制）
+	// 當天若被改回正數配額，計數仍從真實用量起算，而不是從重啟後的 0 起算。
+	if _, ok := u.users[userID]; !ok {
+		if n, err := u.db.UsageDailyCount(userID, u.day); err == nil {
+			u.users[userID] = n
 		}
-		if u.users[userID] >= userLimit {
-			return false
-		}
+	}
+	if userLimit > 0 && u.users[userID] >= userLimit {
+		return false
 	}
 	if ipLimit > 0 {
 		if _, ok := u.ips[ipHash]; !ok {

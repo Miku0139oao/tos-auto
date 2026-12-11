@@ -2,6 +2,7 @@ package toolapi
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -72,5 +73,77 @@ func TestRenderImageRejectsWebPPortrait(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, ".cache", "card-001.img")); err == nil {
 		t.Error("WebP 不應寫入快取")
+	}
+}
+
+// 抓取失敗後 24 小時內不再重打 CDN；force 仍可重試；成功後清除負向快取。
+func TestPortraitNegativeCache(t *testing.T) {
+	a := testAPI(t)
+	calls := 0
+	a.Portrait = func(ctx context.Context, cardID int) ([]byte, string, error) {
+		calls++
+		return nil, "", errors.New("cdn down")
+	}
+	dir := t.TempDir()
+	failPath := filepath.Join(dir, ".cache", "card-042.fail")
+
+	if _, ok := a.portraitDataURI(context.Background(), 42, dir, false); ok {
+		t.Fatal("抓取失敗不應回 data URI")
+	}
+	if calls != 1 {
+		t.Fatalf("首次失敗 calls = %d，預期 1", calls)
+	}
+	if _, err := os.Stat(failPath); err != nil {
+		t.Fatalf("失敗後應留下 .fail 標記：%v", err)
+	}
+
+	// 24 小時內（非 force）不得再呼叫 Portrait。
+	if _, ok := a.portraitDataURI(context.Background(), 42, dir, false); ok {
+		t.Fatal("負向快取期間不應回 data URI")
+	}
+	if calls != 1 {
+		t.Fatalf("負向快取期間 calls = %d，預期仍為 1", calls)
+	}
+
+	// force=true 允許重試一次。
+	if _, ok := a.portraitDataURI(context.Background(), 42, dir, true); ok {
+		t.Fatal("重試仍失敗不應回 data URI")
+	}
+	if calls != 2 {
+		t.Fatalf("force 重試 calls = %d，預期 2", calls)
+	}
+
+	// 之後抓取成功：寫入快取並清除 .fail。
+	png := []byte("\x89PNG\r\n\x1a\nhello")
+	a.Portrait = func(ctx context.Context, cardID int) ([]byte, string, error) {
+		calls++
+		return png, "image/png", nil
+	}
+	uri, ok := a.portraitDataURI(context.Background(), 42, dir, true)
+	if !ok || !strings.HasPrefix(uri, "data:image/png;base64,") {
+		t.Fatalf("成功後應回 PNG data URI：ok=%v uri=%q", ok, uri)
+	}
+	if _, err := os.Stat(failPath); !os.IsNotExist(err) {
+		t.Errorf("成功後應刪除 .fail：err=%v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".cache", "card-042.img")); err != nil {
+		t.Errorf("成功後應寫入快取：%v", err)
+	}
+}
+
+// 外層 ctx 取消（伺服器逾時／client 斷線）不得記為負向快取。
+func TestPortraitCanceledNotNegativeCached(t *testing.T) {
+	a := testAPI(t)
+	a.Portrait = func(ctx context.Context, cardID int) ([]byte, string, error) {
+		return nil, "", ctx.Err()
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	dir := t.TempDir()
+	if _, ok := a.portraitDataURI(ctx, 7, dir, false); ok {
+		t.Fatal("取消不應回 data URI")
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".cache", "card-007.fail")); !os.IsNotExist(err) {
+		t.Errorf("ctx 取消不應寫負向快取：err=%v", err)
 	}
 }

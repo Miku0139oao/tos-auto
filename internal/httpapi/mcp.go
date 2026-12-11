@@ -117,11 +117,22 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// 每日配額：3000/user + 5000/IP（Asia/Singapore 日界）；受信任來源只計 user 桶。
+	// per-user 上限以三層模型解析（override → plan → meta 預設；§4）-1＝無限制、
+	// 0＝meta 缺鍵時 fallback 靜態 TOS_MCP_USER_DAILY。每次請求解析＝改配額即時生效。
+	userDaily := s.cfg.UserDaily
+	if q, err := s.db.EffectiveQuota(u.ID); err == nil {
+		switch {
+		case q < 0: // -1：無限制（usage.Allow 以 limit<=0 表示不限）
+			userDaily = 0
+		case q > 0:
+			userDaily = q
+		}
+	}
 	ipDaily := s.cfg.IPDaily
 	if trusted {
 		ipDaily = math.MaxInt64
 	}
-	if !s.usage.Allow(u.ID, s.cfg.UserDaily, s.ipHash(ip), ipDaily) {
+	if !s.usage.Allow(u.ID, userDaily, s.ipHash(ip), ipDaily) {
 		// 設計規範 §9：超限只計數、不逐筆寫日誌，避免被拒絕的請求把 user_logs 灌爆。
 		w.Header().Set("Retry-After", "3600")
 		writeJSONError(w, http.StatusTooManyRequests, "quota_exhausted", "已達今日呼叫上限，請明日再試")
@@ -191,6 +202,7 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 			UserAgent: r.UserAgent(),
 			Status:    status,
 			LatencyMS: ms,
+			TokenID:   tokenID, // v19 hook：0＝短效 session token
 		})
 	}
 
@@ -292,6 +304,11 @@ func summarizeMCPRequest(raw []byte) (action, detail string, track bool) {
 		}
 		var parts []string
 		for _, k := range []string{"query", "q", "card", "stage", "name", "skill", "tag", "key", "kind", "id", "thread", "shared"} {
+			// 筆記寫入的 key＝筆記主題（標題）、kind＝分類：屬私人筆記內容，
+			// 依 spec §2「最小可見」／§9「禁止顯示筆記內容、筆記標題」不得寫進日誌。
+			if act == "tos_remember" && (k == "key" || k == "kind") {
+				continue
+			}
 			if v, ok := msg.Params.Arguments[k]; ok && v != nil {
 				s := fmt.Sprint(v)
 				if s != "" {

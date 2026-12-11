@@ -132,7 +132,8 @@ func limitForm(w http.ResponseWriter, r *http.Request) bool {
 }
 
 func safeNext(next string) string {
-	if next == "" || !strings.HasPrefix(next, "/account") ||
+	if next == "" ||
+		!(strings.HasPrefix(next, "/account") || strings.HasPrefix(next, "/admin")) ||
 		strings.HasPrefix(next, "/account/login") || strings.HasPrefix(next, "/account/logout") ||
 		strings.HasPrefix(next, "/account/register") {
 		return "/account"
@@ -191,6 +192,11 @@ func (s *Server) populateAccountStats(u auth.User, d *pageData) {
 	}
 	d.TodayCalls = s.usage.TodayCount(u.ID)
 	d.DailyLimit = s.cfg.UserDaily
+	// 方案／覆寫的有效配額（v19）：rail 顯示實際會強制的上限；-1（無限制）與
+	// meta 缺鍵時維持靜態設定值（rail 版位屬帳號中心線，留待 UI 線調整）。
+	if q, err := s.db.EffectiveQuota(u.ID); err == nil && q > 0 {
+		d.DailyLimit = q
+	}
 	d.HasPassword = u.PasswordHash != ""
 	d.DiscordLinked = u.DiscordID != ""
 	d.UserInitial = initialOf(u.Username)
@@ -1045,6 +1051,8 @@ func buildLogViews(list []db.UserLog) []logView {
 			kindLabel = "Token"
 		case "account":
 			kindLabel = "帳號"
+		case "admin":
+			kindLabel = "管理"
 		}
 		statusLabel, statusClass := "成功", "ok"
 		switch l.Status {

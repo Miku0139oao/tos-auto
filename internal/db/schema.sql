@@ -324,6 +324,21 @@ CREATE TABLE IF NOT EXISTS checkup_cards (
   PRIMARY KEY (uid, card_id)
 ) WITHOUT ROWID;
 
+-- 背包中的每一份卡片副本（同卡多份各自一列；idx 為遊戲內背包序、acquired_at 為取得時間）。
+-- checkup_cards 仍是每種卡去重後的最佳育成快照；副本表只供張數計數與完整度展示，
+-- 不參與組隊／排行查詢。
+CREATE TABLE IF NOT EXISTS checkup_card_copies (
+  uid           INTEGER NOT NULL,
+  idx           INTEGER NOT NULL,
+  card_id       INTEGER NOT NULL,
+  level         INTEGER NOT NULL DEFAULT 0,
+  skill_level   INTEGER NOT NULL DEFAULT 0,
+  enhance_level INTEGER NOT NULL DEFAULT 0,
+  acquired_at   INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (uid, idx)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_checkup_copies_card ON checkup_card_copies(uid, card_id);
+
 -- 隊伍技（來源：tos-tools monsterData.tsx，社群維護、每日更新；數字為官方卡號）
 CREATE TABLE IF NOT EXISTS team_skills (
   card_id       INTEGER NOT NULL,
@@ -461,7 +476,7 @@ CREATE TABLE IF NOT EXISTS user_logs (
   id         INTEGER PRIMARY KEY AUTOINCREMENT,
   user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   ts         TEXT NOT NULL,                    -- RFC3339 UTC
-  kind       TEXT NOT NULL,                    -- mcp | auth | passkey | token | account
+  kind       TEXT NOT NULL,                    -- mcp | auth | passkey | token | account | admin
   action     TEXT NOT NULL,                    -- 工具名或操作名
   detail     TEXT NOT NULL DEFAULT '',
   ip         TEXT NOT NULL DEFAULT '',
@@ -472,3 +487,173 @@ CREATE TABLE IF NOT EXISTS user_logs (
 CREATE INDEX IF NOT EXISTS idx_user_logs_user_id ON user_logs(user_id, id DESC);
 CREATE INDEX IF NOT EXISTS idx_user_logs_id ON user_logs(id DESC);
 -- idx_agent_notes_user 於 migrate() 建立：舊庫需先補 user_id 欄位。
+
+-- ───────────────────── 官方遊戲資料（gameAsset 第二來源） ─────────────────────
+-- 來源：神魔之塔客戶端 gameAsset 表（loginConfigs → gameAsset 索引 → base64＋ChaCha20）。
+-- 只保存「每列原文」與每表狀態；欄位具名解析延遲到 internal/official/columns.go。
+-- 不建 typed 鏡像、不寫 cards／skills／stages、不進 FTS／tags／aliases。
+-- 授權：解密後內容只留在本機 DB 與 data/（.gitignore 已排除），不隨 tos-seed 散布、不進 git。
+
+CREATE TABLE IF NOT EXISTS official_config (
+  key        TEXT PRIMARY KEY,                 -- version／version_key／source_url／index_sha256／asset_key_fp
+  value      TEXT NOT NULL DEFAULT '',         -- 及 import_status（importing|ok|partial|failed）／imported_at
+  updated_at TEXT NOT NULL DEFAULT ''          -- ／fetched_at／last_error／last_error_at；時間為 UTC RFC3339
+);
+
+CREATE TABLE IF NOT EXISTS official_tables (
+  table_name TEXT PRIMARY KEY,                 -- gameAsset 索引鍵（monsters、normalSkills、patchInfo@android…）
+  kind       TEXT NOT NULL DEFAULT 'table',    -- table＝遊戲資料表；asset＝資源索引（patchInfo@*）
+  rows       INTEGER NOT NULL DEFAULT 0,       -- data[] 列數（下載時與索引 rows 核對）
+  bytes      INTEGER NOT NULL DEFAULT 0,       -- 解密後明文位元組數
+  checksum   INTEGER NOT NULL DEFAULT 0,       -- 索引 checksum（實測＝下載原文 base64 的 CRC32；下載後強制重算驗證）
+  sha256     TEXT    NOT NULL DEFAULT '',      -- 解密後明文 SHA-256（重寫與未變判準）
+  version    TEXT    NOT NULL DEFAULT '',      -- 最後一次確認內容的遊戲版本（如 2026.701）
+  fetched_at TEXT    NOT NULL DEFAULT '',      -- 最後一次實際下載完成（或確認空表／排除）的時間
+  skipped_at TEXT    NOT NULL DEFAULT '',      -- 最後一次 checksum 未變而未下載的時間
+  last_error TEXT    NOT NULL DEFAULT '',      -- 最近一次單表失敗訊息（成功後清空；供 official status 顯示）
+  state      TEXT    NOT NULL DEFAULT 'ok',    -- ok＝已入庫；empty＝索引 rows=0；excluded＝刻意排除
+                                               -- （patchInfo@ios）；missing＝上次有、本次索引已無；failed＝最近一次失敗
+  index_rows INTEGER NOT NULL DEFAULT -1       -- 本次索引宣告的 rows（-1＝未知；與 rows 不同即為索引列數漂移）
+);
+
+CREATE TABLE IF NOT EXISTS official_assets (
+  table_name TEXT    NOT NULL,                 -- 對應 official_tables.table_name
+  idx        INTEGER NOT NULL,                 -- data[] 內序（0-based）
+  row_id     INTEGER NOT NULL DEFAULT 0,       -- 已知表抽出的數字主鍵（未知表為 0）
+  data       TEXT    NOT NULL DEFAULT '',      -- 原始列文字：管線表為「|」串、物件表為 JSON 原文
+  PRIMARY KEY (table_name, idx)
+) WITHOUT ROWID;
+
+CREATE INDEX IF NOT EXISTS idx_official_assets_row_id ON official_assets(table_name, row_id);
+
+CREATE TABLE IF NOT EXISTS official_diff_runs (
+  id               INTEGER PRIMARY KEY AUTOINCREMENT,
+  started_at       TEXT NOT NULL DEFAULT '',
+  finished_at      TEXT NOT NULL DEFAULT '',
+  official_version TEXT NOT NULL DEFAULT '',
+  wiki_stamp       TEXT NOT NULL DEFAULT '',   -- 比對當下 cards.updated_at 最大值
+  cards_checked    INTEGER NOT NULL DEFAULT 0, -- 兩邊都有的卡數（實際逐欄比對）
+  official_cards   INTEGER NOT NULL DEFAULT 0,
+  wiki_cards       INTEGER NOT NULL DEFAULT 0,
+  errors           INTEGER NOT NULL DEFAULT 0, -- 數值／結構不一致
+  infos            INTEGER NOT NULL DEFAULT 0, -- 覆蓋缺口等僅供參考
+  status           TEXT NOT NULL DEFAULT '',   -- ok | error
+  last_error       TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS official_diffs (
+  run_id         INTEGER NOT NULL,
+  entity         TEXT NOT NULL,                -- card | evolution | skill_cd
+  entity_id      TEXT NOT NULL,                -- 卡號（字串）
+  field          TEXT NOT NULL,                -- star／cost／hp_max／evo_to／min_cd…
+  severity       TEXT NOT NULL,                -- error | info
+  official_value TEXT NOT NULL DEFAULT '',
+  wiki_value     TEXT NOT NULL DEFAULT '',
+  note           TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY (run_id, entity, entity_id, field)
+) WITHOUT ROWID;
+
+-- ───────────────────── Admin Console（schema v19） ─────────────────────
+-- 全部為新增表；既有表的 5 個新欄位（users.plan／users.daily_quota_override／
+-- users.admin_note／user_logs.token_id／api_tokens.last_ip）由 db.go 的
+-- columnMigrations 補（SQLite 沒有 ADD COLUMN IF NOT EXISTS）。
+-- 本庫未開 foreign_keys pragma，ON DELETE CASCADE 不會執行；刪帳時由
+-- DeleteAccount 的程式層清理清單一併刪除 notifications。
+
+CREATE TABLE IF NOT EXISTS notifications (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  kind       TEXT NOT NULL,              -- quota | recovery | account | announcement
+  title      TEXT NOT NULL,
+  body       TEXT NOT NULL DEFAULT '',
+  link       TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  read_at    TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications(user_id, read_at, id DESC);
+
+CREATE TABLE IF NOT EXISTS security_events (
+  hour     TEXT NOT NULL,                -- YYYY-MM-DDTHH（SGT，逐小時聚合防灌爆）
+  kind     TEXT NOT NULL,                -- ipblock | login_fail_unknown | ratelimit_denied
+  ip       TEXT NOT NULL,
+  count    INTEGER NOT NULL DEFAULT 0,
+  first_ts TEXT NOT NULL,
+  last_ts  TEXT NOT NULL,
+  PRIMARY KEY (hour, kind, ip)
+) WITHOUT ROWID;
+-- 認證前事件沒有 user_id，寫不進 user_logs（user_id NOT NULL 且有 EXISTS 守衛）；
+-- 匿名封鎖／未知帳號登入失敗一律進這張聚合表，再由告警引擎讀取。
+-- 保留 90 天（每日與 PruneUsageBefore 同一 job 清除）。
+
+CREATE TABLE IF NOT EXISTS alert_rules (
+  key        TEXT PRIMARY KEY,           -- cron_refresh_failed | login_fail_spike | register_spike | quota_90 | healthz_fail
+  enabled    INTEGER NOT NULL DEFAULT 1,
+  threshold  INTEGER NOT NULL DEFAULT 0, -- 依規則語義（次數／百分比／秒）
+  window_sec INTEGER NOT NULL DEFAULT 600,
+  cooldown_sec INTEGER NOT NULL DEFAULT 1800,
+  updated_at TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS alert_events (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  rule_key   TEXT NOT NULL,
+  dedupe_key TEXT NOT NULL DEFAULT '',
+  fired_at   TEXT NOT NULL,
+  detail     TEXT NOT NULL DEFAULT '',
+  delivered  INTEGER NOT NULL DEFAULT 0,
+  error      TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_alert_events_time ON alert_events(fired_at, id DESC);
+
+CREATE TABLE IF NOT EXISTS ip_blocks (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  cidr       TEXT NOT NULL UNIQUE,       -- 單 IP 或 CIDR（v4/v6）
+  reason     TEXT NOT NULL DEFAULT '',
+  created_by INTEGER NOT NULL,
+  created_at TEXT NOT NULL,
+  until      TEXT,                       -- NULL=永久
+  revoked_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS audit_digests (
+  day         TEXT PRIMARY KEY,          -- YYYY-MM-DD（SGT）
+  rows        INTEGER NOT NULL,
+  first_id    INTEGER NOT NULL,
+  last_id     INTEGER NOT NULL,
+  digest      TEXT NOT NULL,             -- SHA-256 hex
+  prev_digest TEXT NOT NULL DEFAULT '',
+  created_at  TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS chat_feedback (
+  id               INTEGER PRIMARY KEY AUTOINCREMENT,
+  ts               TEXT NOT NULL,
+  user_id          INTEGER NOT NULL DEFAULT 0,   -- 0=匿名
+  conversation_id  TEXT NOT NULL DEFAULT '',
+  rating           INTEGER NOT NULL,             -- +1 | -1
+  reason           TEXT NOT NULL DEFAULT '',     -- wrong | outdated | incomplete | format | other
+  note             TEXT NOT NULL DEFAULT '',     -- ≤200 字，使用者可選填
+  question_excerpt TEXT NOT NULL DEFAULT '',     -- ≤200 字
+  tools            TEXT NOT NULL DEFAULT '',     -- 逗號分隔工具名
+  turn_ms          INTEGER NOT NULL DEFAULT 0,
+  visitor_ip_hash  TEXT NOT NULL DEFAULT '',     -- HMAC-SHA256(IP_HASH_KEY, IP)；不存原文
+  logged_in        INTEGER NOT NULL DEFAULT 0,
+  reviewed_at      TEXT,
+  review_note      TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_chat_feedback_time ON chat_feedback(ts, id DESC);
+CREATE INDEX IF NOT EXISTS idx_chat_feedback_rating ON chat_feedback(rating, ts);
+
+CREATE TABLE IF NOT EXISTS chat_questions (
+  day     TEXT NOT NULL,                 -- SGT
+  hash    TEXT NOT NULL,                 -- SHA-256(正規化問題)
+  excerpt TEXT NOT NULL,                 -- 前 80 字（遮罩 UID/暱稱樣式）
+  count   INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (day, hash)
+) WITHOUT ROWID;
+
+-- 設定種子：只在缺鍵時寫入（管理員調整後重開資料庫不會被覆寫）。
+INSERT OR IGNORE INTO meta(key, value) VALUES
+  ('plan.free.daily', '200'),
+  ('plan.pro.daily', '3000'),
+  ('alert.enabled', '1');
