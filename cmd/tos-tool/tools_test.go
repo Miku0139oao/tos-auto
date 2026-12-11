@@ -49,8 +49,27 @@ func findTool(tools []mcp.Tool, name string) *mcp.Tool {
 func TestMCPExtremeRefreshToolRegistered(t *testing.T) {
 	api, _ := testQueryAPI(t)
 	tools := mcpTools(api)
-	if len(tools) < 15 {
-		t.Fatalf("MCP 工具數 = %d，至少應有 15", len(tools))
+	// mcpTools＝15 核心＋4 forum＋1 teamskill＋2 筆記工具；增刪工具時必須同步更新此數字。
+	if len(tools) != 22 {
+		t.Fatalf("MCP 工具數 = %d，預期 22", len(tools))
+	}
+	// 健檢工具在本機 MCP 也必須註冊（hosted 版本另有 serveToolsFor 的綁定閘門測試）。
+	for _, name := range []string{"tos_checkup_profile", "tos_checkup_rank", "tos_checkup_popular"} {
+		if findTool(tools, name) == nil {
+			t.Fatalf("缺少工具 %s", name)
+		}
+	}
+	// ReadOnly 是跨服務契約：chat 後端（go-agent guest allow-list）只放行
+	// 帶 readOnlyHint 的工具，查詢類必標、寫入類不標。
+	for _, name := range []string{"tos_search", "tos_get_card", "tos_extreme_rank", "tos_checkup_popular", "tos_recall"} {
+		if tl := findTool(tools, name); tl != nil && !tl.ReadOnly {
+			t.Fatalf("%s 應標記 ReadOnly（hosted chat 的 guest allow-list 只放行只讀工具）", name)
+		}
+	}
+	for _, name := range []string{"tos_remember", "tos_extreme_refresh", "tos_forum_refresh"} {
+		if tl := findTool(tools, name); tl != nil && tl.ReadOnly {
+			t.Fatalf("%s 會改變狀態，不應標記 ReadOnly", name)
+		}
 	}
 	tool := findTool(tools, "tos_extreme_refresh")
 	if tool == nil {

@@ -13,7 +13,8 @@ import (
 func teamSkillMCPTools(api *toolapi.API) []mcp.Tool {
 	return []mcp.Tool{
 		{
-			Name: "tos_team_skill",
+			Name:     "tos_team_skill",
+			ReadOnly: true,
 			Description: "查詢隊伍技（團隊被動技能）原文與發動條件：無視盾、增傷、轉化（社群稱塗珠）、擋死、延秒等，常由隊長／戰友／系列成員條件觸發。" +
 				"以卡片查該卡全部隊伍技，或以關鍵字檢索描述、條件與效果標籤（如「無視拼圖盾」「轉化」）；card 與 query 擇一。" +
 				"關鍵字檢索會把同內容技能合併成一筆（現行版本卡為代表，其他卡列 also_on）。" +

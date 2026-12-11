@@ -67,18 +67,16 @@ func TestServeRememberSharedRole(t *testing.T) {
 	if len(adminTools) != 23 {
 		t.Fatalf("管理員可見工具數 = %d，預期 23", len(adminTools))
 	}
-	// 健檢工具對所有人可見；未綁定時回引導訊息而非錯誤。
-	ck := findTool(userTools, "tos_checkup_profile")
-	if ck == nil {
-		t.Fatal("找不到 tos_checkup_profile")
+	// 一般使用者清單不得含 AdminOnly（5 個）與 ServerDisabled（tos_render_image）工具。
+	for _, name := range []string{
+		"tos_extreme_refresh", "tos_forum_refresh", "tos_db_stats",
+		"tos_note_promote", "tos_note_demote", "tos_render_image",
+	} {
+		if findTool(userTools, name) != nil {
+			t.Fatalf("一般使用者不應看得到 %s", name)
+		}
 	}
-	ckOut, ckErr := ck.Handler(map[string]any{})
-	if ckErr != nil {
-		t.Fatalf("未綁定呼叫 tos_checkup_profile 不應回錯：%v", ckErr)
-	}
-	if m, _ := ckOut.(map[string]any); m["bound"] != false {
-		t.Fatalf("未綁定應回 bound=false：%+v", ckOut)
-	}
+	// 健檢三工具的 hosted 行為（可見性、未綁定 bound:false、租戶隔離）見 TestServeCheckupToolsHosted。
 
 	userRem := findTool(userTools, "tos_remember")
 	if userRem == nil {

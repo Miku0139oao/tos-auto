@@ -1233,7 +1233,7 @@ bearer_token_env_var = "TOS_MCP_TOKEN"</pre>
   </div>
 
   <p class="hint" style="margin-top:.85rem">
-    目前提供 {{if .IsAdmin}}20 個管理員工具{{else}}15 個查詢與記憶工具{{end}}；私人筆記與其他使用者完全隔離，共用知識層唯讀。攻略圖卡生成與個人背包健檢僅於本機版 <span class="mono">tos-tool</span> 提供。
+    目前提供 {{if .IsAdmin}}23 個管理員工具{{else}}18 個查詢與記憶工具{{end}}；私人筆記與其他使用者完全隔離，共用知識層唯讀。攻略圖卡生成僅於本機版 <span class="mono">tos-tool</span> 提供；個人背包健檢可直接在遠端使用（profile／rank 需先在帳號中心綁定且僅限本人，popular 免綁定）。
   </p>
 </div>
 

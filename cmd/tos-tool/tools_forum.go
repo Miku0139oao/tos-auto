@@ -22,7 +22,8 @@ var newForumClient = forum.NewClient
 func forumMCPTools(api *toolapi.API) []mcp.Tool {
 	return []mcp.Tool{
 		{
-			Name: "tos_forum_search",
+			Name:     "tos_forum_search",
+			ReadOnly: true,
 			Description: "檢索本機收錄的巴哈神魔板社群文章：遊戲術語與黑話、轉珠與組隊技巧、玩法與隊伍類型、活動攻略心得。" +
 				"回傳標題、類型、作者、時間、GP、回覆數與內文摘要；需要全文時再用 tos_forum_get。" +
 				"板上新文章尚未收錄時，先用 tos_forum_refresh 抓取。",
@@ -36,7 +37,8 @@ func forumMCPTools(api *toolapi.API) []mcp.Tool {
 			},
 		},
 		{
-			Name: "tos_forum_get",
+			Name:     "tos_forum_get",
+			ReadOnly: true,
 			Description: "讀取一篇已收錄的巴哈討論串第一樓全文（攻略、教學、整理文）。" +
 				"以討論串編號、巴哈網址（snA=…）或標題關鍵字指定；內文過長會截斷（max_chars 可調）。" +
 				"尚未收錄時，先用 tos_forum_refresh 以關鍵字或最新頁抓取（刷新工具沒有單串模式）。",
@@ -65,7 +67,8 @@ func forumMCPTools(api *toolapi.API) []mcp.Tool {
 			},
 		},
 		{
-			Name: "tos_terms",
+			Name:     "tos_terms",
+			ReadOnly: true,
 			Description: "查詢社群術語表：論壇整理出的黑話、簡稱、玩法與隊伍類型用語（詞義、分類、別名、出處）。" +
 				"使用者用了不熟悉的遊戲黑話時先查這裡，再用 tos_forum_search 找更多上下文。",
 			InputSchema: obj(map[string]any{

@@ -55,8 +55,31 @@ func testServer() *Server {
 	}
 }
 
+// Tool.ReadOnly 必須以 annotations.readOnlyHint 出現在 tools/list；未標記的工具
+// 不得帶此鍵。chat.tos-ai.app 的 go-agent guest allow-list 只放行帶 readOnlyHint
+// 的上游工具（未標視為寫入、fail closed），因此這個序列化是跨服務契約。
+func TestToolsListReadOnlyAnnotations(t *testing.T) {
+	srv := &Server{Name: "t", Version: "0", Tools: []Tool{
+		{Name: "read", Description: "r", InputSchema: map[string]any{"type": "object"}, ReadOnly: true},
+		{Name: "write", Description: "w", InputSchema: map[string]any{"type": "object"}},
+	}}
+	resps := runRequests(t, srv, []string{`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`})
+	tools := resps[0]["result"].(map[string]any)["tools"].([]any)
+	read := tools[0].(map[string]any)
+	ann, ok := read["annotations"].(map[string]any)
+	if !ok || ann["readOnlyHint"] != true {
+		t.Fatalf("read 工具 annotations = %v，應有 readOnlyHint=true", read["annotations"])
+	}
+	write := tools[1].(map[string]any)
+	if _, ok := write["annotations"]; ok {
+		t.Fatalf("write 工具不應帶 annotations：%v", write["annotations"])
+	}
+}
+
 func TestInitializeAndList(t *testing.T) {
-	resps := runRequests(t, testServer(), []string{
+	srv := testServer()
+	srv.Instructions = "測試系統提示"
+	resps := runRequests(t, srv, []string{
 		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"0"}}}`,
 		`{"jsonrpc":"2.0","method":"notifications/initialized"}`,
 		`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`,
@@ -76,6 +99,10 @@ func TestInitializeAndList(t *testing.T) {
 	if info := result["serverInfo"].(map[string]any); info["name"] != "test-server" {
 		t.Errorf("serverInfo = %v", info)
 	}
+	// Instructions 非空時必須原樣帶給 client（LLM 的系統提示補充）。
+	if result["instructions"] != "測試系統提示" {
+		t.Errorf("initialize instructions = %v，期望原樣轉發", result["instructions"])
+	}
 	tools := resps[1]["result"].(map[string]any)["tools"].([]any)
 	if len(tools) != 1 || tools[0].(map[string]any)["name"] != "echo" {
 		t.Errorf("tools/list = %v", tools)
@@ -83,6 +110,14 @@ func TestInitializeAndList(t *testing.T) {
 	schema := tools[0].(map[string]any)["inputSchema"].(map[string]any)
 	if schema["type"] != "object" {
 		t.Errorf("inputSchema 型別錯誤：%v", schema)
+	}
+
+	// Instructions 為空時不應出現該鍵（handle 以 if s.Instructions != "" 控制）。
+	empty := runRequests(t, testServer(), []string{
+		`{"jsonrpc":"2.0","id":9,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}`,
+	})
+	if _, ok := empty[0]["result"].(map[string]any)["instructions"]; ok {
+		t.Error("未設定 Instructions 時不應出現 instructions 鍵")
 	}
 }
 

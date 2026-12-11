@@ -78,7 +78,8 @@ func argInt(args map[string]any, key string, def int) int {
 func mcpTools(api *toolapi.API) []mcp.Tool {
 	tools := []mcp.Tool{
 		{
-			Name: "tos_search",
+			Name:     "tos_search",
+			ReadOnly: true,
 			Description: "全文檢索神魔之塔資料庫的卡片、技能與關卡。支援中文關鍵字（卡片名、技能名、關卡名、效果內文）" +
 				"以及屬性/種族/星數/空間過濾。用於：確認名稱、找符合條件的卡片、找含特定效果的技能。",
 			InputSchema: obj(map[string]any{
@@ -113,7 +114,8 @@ func mcpTools(api *toolapi.API) []mcp.Tool {
 			},
 		},
 		{
-			Name: "tos_get_card",
+			Name:     "tos_get_card",
+			ReadOnly: true,
 			Description: "取得單一卡片完整資料：編號、屬性、種族、星數、空間、滿等三圍、主動技、隊長技、功能標籤、取得方式。" +
 				"輸入可為卡片編號（如 1234）、正式名稱或維基別名。",
 			InputSchema: obj(map[string]any{
@@ -128,7 +130,8 @@ func mcpTools(api *toolapi.API) []mcp.Tool {
 			},
 		},
 		{
-			Name: "tos_get_skill",
+			Name:     "tos_get_skill",
+			ReadOnly: true,
 			Description: "取得技能完整資料：效果、詳細說明、CD、功能標籤、持有卡片。" +
 				"技能名稱可為主動技、隊長技或敵人技能（如「首消水符石盾」）。",
 			InputSchema: obj(map[string]any{
@@ -144,7 +147,8 @@ func mcpTools(api *toolapi.API) []mcp.Tool {
 			},
 		},
 		{
-			Name: "tos_get_stage",
+			Name:     "tos_get_stage",
+			ReadOnly: true,
 			Description: "取得關卡完整資料：分類、體力、層數、入場限制、系列、獎勵，以及逐波敵人（HP/ATK/DEF/CD/屬性）" +
 				"與每一波的敵人技能（自動解析效果說明）。為攻略關卡的第一步。",
 			InputSchema: obj(map[string]any{
@@ -159,7 +163,8 @@ func mcpTools(api *toolapi.API) []mcp.Tool {
 			},
 		},
 		{
-			Name: "tos_list_stages",
+			Name:     "tos_list_stages",
+			ReadOnly: true,
 			Description: "列出關卡（不含波次）：可依分類（地獄級/夢魘級/雙週/公會任務…）過濾，" +
 				"或用 since 取得最近更新的關卡（資料庫每次爬取會刷新更新時間），用於掌握每週新關卡。",
 			InputSchema: obj(map[string]any{
@@ -172,7 +177,8 @@ func mcpTools(api *toolapi.API) []mcp.Tool {
 			},
 		},
 		{
-			Name: "tos_enemy_skills",
+			Name:     "tos_enemy_skills",
+			ReadOnly: true,
 			Description: "檢索敵人技能（敵技）：以關鍵字比對名稱/效果/詳細說明，或以 family 精確過濾家族。" +
 				"用於確認敵技全名與機制原文。",
 			InputSchema: obj(map[string]any{
@@ -185,7 +191,8 @@ func mcpTools(api *toolapi.API) []mcp.Tool {
 			},
 		},
 		{
-			Name: "tos_counters",
+			Name:     "tos_counters",
+			ReadOnly: true,
 			Description: "解盾對照查詢：給定敵技名稱或家族（可模糊），回傳機制說明、硬解（可破解的卡片功能標籤與範例卡片）、" +
 				"軟解策略（打法思路）與家族成員。組隊解盾的核心工具。",
 			InputSchema: obj(map[string]any{
@@ -201,7 +208,8 @@ func mcpTools(api *toolapi.API) []mcp.Tool {
 			},
 		},
 		{
-			Name: "tos_find_cards_by_tag",
+			Name:     "tos_find_cards_by_tag",
+			ReadOnly: true,
 			Description: "依功能標籤找出卡片（標籤可為中文名或 slug，如 固定版面、解鎖、無視拼圖盾）。" +
 				"用於回答「有哪些卡可以解這個盾／提供這個功能」。",
 			InputSchema: obj(map[string]any{
@@ -217,7 +225,8 @@ func mcpTools(api *toolapi.API) []mcp.Tool {
 			},
 		},
 		{
-			Name: "tos_render_image",
+			Name:     "tos_render_image",
+			ReadOnly: true,
 			Description: "把卡片、敵人技能或關卡渲染成攻略圖卡（SVG，可加 PNG），寫入輸出目錄並以 manifest 記錄資料版本與內容雜湊；" +
 				"相同資料重複呼叫會回傳快取。卡片嵌入維基角色圖，關卡嵌入 BOSS 代表圖（抓不到時改用屬性色塊）。" +
 				"輸出目錄可用環境變數 TOS_IMG_DIR 指定（預設 assets/generated）。",
@@ -249,7 +258,8 @@ func mcpTools(api *toolapi.API) []mcp.Tool {
 			},
 		},
 		{
-			Name: "tos_extreme_rank",
+			Name:     "tos_extreme_rank",
+			ReadOnly: true,
 			Description: "極限通關彙整排行（來源：巴哈神魔板「通關隊長彙整」串與其 Google 試算表投稿）。" +
 				"可查單一關卡的隊長／成員／出場統計排行、全域隊長排行，或某張卡出現過的關卡。" +
 				"排行以實際投稿的極限通關隊伍為準；同名挑戰任務會挑彙整資料最多的月份。",
@@ -346,7 +356,8 @@ func mcpTools(api *toolapi.API) []mcp.Tool {
 			},
 		},
 		{
-			Name: "tos_checkup_profile",
+			Name:     "tos_checkup_profile",
+			ReadOnly: true,
 			Description: "讀取已匯入本機的健檢中心背包快照：玩家暱稱、卡片數、滿等張數與卡片清單（含等級／技能／昇華）。" +
 				"需先由使用者在終端機執行 tos-tool checkup login 與 tos-tool checkup import（驗證碼只在使用者手上）。",
 			InputSchema: obj(map[string]any{
@@ -358,7 +369,8 @@ func mcpTools(api *toolapi.API) []mcp.Tool {
 			},
 		},
 		{
-			Name: "tos_checkup_rank",
+			Name:     "tos_checkup_rank",
+			ReadOnly: true,
 			Description: "個人化極限通關排行：把玩家背包與指定關卡的彙整隊伍比對，回傳「投稿列出的卡片皆持有」的隊長／隊伍、" +
 				"以及缺卡最少的隊長與缺哪幾張。戰友不計入需求（可借用）。投稿常只列關鍵卡片，" +
 				"card_count 是投稿張數、record_complete 才表示列滿 4 名隊員；需先匯入背包。",
@@ -376,7 +388,8 @@ func mcpTools(api *toolapi.API) []mcp.Tool {
 			},
 		},
 		{
-			Name: "tos_checkup_popular",
+			Name:     "tos_checkup_popular",
+			ReadOnly: true,
 			Description: "健檢中心全體玩家統計：常用隊長（leaders）、某隊長的常見隊員（members）、" +
 				"建議通關關卡（floors）與某關卡的建議隊伍（teams）。免登入即可使用；" +
 				"回傳的 count 欄位是名次（1＝最常用，同分同名次），不是使用次數。",
@@ -399,7 +412,8 @@ func mcpTools(api *toolapi.API) []mcp.Tool {
 			},
 		},
 		{
-			Name: "tos_db_stats",
+			Name:     "tos_db_stats",
+			ReadOnly: true,
 			Description: "資料庫概況：卡片/技能/關卡/標籤數量、各類技能分佈、最近爬取時間（資料新鮮度）。" +
 				"在回答前確認資料是否足以支撐問題時使用。",
 			InputSchema: obj(map[string]any{}),

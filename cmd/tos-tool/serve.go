@@ -253,7 +253,7 @@ const serveMCPInstructions = `神魔之塔攻略資料庫（tos-ai.app 遠端多
 2. 以 tos_counters 查詢敵技家族的破解手段（硬解卡片標籤＋軟解策略）。
 3. 以 tos_find_cards_by_tag / tos_search 找出實際可用的卡片，注意屬性、種族、空間限制。
 4. 組隊建議務必核對：卡片是否存在於資料庫、技能是否對應敵技、隊伍限制是否滿足。
-5. 攻略圖卡生成與個人背包健檢功能在遠端服務不提供；若使用者需要生成圖卡或登入健檢中心，請指引使用本機版 tos-tool CLI／本機 MCP。
+5. 攻略圖卡生成僅限本機版提供；個人背包健檢已在遠端服務開放——tos_checkup_profile／tos_checkup_rank 需先請使用者到 https://tos-ai.app/account/checkup 以 UID 與活動驗證碼綁定（僅能查自己的背包），tos_checkup_popular 免綁定即可查全體統計。若使用者需要生成圖卡，再指引使用本機版 tos-tool CLI／本機 MCP。
 6. 需要「實際通關隊伍」時用 tos_extreme_rank（巴哈彙整串＋Google 試算表的極限通關投稿）。同名挑戰任務每月各一筆，直接用 stage_id 最準。
 7. 社群知識（巴哈神魔板）：玩家黑話用語先查 tos_terms；轉珠／組隊技巧、當前版本玩法與隊伍類型、活動攻略心得用 tos_forum_search 檢索、tos_forum_get 讀第一樓全文。社群內容是玩家觀點、新舊混雜：機制與數值以 tos_get_stage／tos_counters 為準，引用時標注文章時間或現行／歷史分類。
 8. 隊伍技（team_skills）：組隊或解盾前先 tos_team_skill card=<隊長或關鍵成員> 讀原文與發動條件，或 query=<關鍵字>；發動條件（隊長／戰友／成員／系列）必須逐條核對，tos_get_card 也會附帶 team_skills 與相關筆記。

@@ -268,6 +268,23 @@ func TestMCPAuthAndInitialize(t *testing.T) {
 	}
 }
 
+// Config.MCPInstructions 必須原樣隨 initialize 回給 client（serveMCPInstructions 的接線）。
+func TestMCPInitializeForwardsInstructions(t *testing.T) {
+	e := newTestEnv(t, func(c *Config) { c.MCPInstructions = "測試系統提示" })
+	u := mustUser(t, e.auth, "alice", "user")
+	tok, _, err := e.auth.CreateToken(u.ID, "test", 0)
+	if err != nil {
+		t.Fatalf("CreateToken: %v", err)
+	}
+	resp, m := e.mcp(t, tok, `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}`)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("initialize = %d", resp.StatusCode)
+	}
+	if got := m["result"].(map[string]any)["instructions"]; got != "測試系統提示" {
+		t.Fatalf("instructions = %v，期望 Config.MCPInstructions 原樣轉發", got)
+	}
+}
+
 // 租戶隔離：不同 token 的筆記互不可見；admin 看得到管理工具。
 func TestMCPTenantIsolation(t *testing.T) {
 	e := newTestEnv(t, nil)

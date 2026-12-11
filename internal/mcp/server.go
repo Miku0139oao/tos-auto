@@ -38,8 +38,13 @@ type Tool struct {
 	// ServerDisabled 標記伺服器環境不提供（如圖卡渲染），tools/list 不出現、
 	// 直接呼叫回 -32602 Unknown tool。
 	ServerDisabled bool
-	// V1Disabled 標記本版暫不開放（健檢工具），語義同 ServerDisabled。
+	// V1Disabled 標記本版暫不開放的工具，語義同 ServerDisabled。
+	// 保留備用：健檢三工具已於 v1 開放（2026-12-11 使用者確認推翻 Q19），目前無工具使用。
 	V1Disabled bool
+	// ReadOnly 標記工具只讀、不改變任何狀態；tools/list 會帶
+	// annotations.readOnlyHint=true。chat.tos-ai.app 的 go-agent guest
+	// allow-list 只接受帶此標記的上游工具（未標視為寫入、fail closed）。
+	ReadOnly bool
 	// Timeout 是單次呼叫的執行上限（0＝不另設限，由 HTTP 層整體逾時涵蓋）。
 	Timeout time.Duration
 	// Handler 回傳可序列化為 JSON 的值；錯誤會以 isError=true 的 content 回報。
@@ -307,6 +312,9 @@ func (s *Server) handle(ctx context.Context, req *request) *response {
 				"name":        t.Name,
 				"description": t.Description,
 				"inputSchema": t.InputSchema,
+			}
+			if t.ReadOnly {
+				entry["annotations"] = map[string]any{"readOnlyHint": true}
 			}
 			tools = append(tools, entry)
 		}

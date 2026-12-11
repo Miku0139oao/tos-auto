@@ -33,7 +33,8 @@ func agentNoteMCPTools(api *toolapi.API) []mcp.Tool {
 			},
 		},
 		{
-			Name: "tos_recall",
+			Name:     "tos_recall",
+			ReadOnly: true,
 			Description: "檢索本機知識庫（agent_notes）：先前寫入的遊戲知識、更正與使用者確認。" +
 				"回答前先召回可避免重複犯錯；confirmed 筆記視為使用者已確認，優先用於修正工具資料。",
 			InputSchema: obj(map[string]any{
