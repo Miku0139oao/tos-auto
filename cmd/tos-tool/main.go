@@ -67,6 +67,8 @@ func main() {
 		err = cmdAdmin(args)
 	case "refresh":
 		err = cmdRefresh(args)
+	case "cron":
+		err = cmdCron(args)
 	case "version", "--version", "-v":
 		fmt.Println("tos-tool", version.Version)
 		return
@@ -133,7 +135,8 @@ func usage() {
   admin invite create    產生邀請碼（--uses、--expires、--note、--by）
   admin token revoke     撤銷使用者 token（--username、--id；省略 --id 撤銷全部）
   admin stats            使用者／筆記／token 統計
-  refresh                每週資料刷新（由 cron 觸發；待資料層接線）
+  refresh weekly         每週資料刷新（維基增量→隊伍技→論壇；--forum-pages N、--skip-cards/--skip-stages/--skip-forum/--skip-team、--json）
+  cron                   長駐排程器：每週 04:30 執行 refresh、每日 06:30 巴哈 canary（失敗 → Discord webhook）、開機補跑
 
 全域環境變數：
   TOS_DB     資料庫路徑（預設 data/tos.db，可用 --db 覆寫）
@@ -143,6 +146,7 @@ func usage() {
   TOS_STATE_KEY serve 用 OAuth state／CSRF 的 HMAC 金鑰（64 個 hex 字元）
   TOS_IP_HASH_KEY serve 用 IP 雜湊金鑰（64 個 hex 字元）
   TOS_DISCORD_CLIENT_ID／TOS_DISCORD_CLIENT_SECRET serve 用 Discord OAuth 設定（選用）
+  TOS_DISCORD_WEBHOOK cron 用告警 webhook 網址（選用；未設時只寫日誌）
 
 資料來源：神魔之塔繁體中文維基（tos.fandom.com/zh）；
 社群文章與術語來自巴哈姆特神魔之塔哈啦板（手機版，bsn=23805）。`)

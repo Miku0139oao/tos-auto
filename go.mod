@@ -3,6 +3,7 @@ module github.com/Miku0139oao/tos-auto
 go 1.27.4
 
 require (
+	github.com/robfig/cron/v3 v3.0.1
 	golang.org/x/crypto v0.61.0
 	modernc.org/sqlite v1.64.0
 )

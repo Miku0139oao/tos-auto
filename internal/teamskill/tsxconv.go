@@ -3,7 +3,7 @@
 // 檔案格式：`export const monsterData: IObject[] = [ ... ];`
 // 內容是純資料字面量（單引號字串、反引號樣板字串、註解、尾逗號），本轉換器
 // 以小型掃描器把它轉成標準 JSON，不執行任何程式碼（含 ${} 一律拒絕）。
-package main
+package teamskill
 
 import (
 	"bytes"
@@ -12,8 +12,8 @@ import (
 	"strings"
 )
 
-// convertMonsterData 將 monsterData.tsx 轉成 JSON 位元組。
-func convertMonsterData(raw []byte) ([]byte, error) {
+// ConvertMonsterData 將 monsterData.tsx 轉成 JSON 位元組。
+func ConvertMonsterData(raw []byte) ([]byte, error) {
 	marker := bytes.Index(raw, []byte("export const monsterData"))
 	if marker < 0 {
 		return nil, fmt.Errorf("找不到 monsterData 標記（格式可能已變更）")

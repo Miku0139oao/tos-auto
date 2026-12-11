@@ -120,12 +120,6 @@ func cmdServe(args []string) error {
 	}
 }
 
-// cmdRefresh 是每週資料刷新的進入點（由 `tos-tool cron` 的 04:30 排程觸發）。
-// 實作在資料層（refresh.RunWeekly，B thread）；尚未接線前明確報錯，避免 cron 靜默失敗。
-func cmdRefresh(args []string) error {
-	return fmt.Errorf("refresh 尚未接線：等待資料層 refresh.RunWeekly 完成（design-spec §6）")
-}
-
 // envKey 讀取 32 bytes hex（64 字元）金鑰；未設定或格式不符即拒絕啟動。
 func envKey(name string) ([]byte, error) {
 	v := strings.TrimSpace(os.Getenv(name))

@@ -1,4 +1,6 @@
-package main
+// Package scraper 是神魔之塔維基的爬取管線（全量／增量），由 cmd/scraper
+// 與 internal/refresh（每週排程）共用。
+package scraper
 
 import (
 	"context"
@@ -15,12 +17,87 @@ import (
 	"github.com/Miku0139oao/tos-auto/internal/wiki"
 )
 
-// scraper 是一次爬取工作的執行環境。
-type scraper struct {
+// Options 是一次爬取工作的設定；零值即可用。
+type Options struct {
+	// Only 限制處理的實體類別（cards/skills/enemies/stages）；空集合＝全部。
+	Only map[string]bool
+	// Limit 是每類實體處理上限（除錯用；0＝不限）。
+	Limit int
+	// Days 是增量更新的回溯天數（<=0 時用 8）。
+	Days int
+	// Verbose 開啟 wiki client 的除錯輸出。
+	Verbose bool
+	// Delay 是兩次維基 API 請求的最小間隔（<=0 時用 250ms）。
+	Delay time.Duration
+	// BatchSize 是單一寫入交易的最大列數（<=0 時用 300）。分批寫入讓線上
+	// daemon 的讀寫不必等待長交易（integration-spec §6「寫交易必須短」）。
+	BatchSize int
+	// Logf 接收進度訊息（可為 nil）。
+	Logf func(format string, args ...any)
+}
+
+// want 判斷是否處理某類別（cards/skills/enemies/stages）。
+func (o Options) want(kind string) bool {
+	if len(o.Only) == 0 {
+		return true
+	}
+	return o.Only[kind]
+}
+
+// Result 是本次爬取寫入的列數統計（錯誤中止時為 0）。
+type Result struct {
+	Cards   int `json:"cards"`
+	Skills  int `json:"skills"`
+	Enemies int `json:"enemies"`
+	Stages  int `json:"stages"`
+}
+
+// Scraper 是一次爬取工作的執行環境。
+type Scraper struct {
 	db     *db.DB
 	client *wiki.Client
-	opts   options
-	logf   func(format string, args ...any)
+	opts   Options
+	result Result
+}
+
+// New 建立爬取器。database 必須是已開啟的可寫資料庫。
+func New(database *db.DB, opts Options) *Scraper {
+	if opts.Days <= 0 {
+		opts.Days = 8
+	}
+	if opts.Delay <= 0 {
+		opts.Delay = 250 * time.Millisecond
+	}
+	if opts.BatchSize <= 0 {
+		opts.BatchSize = 300
+	}
+	client := wiki.NewClient()
+	client.MinInterval = opts.Delay
+	s := &Scraper{db: database, client: client, opts: opts}
+	if opts.Verbose {
+		client.Logf = s.logf
+	}
+	return s
+}
+
+// RunFull 全量重建所有資料（首次建庫或資料異常時使用）。
+func (s *Scraper) RunFull(ctx context.Context) (Result, error) {
+	s.result = Result{}
+	err := s.runFull(ctx)
+	return s.result, err
+}
+
+// RunIncremental 增量更新自 Days 天前以來的變更（每週排程主路徑）。
+func (s *Scraper) RunIncremental(ctx context.Context) (Result, error) {
+	s.result = Result{}
+	err := s.runIncremental(ctx)
+	return s.result, err
+}
+
+func (s *Scraper) logf(format string, args ...any) {
+	if s.opts.Logf != nil {
+		s.opts.Logf(format, args...)
+	}
 }
 
 var reNumericTitle = regexp.MustCompile(`^\d+$`)
@@ -30,7 +107,7 @@ const maxIncrementalTitles = 6000
 
 // ───────────────────────── 全量爬取 ─────────────────────────
 
-func (s *scraper) runFull(ctx context.Context) error {
+func (s *Scraper) runFull(ctx context.Context) error {
 	s.logf("=== 全量爬取 ===")
 	var cards []model.Card
 	var skills []model.Skill
@@ -120,22 +197,20 @@ func (s *scraper) runFull(ctx context.Context) error {
 	if err := s.db.UpsertTags(parser.Taxonomy); err != nil {
 		return fmt.Errorf("寫入標籤體系: %w", err)
 	}
-	if err := s.db.UpsertSkills(allSkills); err != nil {
+	if err := s.persistSkills(ctx, allSkills); err != nil {
 		return err
 	}
-	if len(cards) > 0 {
-		if err := s.db.UpsertCards(cards); err != nil {
-			return err
-		}
+	if err := s.persistCards(ctx, cards); err != nil {
+		return err
 	}
 	s.resolveESNames(stages)
-	if err := s.db.UpsertStages(stages); err != nil {
+	if err := s.persistStages(ctx, stages); err != nil {
 		return err
 	}
 	// 清理已解析頁面中已不存在的子關卡（頁面刪除、子關卡被移除）。
 	// 只對「解析成功」的頁面清理：解析失敗的頁面保留舊資料，避免解析器
 	// 一時失效時把整頁關卡刪光。
-	if s.opts.want("stages") && s.opts.limit == 0 {
+	if s.opts.want("stages") && s.opts.Limit == 0 {
 		if pages := stagePagesOf(stages); len(pages) > 0 {
 			if n, err := s.db.PruneStages(pages, stages); err == nil && n > 0 {
 				s.logf("關卡：清理 %d 個已不存在的子關卡", n)
@@ -150,7 +225,8 @@ func (s *scraper) runFull(ctx context.Context) error {
 	if n, err := s.db.RecomputeEvoFrom(); err == nil && n > 0 {
 		s.logf("進化鏈：更新 %d 張卡的 evo_from", n)
 	}
-	if len(s.opts.only) == 0 {
+	s.result = Result{Cards: len(cards), Skills: len(skills), Enemies: len(enemies), Stages: len(stages)}
+	if len(s.opts.Only) == 0 {
 		s.db.SetMeta("scrape_full_at", time.Now().UTC().Format(time.RFC3339))
 	}
 	s.db.SetMeta("source", wiki.DefaultBaseURL)
@@ -160,8 +236,8 @@ func (s *scraper) runFull(ctx context.Context) error {
 
 // ───────────────────────── 增量更新 ─────────────────────────
 
-func (s *scraper) runIncremental(ctx context.Context) error {
-	since := time.Now().AddDate(0, 0, -s.opts.days)
+func (s *Scraper) runIncremental(ctx context.Context) error {
+	since := time.Now().AddDate(0, 0, -s.opts.Days)
 	s.logf("=== 增量更新（%s 之後的變更）===", since.Format("2006-01-02"))
 
 	changes, err := s.client.ListRecentChangesSince(ctx, since, []int{0, 10})
@@ -276,7 +352,7 @@ func (s *scraper) runIncremental(ctx context.Context) error {
 	if err := s.db.UpsertTags(parser.Taxonomy); err != nil {
 		return err
 	}
-	if err := s.db.UpsertSkills(allSkills); err != nil {
+	if err := s.persistSkills(ctx, allSkills); err != nil {
 		return err
 	}
 
@@ -284,10 +360,8 @@ func (s *scraper) runIncremental(ctx context.Context) error {
 	for i := range cards {
 		cards[i].Tags = s.computeCardTagsDB(&cards[i])
 	}
-	if len(cards) > 0 {
-		if err := s.db.UpsertCards(cards); err != nil {
-			return err
-		}
+	if err := s.persistCards(ctx, cards); err != nil {
+		return err
 	}
 
 	// 技能內容變更 → 持有該技能的卡片標籤需重算
@@ -303,7 +377,7 @@ func (s *scraper) runIncremental(ctx context.Context) error {
 			owners[j].Tags = s.computeCardTagsDB(&owners[j])
 		}
 		if len(owners) > 0 {
-			if err := s.db.UpsertCards(owners); err != nil {
+			if err := s.persistCards(ctx, owners); err != nil {
 				return err
 			}
 		}
@@ -311,7 +385,7 @@ func (s *scraper) runIncremental(ctx context.Context) error {
 
 	if s.opts.want("stages") {
 		s.resolveESNames(stages)
-		if err := s.db.UpsertStages(stages); err != nil {
+		if err := s.persistStages(ctx, stages); err != nil {
 			return err
 		}
 		// 清理被刪除頁面／本次頁面中已不存在的子關卡。
@@ -351,6 +425,7 @@ func (s *scraper) runIncremental(ctx context.Context) error {
 	if n, err := s.db.RecomputeEvoFrom(); err == nil && n > 0 {
 		s.logf("進化鏈：更新 %d 張卡的 evo_from", n)
 	}
+	s.result = Result{Cards: len(cards), Skills: len(skills), Enemies: len(enemies), Stages: len(stages)}
 	s.db.SetMeta("scrape_inc_at", time.Now().UTC().Format(time.RFC3339))
 	s.db.SetMeta("source", wiki.DefaultBaseURL)
 	s.report()
@@ -374,7 +449,7 @@ func preferESTemplates(enemies []model.Skill) []model.Skill {
 // ───────────────────────── 列舉 ─────────────────────────
 
 // discoverCardTitles 以數字前綴列出所有卡片模板（Template:NNN）。
-func (s *scraper) discoverCardTitles(ctx context.Context) ([]string, error) {
+func (s *Scraper) discoverCardTitles(ctx context.Context) ([]string, error) {
 	seen := map[string]bool{}
 	var titles []string
 	for _, prefix := range []string{"0", "1", "2", "3", "4", "5", "6", "7", "8", "9"} {
@@ -403,7 +478,7 @@ func (s *scraper) discoverCardTitles(ctx context.Context) ([]string, error) {
 	return titles, nil
 }
 
-func (s *scraper) discoverSkillTitles(ctx context.Context) ([]string, error) {
+func (s *Scraper) discoverSkillTitles(ctx context.Context) ([]string, error) {
 	titles, err := s.client.ListEmbeddedIn(ctx, "Template:技能", 10)
 	if err != nil {
 		return nil, fmt.Errorf("列舉技能模板: %w", err)
@@ -421,7 +496,7 @@ func (s *scraper) discoverSkillTitles(ctx context.Context) ([]string, error) {
 	return out, nil
 }
 
-func (s *scraper) discoverEnemyTitles(ctx context.Context) ([]string, error) {
+func (s *Scraper) discoverEnemyTitles(ctx context.Context) ([]string, error) {
 	titles, err := s.client.ListEmbeddedIn(ctx, "Template:敵人技能", 10)
 	if err != nil {
 		return nil, fmt.Errorf("列舉敵人技能模板: %w", err)
@@ -439,7 +514,7 @@ func (s *scraper) discoverEnemyTitles(ctx context.Context) ([]string, error) {
 	return out, nil
 }
 
-func (s *scraper) discoverStageTitles(ctx context.Context) ([]string, error) {
+func (s *Scraper) discoverStageTitles(ctx context.Context) ([]string, error) {
 	titles, err := s.client.ListEmbeddedIn(ctx, "Template:關卡數據", 0)
 	if err != nil {
 		return nil, fmt.Errorf("列舉關卡頁面: %w", err)
@@ -461,8 +536,8 @@ func (s *scraper) discoverStageTitles(ctx context.Context) ([]string, error) {
 
 // ───────────────────────── 抓取與解析 ─────────────────────────
 
-func (s *scraper) fetchCards(ctx context.Context, titles []string) ([]model.Card, error) {
-	titles = applyLimit(titles, s.opts.limit)
+func (s *Scraper) fetchCards(ctx context.Context, titles []string) ([]model.Card, error) {
+	titles = applyLimit(titles, s.opts.Limit)
 	pages, err := s.client.GetPagesContent(ctx, titles)
 	if err != nil {
 		return nil, fmt.Errorf("抓取卡片頁面: %w", err)
@@ -491,8 +566,8 @@ func (s *scraper) fetchCards(ctx context.Context, titles []string) ([]model.Card
 	return cards, nil
 }
 
-func (s *scraper) fetchSkills(ctx context.Context, titles []string) ([]model.Skill, error) {
-	titles = applyLimit(titles, s.opts.limit)
+func (s *Scraper) fetchSkills(ctx context.Context, titles []string) ([]model.Skill, error) {
+	titles = applyLimit(titles, s.opts.Limit)
 	pages, err := s.client.GetPagesContent(ctx, titles)
 	if err != nil {
 		return nil, fmt.Errorf("抓取技能頁面: %w", err)
@@ -521,8 +596,8 @@ func (s *scraper) fetchSkills(ctx context.Context, titles []string) ([]model.Ski
 	return skills, nil
 }
 
-func (s *scraper) fetchEnemies(ctx context.Context, titles []string) ([]model.Skill, error) {
-	titles = applyLimit(titles, s.opts.limit)
+func (s *Scraper) fetchEnemies(ctx context.Context, titles []string) ([]model.Skill, error) {
+	titles = applyLimit(titles, s.opts.Limit)
 	pages, err := s.client.GetPagesContent(ctx, titles)
 	if err != nil {
 		return nil, fmt.Errorf("抓取敵技頁面: %w", err)
@@ -551,8 +626,8 @@ func (s *scraper) fetchEnemies(ctx context.Context, titles []string) ([]model.Sk
 	return enemies, nil
 }
 
-func (s *scraper) fetchStages(ctx context.Context, titles []string) ([]model.Stage, error) {
-	titles = applyLimit(titles, s.opts.limit)
+func (s *Scraper) fetchStages(ctx context.Context, titles []string) ([]model.Stage, error) {
+	titles = applyLimit(titles, s.opts.Limit)
 	pages, err := s.client.GetPagesContent(ctx, titles)
 	if err != nil {
 		return nil, fmt.Errorf("抓取關卡頁面: %w", err)
@@ -650,7 +725,7 @@ func computeCardTags(c *model.Card, skillText map[string]string) []string {
 }
 
 // computeCardTagsDB 以資料庫中的技能內容合成卡片標籤（增量更新用）。
-func (s *scraper) computeCardTagsDB(c *model.Card) []string {
+func (s *Scraper) computeCardTagsDB(c *model.Card) []string {
 	var activeTexts, leaderTexts []string
 	if c.ActiveSkill != "" {
 		if sk, err := s.db.GetSkill(c.ActiveSkill, ""); err == nil {
@@ -695,7 +770,7 @@ func refineEffects(refineJSON string) []string {
 }
 
 // ensureFamilyTags 為敵技家族建立標籤資料列（已存在者不覆蓋）。
-func (s *scraper) ensureFamilyTags(enemies []model.Skill) {
+func (s *Scraper) ensureFamilyTags(enemies []model.Skill) {
 	existing, err := s.db.ListTags("enemy")
 	if err != nil {
 		return
@@ -728,7 +803,7 @@ func (s *scraper) ensureFamilyTags(enemies []model.Skill) {
 
 // resolveSkillRefs 把卡片上的技能引用（可能是維基模板頁標題，如「聖劍/2621」）
 // 改寫為本輪解析出的技能正式名稱，確保 computeCardTags 能對到技能文字。
-func (s *scraper) resolveSkillRefs(cards []model.Card, skills, enemies []model.Skill) {
+func (s *Scraper) resolveSkillRefs(cards []model.Card, skills, enemies []model.Skill) {
 	if len(cards) == 0 || len(skills)+len(enemies) == 0 {
 		return
 	}
@@ -767,7 +842,7 @@ func (s *scraper) resolveSkillRefs(cards []model.Card, skills, enemies []model.S
 // resolveESNames 以資料庫中的敵技對照表補上波次的敵技名稱。
 // ESNames 與 ESIDs 保持位置對齊：查無名稱時填入空字串，
 // 避免名稱與 ID 錯位配對（例如第 1 個 ID 缺名，後續名稱全部前移）。
-func (s *scraper) resolveESNames(stages []model.Stage) {
+func (s *Scraper) resolveESNames(stages []model.Stage) {
 	names, err := s.db.EnemyNameBySrcID()
 	if err != nil {
 		return
@@ -790,7 +865,7 @@ func (s *scraper) resolveESNames(stages []model.Stage) {
 // ───────────────────────── 別名 ─────────────────────────
 
 // rebuildAliasesAll 以全部卡片/技能/關卡重建別名表。
-func (s *scraper) rebuildAliasesAll(ctx context.Context) error {
+func (s *Scraper) rebuildAliasesAll(ctx context.Context) error {
 	cardNames, err1 := s.db.ListCardNameID()
 	skillNames, err2 := s.db.ListSkillNames()
 	stagePages, err3 := s.db.ListStagePages()
@@ -826,7 +901,7 @@ func (s *scraper) rebuildAliasesAll(ctx context.Context) error {
 }
 
 // applyAliases 查詢 targets 的反向重定向並寫入別名表；replace 為真時先清空該類別。
-func (s *scraper) applyAliases(ctx context.Context, titles []string, kindOf map[string]string, replace bool) error {
+func (s *Scraper) applyAliases(ctx context.Context, titles []string, kindOf map[string]string, replace bool) error {
 	cardNames, err := s.db.ListCardNameID()
 	if err != nil {
 		return err
@@ -880,7 +955,65 @@ func (s *scraper) applyAliases(ctx context.Context, titles []string, kindOf map[
 
 // ───────────────────────── 共用 ─────────────────────────
 
-func (s *scraper) report() {
+// persistCards / persistSkills / persistStages 以 BatchSize 為單位分批寫入，
+// 讓每個寫入交易保持短小；線上 daemon 的寫入（用量、hits）才不必等長交易。
+func (s *Scraper) persistCards(ctx context.Context, cards []model.Card) error {
+	return s.persistBatches(ctx, len(cards), func(i, j int) error {
+		return s.db.UpsertCards(cards[i:j])
+	})
+}
+
+func (s *Scraper) persistSkills(ctx context.Context, skills []model.Skill) error {
+	return s.persistBatches(ctx, len(skills), func(i, j int) error {
+		return s.db.UpsertSkills(skills[i:j])
+	})
+}
+
+func (s *Scraper) persistStages(ctx context.Context, stages []model.Stage) error {
+	return s.persistBatches(ctx, len(stages), func(i, j int) error {
+		return s.db.UpsertStages(stages[i:j])
+	})
+}
+
+func (s *Scraper) persistBatches(ctx context.Context, n int, write func(i, j int) error) error {
+	for i := 0; i < n; i += s.opts.BatchSize {
+		j := i + s.opts.BatchSize
+		if j > n {
+			j = n
+		}
+		if err := s.retryBusy(ctx, func() error { return write(i, j) }); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// retryBusy 對 SQLite 鎖競爭（其他行程寫入中）做退避重試。
+func (s *Scraper) retryBusy(ctx context.Context, fn func() error) error {
+	backoff := []time.Duration{250 * time.Millisecond, time.Second, 3 * time.Second}
+	for attempt := 0; ; attempt++ {
+		err := fn()
+		if err == nil {
+			return nil
+		}
+		msg := strings.ToLower(err.Error())
+		if !strings.Contains(msg, "sqlite_busy") && !strings.Contains(msg, "database is locked") {
+			return err
+		}
+		if attempt >= len(backoff) {
+			return err
+		}
+		t := time.NewTimer(backoff[attempt])
+		select {
+		case <-t.C:
+		case <-ctx.Done():
+			t.Stop()
+			return ctx.Err()
+		}
+	}
+}
+
+func (s *Scraper) report() {
 	stats, err := s.db.Stats()
 	if err != nil {
 		return

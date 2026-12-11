@@ -1,4 +1,5 @@
 // tos-scraper 從神魔之塔繁體中文維基抓取資料並寫入 SQLite。
+// 爬取邏輯在 internal/scraper（與每週排程 refresh.RunWeekly 共用）。
 //
 // 用法：
 //
@@ -16,7 +17,7 @@ import (
 	"time"
 
 	"github.com/Miku0139oao/tos-auto/internal/db"
-	"github.com/Miku0139oao/tos-auto/internal/wiki"
+	"github.com/Miku0139oao/tos-auto/internal/scraper"
 )
 
 func main() {
@@ -47,63 +48,38 @@ func main() {
 			onlySet[k] = true
 		}
 	}
-	s := &scraper{
-		opts: options{
-			only:    onlySet,
-			limit:   *limit,
-			days:    *days,
-			full:    *full,
-			verbose: *verbose,
-		},
-	}
-	s.logf = func(format string, args ...any) {
+	logf := func(format string, args ...any) {
 		fmt.Fprintf(os.Stderr, format+"\n", args...)
 	}
 
 	database, err := db.Open(*dbPath)
 	if err != nil {
-		s.logf("錯誤：%v", err)
+		logf("錯誤：%v", err)
 		os.Exit(1)
 	}
 	defer database.Close()
-	s.db = database
 
-	client := wiki.NewClient()
-	client.MinInterval = *delay
-	if *verbose {
-		client.Logf = s.logf
-	}
-	s.client = client
+	s := scraper.New(database, scraper.Options{
+		Only:    onlySet,
+		Limit:   *limit,
+		Days:    *days,
+		Verbose: *verbose,
+		Delay:   *delay,
+		Logf:    logf,
+	})
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Hour)
 	defer cancel()
 
 	start := time.Now()
 	if *full {
-		err = s.runFull(ctx)
+		_, err = s.RunFull(ctx)
 	} else {
-		err = s.runIncremental(ctx)
+		_, err = s.RunIncremental(ctx)
 	}
 	if err != nil {
-		s.logf("錯誤：%v", err)
+		logf("錯誤：%v", err)
 		os.Exit(1)
 	}
-	s.logf("完成，耗時 %s", time.Since(start).Round(time.Second))
-}
-
-// options 是本次執行的設定。
-type options struct {
-	only    map[string]bool // 空集合＝全部
-	limit   int
-	days    int
-	full    bool
-	verbose bool
-}
-
-// want 判斷是否處理某類別（cards/skills/enemies/stages）。
-func (o options) want(kind string) bool {
-	if len(o.only) == 0 {
-		return true
-	}
-	return o.only[kind]
+	logf("完成，耗時 %s", time.Since(start).Round(time.Second))
 }

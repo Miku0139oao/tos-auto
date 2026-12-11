@@ -1,0 +1,216 @@
+package main
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/Miku0139oao/tos-auto/internal/db"
+)
+
+// TestSeedCopiesContentOnly 驗證：
+//   - 遊戲／論壇內容與 FTS（含 rowid 對照）完整複製；
+//   - users／agent_notes／checkup_* 與 meta（schema_version 除外）不被複製；
+//   - 重複執行 idempotent；同檔來源＝目標會被拒絕。
+func TestSeedCopiesContentOnly(t *testing.T) {
+	dir := t.TempDir()
+	oldPath := filepath.Join(dir, "old.db")
+
+	old, err := db.Open(oldPath)
+	if err != nil {
+		t.Fatalf("建立來源資料庫: %v", err)
+	}
+	inserts := []string{
+		`INSERT INTO cards(id, name) VALUES(1, '莫莉')`,
+		`INSERT INTO skills(id, name, kind) VALUES(10, '測試技能', 'active')`,
+		`INSERT INTO stages(id, page, name) VALUES(1, 'p', '關卡')`,
+		`INSERT INTO stage_waves(stage_id, idx) VALUES(1, 1)`,
+		`INSERT INTO tags(slug, name, kind) VALUES('t', 'T', 'card')`,
+		`INSERT INTO card_tags(card_id, tag) VALUES(1, 't')`,
+		`INSERT INTO skill_tags(skill_id, tag) VALUES(10, 't')`,
+		`INSERT INTO aliases(alias, kind) VALUES('moli', 'card')`,
+		`INSERT INTO extreme_threads(thread_id, title) VALUES(99, '彙整')`,
+		`INSERT INTO extreme_tabs(sheet_id, gid) VALUES('sheet', 'gid')`,
+		`INSERT INTO extreme_teams(leader_card_id) VALUES(1)`,
+		`INSERT INTO extreme_card_stats(sheet_id, gid, card_id) VALUES('sheet', 'gid', 1)`,
+		`INSERT INTO forum_threads(thread_id, title) VALUES(7, '文章')`,
+		`INSERT INTO community_terms(term) VALUES('拼圖盾')`,
+		`INSERT INTO team_skills(card_id, seq, description) VALUES(1, 1, '隊伍技')`,
+		`INSERT INTO fts(rowid, kind, ref_id, ref_key, name, tokens) VALUES(42, 'card', 1, '莫莉', '莫莉', '莫 莉')`,
+		`INSERT INTO fts_rowids(kind, ref_id, fts_rowid) VALUES('card', 1, 42)`,
+		// 以下三表與 meta 都不得被複製：
+		`INSERT INTO agent_notes(kind, text) VALUES('機制', '私有筆記')`,
+		`INSERT INTO users(username, email, created_at, updated_at) VALUES('admin', 'a@example.com', 't', 't')`,
+		`INSERT INTO checkup_players(uid, nickname) VALUES(123, '玩家')`,
+		`INSERT INTO checkup_cards(uid, card_id) VALUES(123, 1)`,
+	}
+	for _, stmt := range inserts {
+		if _, err := old.SQL().Exec(stmt); err != nil {
+			t.Fatalf("插入來源資料 %q: %v", stmt, err)
+		}
+	}
+	if err := old.SetMeta("scrape_full_at", "2026-12-10T00:00:00Z"); err != nil {
+		t.Fatalf("寫入來源 meta: %v", err)
+	}
+	old.Close()
+
+	toPath := filepath.Join(dir, "new.db")
+	sum, err := seed(context.Background(), oldPath, toPath)
+	if err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	if len(sum.Tables) != len(copyTables) {
+		t.Fatalf("表格數 = %d，want %d", len(sum.Tables), len(copyTables))
+	}
+
+	q, err := db.OpenQuery(toPath)
+	if err != nil {
+		t.Fatalf("開啟目標: %v", err)
+	}
+	defer q.Close()
+
+	want := map[string]int{
+		"cards": 1, "skills": 1, "stages": 1, "stage_waves": 1,
+		"tags": 1, "card_tags": 1, "skill_tags": 1, "aliases": 1,
+		"extreme_threads": 1, "extreme_tabs": 1, "extreme_teams": 1, "extreme_card_stats": 1,
+		"forum_threads": 1, "community_terms": 1, "team_skills": 1,
+		"users": 0, "agent_notes": 0, "checkup_players": 0, "checkup_cards": 0,
+	}
+	for table, n := range want {
+		var got int
+		if err := q.SQL().QueryRow(`SELECT COUNT(*) FROM ` + table).Scan(&got); err != nil {
+			t.Fatalf("統計 %s: %v", table, err)
+		}
+		if got != n {
+			t.Errorf("%s 列數 = %d，want %d", table, got, n)
+		}
+	}
+
+	// FTS rowid 必須原樣保留（fts_rowids 對照依賴它）。
+	var rowid int64
+	if err := q.SQL().QueryRow(`SELECT rowid FROM fts WHERE kind = 'card' AND ref_id = 1`).Scan(&rowid); err != nil {
+		t.Fatalf("查詢 fts: %v", err)
+	}
+	if rowid != 42 {
+		t.Errorf("fts rowid = %d，want 42", rowid)
+	}
+	var ftsRowid int64
+	if err := q.SQL().QueryRow(`SELECT fts_rowid FROM fts_rowids WHERE kind = 'card' AND ref_id = 1`).Scan(&ftsRowid); err != nil {
+		t.Fatalf("查詢 fts_rowids: %v", err)
+	}
+	if ftsRowid != 42 {
+		t.Errorf("fts_rowids.fts_rowid = %d，want 42", ftsRowid)
+	}
+
+	// meta 只允許 schema_version（由 db.Open 寫入）；來源的 scrape_full_at 不應過來。
+	var v string
+	err = q.SQL().QueryRow(`SELECT value FROM meta WHERE key = 'scrape_full_at'`).Scan(&v)
+	if !errors.Is(err, sql.ErrNoRows) {
+		t.Errorf("meta.scrape_full_at 不應被複製（err=%v, value=%q）", err, v)
+	}
+	if err := q.SQL().QueryRow(`SELECT value FROM meta WHERE key = 'schema_version'`).Scan(&v); err != nil || v != "11" {
+		t.Errorf("schema_version = %q（err=%v），want 11", v, err)
+	}
+
+	// 重複執行 idempotent。
+	if _, err := seed(context.Background(), oldPath, toPath); err != nil {
+		t.Fatalf("第二次 seed: %v", err)
+	}
+	var n int
+	if err := q.SQL().QueryRow(`SELECT COUNT(*) FROM cards`).Scan(&n); err != nil || n != 1 {
+		t.Errorf("重跑後 cards 列數 = %d（err=%v），want 1", n, err)
+	}
+
+	// 同檔來源＝目標必須被拒絕。
+	if _, err := seed(context.Background(), oldPath, oldPath); err == nil {
+		t.Error("from == to 未被拒絕")
+	}
+}
+
+// TestSeedSameFileHardlink 驗證字串不同但實體相同的路徑（硬連結）
+// 也會被 os.SameFile 擋下。
+func TestSeedSameFileHardlink(t *testing.T) {
+	dir := t.TempDir()
+	from := filepath.Join(dir, "seed.db")
+	if err := os.WriteFile(from, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(dir, "alias.db")
+	if err := os.Link(from, alias); err != nil {
+		t.Skipf("此檔案系統不支援硬連結: %v", err)
+	}
+	if _, err := seed(context.Background(), from, alias); err == nil {
+		t.Fatal("硬連結指向同一檔案未被拒絕")
+	}
+}
+
+// TestSeedTwoPhaseValidation 驗證所有表的欄位會在第一次 DELETE 之前驗完：
+// 來源較晚的表缺欄時，目標先前 seed 的資料必須原樣保留。
+func TestSeedTwoPhaseValidation(t *testing.T) {
+	dir := t.TempDir()
+	src := filepath.Join(dir, "src.db")
+	s, err := db.Open(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SQL().Exec(`INSERT INTO cards(id, name) VALUES(1, '莫莉')`); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+
+	to := filepath.Join(dir, "to.db")
+	if _, err := seed(context.Background(), src, to); err != nil {
+		t.Fatalf("第一次 seed: %v", err)
+	}
+	// 在目標留下標記列：若兩階段驗證失效，cards 會先被清空而留下半殘狀態。
+	tgt, err := db.Open(to)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tgt.SQL().Exec(`INSERT INTO cards(id, name) VALUES(2, '標記卡')`); err != nil {
+		t.Fatal(err)
+	}
+	tgt.Close()
+
+	// 壞來源：把較晚複製的 team_skills.description 改名，製造缺欄。
+	bad := filepath.Join(dir, "bad.db")
+	copyFile(t, src, bad)
+	b, err := db.Open(bad)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.SQL().Exec(`ALTER TABLE team_skills RENAME COLUMN description TO description_x`); err != nil {
+		t.Fatalf("改名欄位: %v", err)
+	}
+	b.Close()
+
+	_, err = seed(context.Background(), bad, to)
+	if err == nil || !strings.Contains(err.Error(), "team_skills") {
+		t.Fatalf("缺欄來源應在複製前失敗（got %v）", err)
+	}
+
+	q, err := db.OpenQuery(to)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer q.Close()
+	var n int
+	if err := q.SQL().QueryRow(`SELECT COUNT(*) FROM cards WHERE name = '標記卡'`).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("驗證失敗前目標不應被改動（標記卡 n=%d, err=%v）", n, err)
+	}
+}
+
+func copyFile(t *testing.T, from, to string) {
+	t.Helper()
+	data, err := os.ReadFile(from)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(to, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
