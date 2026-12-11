@@ -1,4 +1,4 @@
-<img src="assets/icon.svg" width="64" height="64" alt="">
+<img src="assets/icon.png" width="72" height="72" alt="tos-auto">
 
 # 神魔之塔 AI 攻略系統（tos-copilot）
 
@@ -24,28 +24,126 @@
 └───────────────────────────────────────────┘         └───────────────────────────────────────────────────────────┘
 ```
 
-## 託管遠端 MCP 服務（https://tos-ai.app）
+## 託管 MCP 服務（https://tos-ai.app）
 
-若不想在本機花 10–20 分鐘建立資料庫，可直接連入專案提供的託管多租戶 MCP 服務：
+不想自己建資料庫（首次全量約 10–20 分鐘、上千次 API 請求）也能直接使用：本專案在 `https://tos-ai.app/mcp` 營運多租戶遠端 MCP 服務，資料每週自動更新，個人筆記與用量依帳號隔離。
 
-- **介紹頁**：<https://tos-ai.app/>
-- **帳號中心**：<https://tos-ai.app/account>（登入頁：<https://tos-ai.app/login>、註冊頁：<https://tos-ai.app/account/register>）
-- **遠端 MCP 端點**：`https://tos-ai.app/mcp`（Streamable HTTP stateless JSON-RPC + SSE 15 秒心跳）
+| 項目 | 位址 |
+|---|---|
+| 介紹頁 | <https://tos-ai.app/> |
+| 帳號中心 | <https://tos-ai.app/account> |
+| 登入／註冊 | <https://tos-ai.app/login>、<https://tos-ai.app/account/register> |
+| MCP 端點 | `POST https://tos-ai.app/mcp`（Streamable HTTP） |
+| 健康檢查 | <https://tos-ai.app/healthz> |
 
-### 特色與規格
+### 快速開始
 
-- **多種安全登入方式**：採邀請碼制（支援 Discord OAuth 快速建帳與綁定），登入支援 **Passkey（WebAuthn 無密碼登入）**、Discord OAuth 與帳號密碼（Argon2id＋一次性 12 字元恢復碼）。
-- **API Token 與多用戶隔離**：可建立多組具名 Bearer Token（`tos_…`，效期可選 30 天／90 天／365 天／永久）。私人筆記（`tos_remember`／`tos_recall`）依帳號完全隔離，共用知識層全體唯讀（僅管理員可透過 `shared=true` 或 `tos_note_promote` 發布）。
-- **每週自動更新資料**：後端 `tos-tool cron` 每週自動增量更新維基卡片／關卡、隊伍技與巴哈社群語料，並每日執行健康檢查。
-- **完整自助資料與使用日誌**：`/account/logs` 提供近 14 日每日呼叫量、作用中 session 與操作／MCP 呼叫來源 IP 日誌；亦可隨時在 `/account/export` 匯出 JSON 或於 `/account/delete` 永久刪除全部個人資料。
-- **Client 快速設定（帳號中心內附一鍵複製）**：支援 Claude Code（`claude mcp add --transport http tos-copilot https://tos-ai.app/mcp -H "Authorization: Bearer YOUR_TOKEN"`）、Codex CLI（`bearer_token_env_var`）、Cursor、Antigravity 與 oh-my-pi。
+1. **建立帳號**：採邀請碼制（`/account/register` 需填入邀請碼）；可用帳號密碼或 Discord OAuth 註冊。登入支援 **Passkey（WebAuthn 無密碼）**、Discord 與密碼（Argon2id）；密碼註冊會拿到 **8 組一次性 12 字元恢復碼**（僅顯示一次，請立即保存）。
+2. **建立 API Token**：登入帳號中心 →「Token」→ 建立具名 Bearer Token（`tos_…`），效期可選 30／90／365 天或永久。明碼只顯示一次，伺服器僅存 SHA-256 雜湊與顯示用前綴（前 12 字元，如 `tos_xxxxxxxx`）。
+3. **設定 MCP Client**：任選下方一種，把 `YOUR_TOKEN` 換成剛才的明碼；帳號中心的「Client 設定」區塊提供五種 client 的設定範本（把 `YOUR_TOKEN` 換成剛建立的明碼，或設定 `TOS_MCP_TOKEN` 環境變數）；建立 Token 後的成功頁也會直接以你的 token 產生可一鍵複製的 Claude Code／Antigravity 指令。
+
+```bash
+# Claude Code
+claude mcp add --transport http tos-copilot https://tos-ai.app/mcp -H "Authorization: Bearer YOUR_TOKEN"
+```
+
+```toml
+# Codex CLI（~/.codex/config.toml；先設定環境變數 TOS_MCP_TOKEN）
+[mcp_servers.tos-copilot]
+url = "https://tos-ai.app/mcp"
+bearer_token_env_var = "TOS_MCP_TOKEN"
+```
+
+```json
+// Cursor（.cursor/mcp.json）
+{"mcpServers":{"tos-copilot":{"url":"https://tos-ai.app/mcp","headers":{"Authorization":"Bearer ${env:TOS_MCP_TOKEN}"}}}}
+```
+
+```bash
+# Antigravity
+agy mcp add --type http -H "Authorization: Bearer YOUR_TOKEN" tos-copilot https://tos-ai.app/mcp
+```
+
+```json
+// oh-my-pi（omp；原生 Pi 不含 MCP client）
+{"mcpServers":{"tos-copilot":{"type":"http","url":"https://tos-ai.app/mcp","headers":{"Authorization":"Bearer ${TOS_MCP_TOKEN}"}}}}
+```
+
+### 遠端可用工具（一般使用者 15 個；管理員 20 個）
+
+| 工具 | 主要參數 | 用途 |
+|---|---|---|
+| `tos_search` | `query`、`kind`、`attr`、`race`、`min_star`、`max_cost`、`limit` | 全文檢索卡片／技能／關卡 |
+| `tos_get_card` | `card` | 卡片完整資料（三圍、技能、功能標籤、隊伍技、相關筆記） |
+| `tos_get_skill` | `skill`、`kind` | 技能／敵技完整資料與持有卡片 |
+| `tos_get_stage` | `stage` | 關卡詳情與逐波敵人（含回合 `round`） |
+| `tos_list_stages` | `category`、`since`、`limit` | 關卡列表 |
+| `tos_enemy_skills` | `query`、`family`、`limit` | 敵技檢索與家族成員 |
+| `tos_counters` | `enemy`、`limit` | 解盾對照（硬解標籤＋軟解策略） |
+| `tos_find_cards_by_tag` | `tag`、`limit` | 依功能標籤找卡 |
+| `tos_extreme_rank` | `stage`、`global`、`card`、`limit` | 極限通關隊長／成員排行 |
+| `tos_forum_search` | `query`、`type`、`limit` | 巴哈社群文章檢索 |
+| `tos_forum_get` | `thread`、`max_chars` | 討論串第一樓全文 |
+| `tos_terms` | `query`、`category`、`limit` | 社群術語表 |
+| `tos_team_skill` | `card`、`query`、`limit` | 隊伍技原文與發動條件 |
+| `tos_remember` | `text`、`kind`、`key`、`source`、`status`、`ref`、`id` | 寫入個人筆記（管理員可 `shared=true` 發布到共用層） |
+| `tos_recall` | `query`、`kind`、`limit` | 檢索個人筆記與共用知識層 |
+
+管理員另有 5 個工具：`tos_extreme_refresh`（即時刷新極限通關彙整）、`tos_forum_refresh`（即時抓取社群文章）、`tos_db_stats`（資料量與新鮮度）、`tos_note_promote`／`tos_note_demote`（共用知識層管理）。
+
+遠端刻意不提供、僅限本機版：`tos_render_image`（圖卡渲染，不耗用伺服器資源）、`tos_checkup_profile`／`tos_checkup_rank`／`tos_checkup_popular`（個人背包健檢；遊戲活動驗證碼不經伺服器）。
+
+多租戶隔離：私人筆記（`tos_remember`／`tos_recall`）依帳號完全隔離；共用知識層全體唯讀，僅管理員可發布（`shared=true` 或 `tos_note_promote`）。
+
+### 配額與限制
+
+| 項目 | 限制 |
+|---|---|
+| 每人每日呼叫 | 3,000 次 |
+| 每 IP 每日呼叫 | 5,000 次 |
+| 每人速率 | 2 rps（burst 20） |
+| 未認證 `/mcp` | 30 次／分鐘／IP |
+| 請求大小 | 1 MiB；JSON-RPC batch 一律拒絕 |
+| 工具執行 | 90 秒上限；client 帶 `Accept: text/event-stream` 時，超過 2 秒自動升級 SSE（每 15 秒送 `: ping` 心跳），否則等工具完成後以 `application/json` 單一回覆 |
+| 工具輸出 | 超過 64 KiB 自動結構化截斷（仍是合法 JSON，附 `truncated`／`original_bytes`） |
+
+超限回 `429` 並附 `Retry-After`（速率限流 1 秒、未認證 60 秒、每日配額 3600 秒）。
+
+### 協定細節
+
+- **傳輸**：stateless Streamable HTTP——每個 `POST /mcp` 都是獨立請求，不靠 session；`initialize`、`tools/list`、`tools/call` 可分次送出。`GET`／`DELETE /mcp` 一律 `405`（不提供 server-initiated SSE 串流與 session 刪除），JSON-RPC batch 一律 `400`。
+- **版本**：`initialize` 原值回覆 `2025-06-18` 與 `2025-11-25`（預設 `2025-11-25`）；modern `server/discover` 回 `-32601`，官方 client 會自動 fallback。
+- **認證**：`Authorization: Bearer tos_…`；缺少、無效或已撤銷（帳號停用會自動撤銷全部 token）回 `401`＋`WWW-Authenticate: Bearer realm="tos-ai"`；僅 token 仍有效但帳號狀態非 active 時回 `403`。
+- **健康檢查**：`GET /healthz` → `{"ok":true,"version":"0.4.0"}`。
+
+```bash
+# 以 curl 直接呼叫：列出工具
+curl -s https://tos-ai.app/mcp \
+  -H "Authorization: Bearer $TOS_MCP_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'
+
+# 呼叫工具：查關卡（回應含逐波回合 round）
+curl -s https://tos-ai.app/mcp \
+  -H "Authorization: Bearer $TOS_MCP_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"tos_get_stage","arguments":{"stage":"立志登塔"}}}'
+```
+
+### 帳號安全、日誌與隱私
+
+- **登入方式**：Passkey（WebAuthn，可登錄多把）、Discord OAuth（可綁定／解除）、帳號密碼（Argon2id）；恢復碼可重設密碼並撤銷所有 token 與 session；改密碼會撤銷其他裝置的 session。
+- **Session 與 Token**：帳號中心可檢視／撤銷登入 session 與具名 API Token（30／90／365 天或永久）。
+- **使用日誌**：`/account/logs` 顯示近 14 日每日呼叫量、作用中 session，以及登入、Passkey、Token、Discord、MCP 呼叫的活動日誌（顯示**來源 IP**、狀態與延遲；User-Agent 會寫入日誌資料並包含在匯出檔，作用中 session 列表亦會顯示；保留近 30 天、每日自動修剪）。MCP 日誌只記工具名與參數摘要（白名單欄位），不記錄筆記內容。
+- **管理員**：`/account/admin` 提供全站使用者摘要（今日呼叫、筆記數、有效 Token／Passkey、最後 IP）與可依使用者／類型篩選的稽核日誌。
+- **資料可攜與刪除**：`/account/export` 匯出 JSON（含日誌）；`/account/delete` 永久刪除帳號、筆記、Token、Passkey、日誌與用量紀錄。
 
 ### 遠端版 vs 本機版工具差異
 
 | 模式 | 工具數 | 包含範圍 | 差異說明 |
 |---|---|---|---|
-| **託管遠端 MCP**（`tos-tool serve`） | 15 個（管理員 20 個） | 圖鑑／關卡／敵技／解盾／隊伍技／極限通關／論壇與術語／個人與共用筆記 | 為保護帳號遊戲活動驗證碼與伺服器資源，關閉圖卡渲染（`tos_render_image`）、極限／論壇線上觸發爬蟲與個人背包健檢 |
-| **本機 stdio / CLI**（`tos-tool mcp`） | 22 個 | 全部檢索與記憶＋`tos_render_image`（SVG/PNG）、`tos_extreme_refresh`、`tos_forum_refresh`、`tos_checkup_*` | 資料與健檢 token 全留本機，可離線查卡與產出圖卡 |
+| **託管遠端 MCP**（`tos-tool serve`） | 15 個（管理員 20 個） | 圖鑑／關卡／敵技／解盾／隊伍技／極限通關／論壇與術語／個人與共用筆記 | 關閉圖卡渲染與個人背包健檢；極限／論壇即時刷新與共用筆記管理僅管理員可用 |
+| **本機 stdio／CLI**（`tos-tool mcp`） | 22 個 | 全部檢索與記憶＋`tos_render_image`（SVG/PNG）、`tos_extreme_refresh`、`tos_forum_refresh`、`tos_checkup_*`、`tos_db_stats` | 資料與健檢 token 全留本機，可離線查卡與產出圖卡 |
 
 ### 目錄結構
 

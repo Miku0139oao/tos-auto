@@ -819,3 +819,28 @@ func TestPasswordChangeRevokesAllSessionsAndLogoutCSRF(t *testing.T) {
 		t.Fatalf("改密碼後新 session 應可存取 /account：\n%s", trunc(me, 400))
 	}
 }
+
+// 帳號中心每頁都要帶品牌 App 圖示（data URI）：favicon 與頂欄 BrandMark，
+// 且不得被 html/template 的 URL 過濾器換成 #ZgotmplZ。
+func TestAccountPagesUseBrandIcon(t *testing.T) {
+	env := newTestEnv(t, nil)
+	resp := env.get(t, "/account/login")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /account/login = %d", resp.StatusCode)
+	}
+	body, err := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := string(body)
+	if n := strings.Count(page, "data:image/png;base64,"); n < 2 {
+		t.Errorf("favicon 與 BrandMark 應各帶一個 data URI，找到 %d 個", n)
+	}
+	if strings.Contains(page, "ZgotmplZ") {
+		t.Error("data URI 被 html/template URL 過濾器攔截（須改用 template.URL）")
+	}
+	if !strings.Contains(page, `rel="icon"`) || !strings.Contains(page, "brand-mark") {
+		t.Error("缺少 favicon 或 BrandMark 標記")
+	}
+}

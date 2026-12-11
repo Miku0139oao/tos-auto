@@ -1,0 +1,16 @@
+{
+  "name": "tos-auto — 神魔之塔 AI 攻略資料庫",
+  "short_name": "tos-auto",
+  "description": "神魔之塔攻略資料庫與託管 MCP 服務：查卡、解盾、隊伍技、極限通關與每週自動更新。",
+  "lang": "zh-Hant",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#09090b",
+  "theme_color": "#09090b",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

@@ -1,6 +1,6 @@
 // 帳號網頁樣板（html/template；全部輸出經自動轉義）。
 // 設計語言對齊 tos-ai.app 官網（#09090b / #18181b 深色優先＋淺色切換、#4f46e5 靛藍、
-// 四點 BrandMark、客製 1.75px 內嵌 SVG 圖示），並在零外部請求 CSP 下提供一鍵複製與 Client 設定分頁。
+// App 圖示（與官網 brand-icon 同一枚，內嵌為 data URI）、客製 1.75px 內嵌 SVG 圖示），並在零外部請求 CSP 下提供一鍵複製與 Client 設定分頁。
 package httpapi
 
 import (
@@ -385,6 +385,10 @@ var accountScriptHash = func() string {
 
 var accountCSP = "default-src 'none'; connect-src 'self'; style-src 'unsafe-inline'; script-src 'sha256-" + accountScriptHash + "'; img-src 'self' data:; form-action 'self'; frame-ancestors 'none'"
 
+// brandIconURI 是品牌 App 圖示（site/static/brand-icon.png 縮至 48×48）的 data URI，
+// 內嵌於每一頁的 favicon 與頂欄 BrandMark；不依賴外部檔案，自架 serve 也能正確顯示。
+var brandIconURI = "data:image/png;base64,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"
+
 var svgIcons = map[string]string{
 	"brand":         `<svg viewBox="0 0 16 16" width="15" height="15" fill="currentColor" aria-hidden="true"><circle cx="4" cy="4" r="1.9"/><circle cx="12" cy="4" r="1.9"/><circle cx="4" cy="12" r="1.9"/><circle cx="12" cy="12" r="1.9"/></svg>`,
 	"sun":           `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>`,
@@ -418,6 +422,7 @@ var tmplFuncs = template.FuncMap{
 	"icon": func(name string) template.HTML {
 		return template.HTML(svgIcons[name])
 	},
+	"brandURI": func() template.URL { return template.URL(brandIconURI) },
 	"clampMax": func(val, max int64) int64 {
 		if max <= 0 {
 			return 0
@@ -456,7 +461,7 @@ const pageHead = `<!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 {{if .CSRF}}<meta name="csrf-token" content="{{.CSRF}}">{{end}}
 <title>{{.Title}} — tos-ai</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%234f46e5'/%3E%3Cg fill='%23fafafa'%3E%3Ccircle cx='11' cy='11' r='2.6'/%3E%3Ccircle cx='21' cy='11' r='2.6'/%3E%3Ccircle cx='11' cy='21' r='2.6'/%3E%3Ccircle cx='21' cy='21' r='2.6'/%3E%3C/g%3E%3C/svg%3E" type="image/svg+xml">
+<link rel="icon" type="image/png" sizes="48x48" href="{{brandURI}}">
 <script>{{.Script}}</script>
 <style>
 :root{
@@ -498,7 +503,8 @@ button,input,select{font:inherit;color:inherit}
 .topbar-in{max-width:1120px;height:100%;margin:0 auto;padding:0 1.25rem;display:flex;align-items:center;justify-content:space-between;gap:1rem}
 .brand-group{display:flex;align-items:center;gap:.85rem}
 .brand{display:inline-flex;align-items:center;gap:.6rem;font-weight:600;font-size:.95rem;letter-spacing:-.01em;border-radius:8px;padding:.2rem .3rem}
-.brand-mark{display:grid;place-items:center;width:30px;height:30px;border-radius:8px;background:var(--acc);color:var(--acc-fg);box-shadow:var(--shadow)}
+.brand-mark{display:grid;place-items:center;width:30px;height:30px;border-radius:8px;overflow:hidden;box-shadow:var(--shadow)}
+.brand-mark img{display:block;width:30px;height:30px}
 .home-link{display:inline-flex;align-items:center;gap:.35rem;font-size:.85rem;color:var(--mut);padding:.35rem .6rem;border-radius:8px;transition:color .15s,background .15s}
 .home-link:hover{color:var(--fg);background:var(--card-2)}
 .nav-actions{display:flex;align-items:center;gap:.5rem}
@@ -654,7 +660,7 @@ table.tbl tr:last-child td{border-bottom:0}
   <div class="topbar-in">
     <div class="brand-group">
       <a class="brand" href="{{if .User}}/account{{else}}/account/login{{end}}" aria-label="tos-ai 帳號中心">
-        <span class="brand-mark">{{icon "brand"}}</span>
+        <span class="brand-mark"><img src="{{brandURI}}" alt="" width="30" height="30" decoding="async"></span>
         <span>tos-ai</span>
       </a>
       <a class="home-link" href="/">

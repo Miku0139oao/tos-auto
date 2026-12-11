@@ -569,7 +569,9 @@ func (s *Server) handleRecoveryPost(w http.ResponseWriter, r *http.Request, u au
 func (s *Server) handleLogs(w http.ResponseWriter, r *http.Request, u auth.User, _ string) {
 	s.usage.Flush()
 	kind := normalizeLogKind(r.URL.Query().Get("kind"))
-	daily, _ := s.db.ListUsageDaily(u.ID, 14)
+	// 「近 14 日」以 SGT 日曆日計：只列今天往前 13 天（含）之後的紀錄，無呼叫日自然缺席。
+	since := time.Now().In(sgt).AddDate(0, 0, -13).Format("2006-01-02")
+	daily, _ := s.db.ListUsageDaily(u.ID, since, 14)
 	logs, _ := s.db.ListUserLogs(u.ID, kind, 100)
 	sessions, _ := s.auth.ListSessions(u.ID)
 	d := pageData{

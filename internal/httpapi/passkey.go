@@ -26,7 +26,6 @@ const (
 	pkCookiePath     = "/account/passkey"
 )
 
-
 type passkeyEntry struct {
 	kind    string // "register" | "login"
 	userID  int64

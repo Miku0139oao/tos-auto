@@ -101,3 +101,21 @@ func TestAdminSummariesActiveTokenCount(t *testing.T) {
 	}
 	t.Fatal("找不到 user 3 的摘要")
 }
+
+// ListUsageDaily 的 sinceDay 必須真正限制在近 N 個日曆日內（不得列出更早的稀疏紀錄）。
+func TestListUsageDailyWindow(t *testing.T) {
+	d := testDB(t)
+	insertTestUser(t, d, 5, "u5")
+	for _, day := range []string{"2026-12-11", "2026-12-05", "2026-11-01"} {
+		if err := d.BumpUsageDaily(5, day); err != nil {
+			t.Fatalf("BumpUsageDaily(%s): %v", day, err)
+		}
+	}
+	rows, err := d.ListUsageDaily(5, "2026-11-29", 14)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 2 || rows[0].Day != "2026-12-11" || rows[1].Day != "2026-12-05" {
+		t.Fatalf("視窗內應只有 12-11 與 12-05 兩筆，得到 %+v", rows)
+	}
+}

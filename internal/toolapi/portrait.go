@@ -33,16 +33,33 @@ func WikiPortrait() PortraitFunc {
 			if !ok || info.Missing || info.ThumbURL == "" {
 				continue
 			}
-			return c.Download(ctx, info.ThumbURL, 3<<20)
+			return c.Download(ctx, pngThumbURL(info.ThumbURL), 3<<20)
 		}
 		return nil, "", fmt.Errorf("維基沒有卡片 %03d 的圖檔", cardID)
 	}
 }
 
-// imageMIME 回傳圖片 MIME；非圖片內容回傳 ok=false。
+// pngThumbURL 要求 CDN 以 PNG（而非 WebP）回傳縮圖：Fandom 對 .png 縮圖網址
+// 預設一律回 WebP，即使加了 Accept: image/png 也一樣；而部分 SVG 轉檔環境
+// （librsvg／gdk-pixbuf 沒裝 webp loader）遇到 WebP 會靜默畫成空白框，
+// 因此必須在源頭指定 format=png。
+func pngThumbURL(u string) string {
+	if u == "" {
+		return u
+	}
+	sep := "?"
+	if strings.Contains(u, "?") {
+		sep = "&"
+	}
+	return u + sep + "format=png"
+}
+
+// imageMIME 回傳可安全嵌入 SVG 的圖片 MIME；非 PNG/JPEG/GIF 一律視為不可用。
+// 特別是 WebP：瀏覽器能解，但 rsvg-convert／librsvg 常見環境沒有 webp loader，
+// 會安靜地輸出空白框，所以寧可讓呼叫端退回屬性色塊。
 func imageMIME(b []byte) (string, bool) {
-	m := http.DetectContentType(b)
-	if strings.HasPrefix(m, "image/") {
+	switch m := http.DetectContentType(b); m {
+	case "image/png", "image/jpeg", "image/gif":
 		return m, true
 	}
 	return "", false

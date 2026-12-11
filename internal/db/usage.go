@@ -108,14 +108,21 @@ func (d *DB) UsageDailyCount(userID int64, day string) (int64, error) {
 	return n, nil
 }
 
-// ListUsageDaily 列出使用者最近 N 天的每日 MCP 呼叫量（最新日期在前）。
-func (d *DB) ListUsageDaily(userID int64, limit int) ([]UsageDailyRow, error) {
+// ListUsageDaily 列出使用者自 sinceDay（含）起、最多 limit 筆的每日 MCP 呼叫量
+// （最新日期在前）。sinceDay 為 SGT 日期字串（YYYY-MM-DD）；空字串代表不設下限。
+func (d *DB) ListUsageDaily(userID int64, sinceDay string, limit int) ([]UsageDailyRow, error) {
 	if limit <= 0 || limit > 90 {
 		limit = 14
 	}
-	rows, err := d.sql.Query(
-		`SELECT day, mcp_calls FROM usage_daily WHERE user_id = ? ORDER BY day DESC LIMIT ?`,
-		userID, limit)
+	q := `SELECT day, mcp_calls FROM usage_daily WHERE user_id = ?`
+	args := []any{userID}
+	if sinceDay != "" {
+		q += ` AND day >= ?`
+		args = append(args, sinceDay)
+	}
+	q += ` ORDER BY day DESC LIMIT ?`
+	args = append(args, limit)
+	rows, err := d.sql.Query(q, args...)
 	if err != nil {
 		return nil, err
 	}
