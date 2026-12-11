@@ -18,6 +18,7 @@
 
   interface Meta {
     allow_anonymous: boolean;
+    allow_anonymous_playground: boolean;
     logged_in: boolean;
     login_required: boolean;
     login_url: string;
@@ -553,21 +554,23 @@
       <MessageSquare class="size-4" aria-hidden="true" />
       對話
     </button>
-    <button
-      type="button"
-      role="tab"
-      id="tab-tools"
-      aria-controls="panel-tools"
-      aria-selected={tab === 'tools'}
-      class="inline-flex min-h-9 items-center gap-1.5 rounded-full px-3.5 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 {tab ===
-      'tools'
-        ? 'bg-primary text-primary-foreground'
-        : 'text-muted-foreground hover:bg-accent hover:text-foreground'}"
-      onclick={openTools}
-    >
-      <Wrench class="size-4" aria-hidden="true" />
-      工具遊樂場
-    </button>
+    {#if meta?.logged_in || meta?.allow_anonymous_playground}
+      <button
+        type="button"
+        role="tab"
+        id="tab-tools"
+        aria-controls="panel-tools"
+        aria-selected={tab === 'tools'}
+        class="inline-flex min-h-9 items-center gap-1.5 rounded-full px-3.5 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 {tab ===
+        'tools'
+          ? 'bg-primary text-primary-foreground'
+          : 'text-muted-foreground hover:bg-accent hover:text-foreground'}"
+        onclick={openTools}
+      >
+        <Wrench class="size-4" aria-hidden="true" />
+        工具遊樂場
+      </button>
+    {/if}
   </div>
 
   {#if metaState === 'offline'}
@@ -667,7 +670,15 @@
                     <div
                       class="whitespace-pre-wrap break-words rounded-2xl rounded-bl-md border border-border bg-background px-3.5 py-2.5 text-sm leading-relaxed"
                     >
-                      {#if message.text}{message.text}{:else if sending}<span class="inline-flex items-center gap-1.5 text-muted-foreground"><LoaderCircle class="size-3.5 animate-spin" aria-hidden="true" />{message.status ?? '查詢中…'}</span>{/if}
+                      {#if message.text}<div class="whitespace-pre-wrap break-words">{message.text}</div>{/if}
+                      {#if sending && (message.status || !message.text)}
+                        <div
+                          class="{message.text ? 'mt-1.5 ' : ''}inline-flex items-center gap-1.5 text-xs text-muted-foreground"
+                        >
+                          <LoaderCircle class="size-3.5 animate-spin" aria-hidden="true" />
+                          {message.status ?? '查詢中…'}
+                        </div>
+                      {/if}
                     </div>
                     {#if message.stopped}
                       <p class="mt-1 text-xs text-muted-foreground">已停止產生。</p>
