@@ -93,7 +93,7 @@ export const nav = {
     { label: '展示', href: '/#showcase' },
     { label: '線上 MCP / 安裝', href: '/#install' },
     { label: '常見問題', href: '/#faq' },
-    { label: 'AI 對話', href: '/chat' },
+    { label: 'AI 對話', href: 'https://chat.tos-ai.app/' },
     { label: '帳號中心', href: links.account }
   ] satisfies NavLink[],
   cta: { label: '取得專案', href: links.repo } satisfies NavLink
