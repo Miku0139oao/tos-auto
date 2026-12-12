@@ -23,7 +23,7 @@ func TestLockDeadPidReclaimed(t *testing.T) {
 	if err := os.WriteFile(lock, []byte(fmt.Sprintf("pid=%d token=dead started=now\n", deadPID)), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	release, err := acquireLock(lock)
+	release, err := AcquireLock(lock)
 	if err != nil {
 		t.Fatalf("pid 已消失的鎖應可回收: %v", err)
 	}
