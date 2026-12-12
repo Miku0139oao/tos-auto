@@ -287,3 +287,49 @@ func TestSystemSharedNotesListAndDelete(t *testing.T) {
 		t.Fatalf("刪除後剩餘 = %d (err=%v)，期望 %d", len(after), err, res.Total-1)
 	}
 }
+
+// TestSeedBaselineNotesUpgradesStaleTextInPlace 確認修訂基準筆記文案後重跑 SeedBaselineNotes
+// 會就地更新同 key 的系統共用筆記（保留 id 與 hits），不會產生重複列。
+func TestSeedBaselineNotesUpgradesStaleTextInPlace(t *testing.T) {
+	d := testDB(t)
+	res1, err := d.SeedBaselineNotes()
+	if err != nil || res1.Written != res1.Total {
+		t.Fatalf("首次 SeedBaselineNotes: %+v err=%v", res1, err)
+	}
+	var origID int
+	if err := d.SQL().QueryRow(`SELECT id FROM agent_notes WHERE user_id = 0 AND origin_user_id IS NULL AND kind = '機制' AND key = '時崎狂三 十二之彈 100%消耗'`).Scan(&origID); err != nil {
+		t.Fatalf("查詢原始筆記 id: %v", err)
+	}
+	if _, err := d.SQL().Exec(`UPDATE agent_notes SET text = '舊含糊版本', hits = 7 WHERE id = ?`, origID); err != nil {
+		t.Fatalf("模擬舊版文案: %v", err)
+	}
+	// 同 key 另塞一筆系統重複舊列，也應被自動收斂。
+	if _, err := d.SQL().Exec(`INSERT INTO agent_notes(user_id, origin_user_id, kind, key, text, status) VALUES(0, NULL, '機制', '時崎狂三 十二之彈 100%消耗', '重複舊列', 'confirmed')`); err != nil {
+		t.Fatalf("插入重複舊列: %v", err)
+	}
+
+	res2, err := d.SeedBaselineNotes()
+	if err != nil || res2.Written != res2.Total {
+		t.Fatalf("重跑 SeedBaselineNotes: %+v err=%v", res2, err)
+	}
+	shared, err := d.ListSystemSharedNotes(200)
+	if err != nil {
+		t.Fatalf("ListSystemSharedNotes: %v", err)
+	}
+	if len(shared) != res2.Total {
+		t.Fatalf("修訂後系統共用筆記總數 = %d，期望 %d（不應累積重複列）", len(shared), res2.Total)
+	}
+	var updatedID, hits int
+	var updatedText string
+	if err := d.SQL().QueryRow(`SELECT id, hits, text FROM agent_notes WHERE user_id = 0 AND origin_user_id IS NULL AND kind = '機制' AND key = '時崎狂三 十二之彈 100%消耗'`).Scan(&updatedID, &hits, &updatedText); err != nil {
+		t.Fatalf("查詢更新後筆記: %v", err)
+	}
+	if updatedID != origID || hits != 7 {
+		t.Fatalf("期望保留原 id=%d 與 hits=7，實際 id=%d hits=%d", origID, updatedID, hits)
+	}
+	for _, want := range []string{"含施放者本身", "共 3 張", "自身除外"} {
+		if !strings.Contains(updatedText, want) {
+			t.Fatalf("更新後筆記缺少 %q: %s", want, updatedText)
+		}
+	}
+}

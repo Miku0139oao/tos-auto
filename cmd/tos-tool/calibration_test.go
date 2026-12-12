@@ -148,8 +148,15 @@ func TestKurumiStrategyRegressionAndBaselineNotes(t *testing.T) {
 		t.Fatal(err)
 	}
 	res, err := w.SeedBaselineNotes()
-	if err != nil || res.Written < 10 {
-		t.Fatalf("SeedBaselineNotes 應寫入至少 10 筆（含重複規則與狂三）：%+v err=%v", res, err)
+	if err != nil || res.Written < 10 || res.Written != res.Total {
+		t.Fatalf("SeedBaselineNotes 應寫入完整共識筆記（含重複規則與狂三）：%+v err=%v", res, err)
+	}
+	if res2, err := w.SeedBaselineNotes(); err != nil || res2.Written != res.Total {
+		t.Fatalf("重跑 SeedBaselineNotes 應保持冪等：%+v err=%v", res2, err)
+	}
+	shared, err := w.ListSystemSharedNotes(200)
+	if err != nil || len(shared) != res.Total {
+		t.Fatalf("重跑 SeedBaselineNotes 後系統共用筆記總數 = %d，期望 %d（err=%v）", len(shared), res.Total, err)
 	}
 	w.Close()
 
@@ -176,8 +183,14 @@ func TestKurumiStrategyRegressionAndBaselineNotes(t *testing.T) {
 		if !ok {
 			t.Fatalf("tos_get_card(%s) 回傳型別 = %T，期望 *toolapi.CardView", cid, out)
 		}
-		if len(cv.Notes) == 0 || !strings.Contains(cv.Notes[0].Text, "十二之彈") {
-			t.Fatalf("tos_get_card(%s) 應自動附掛狂三十二之彈筆記，實際 %#v", cid, cv.Notes)
+		if len(cv.Notes) == 0 {
+			t.Fatalf("tos_get_card(%s) 應自動附掛狂三十二之彈筆記，實際為空", cid)
+		}
+		noteText := cv.Notes[0].Text
+		for _, want := range []string{"十二之彈", "含施放者本身", "共 3 張", "自身除外"} {
+			if !strings.Contains(noteText, want) {
+				t.Fatalf("tos_get_card(%s) 筆記缺少明確措辭 %q：%s", cid, want, noteText)
+			}
 		}
 	}
 
@@ -185,7 +198,7 @@ func TestKurumiStrategyRegressionAndBaselineNotes(t *testing.T) {
 		"mcpInstructions":      mcpInstructions,
 		"serveMCPInstructions": serveMCPInstructions,
 	} {
-		for _, want := range []string{"重複", "條件盤點", "策略枚舉", "十二之彈"} {
+		for _, want := range []string{"重複", "條件盤點", "策略枚舉", "十二之彈", "含施放者本身", "共 3 張"} {
 			if !strings.Contains(prompt, want) {
 				t.Errorf("%s 缺少關鍵指導 %q", name, want)
 			}
@@ -202,7 +215,7 @@ func TestKurumiStrategyRegressionAndBaselineNotes(t *testing.T) {
 			t.Errorf("SKILL.md 仍殘留錯誤禁重複句子 %q", banned)
 		}
 	}
-	for _, want := range []string{"隊伍條件清單", "斷言「做不到」前強制複檢", "十二之彈"} {
+	for _, want := range []string{"隊伍條件清單", "斷言「做不到」前強制複檢", "十二之彈", "含施放者本身", "共 3 張"} {
 		if !strings.Contains(skill, want) {
 			t.Errorf("SKILL.md 缺少 %q", want)
 		}
@@ -213,7 +226,10 @@ func TestKurumiStrategyRegressionAndBaselineNotes(t *testing.T) {
 		t.Fatalf("讀 cases.md: %v", err)
 	}
 	cases := string(casesBytes)
-	for _, want := range []string{"回歸驗證案例", "11330", "11331", "11332", "十二之彈", "禁忌檢查"} {
+	if strings.Contains(cases, "Wait —") {
+		t.Errorf("cases.md 不應殘留開發者英文備註 Wait —")
+	}
+	for _, want := range []string{"回歸驗證案例", "11330", "11331", "11332", "十二之彈", "含施放者本身", "共 3 張", "禁忌檢查"} {
 		if !strings.Contains(cases, want) {
 			t.Errorf("cases.md 缺少回歸案例關鍵字 %q", want)
 		}

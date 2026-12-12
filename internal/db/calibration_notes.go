@@ -1,5 +1,10 @@
 package db
 
+import (
+	"database/sql"
+	"errors"
+)
+
 // BaselineNoteResult 回報預置通用攻略筆記的寫入統計。
 type BaselineNoteResult struct {
 	Total   int `json:"total"`
@@ -83,16 +88,36 @@ func BaselineKnowledgeNotes() []AgentNote {
 			Source: "系統校正共識／使用者確認 2026-12-12",
 			Status: "confirmed",
 			Ref:    "11330,11331,11332",
-			Text:   "三張狂三定位不同，且唯獨 #11330（夢魘 ‧ 時崎狂三）主動技 #5698「刻刻帝」（EP 9→3）的選項「十二之彈」帶有條件式 100% 消耗敵血：(1) 發動前置須自身「刻印」≥6，預設消耗 6 點，隊中每有 1 個其他狂三（#11330/#11331/#11332，自身除外）消耗減 1（上限減 5，6 張時只耗 1）；#11330 只要在隊中（含隊員）即於進場獲上限 12 並直接 +12 刻印（隊伍技 seq=1），約戰成員開技（#11330 除外）也可 +1；(2)「十二之彈」僅在「隊中只有【約會大作戰】成員」時消耗敵人 10% 總生命力（此傷害無視「兩相消耗」），且隊中每有 1 個 #11330／#11331／#11332（可重複同張）增加 30%（上限 +90%）→ 滿足全約戰＋≥3 張狂三即達 100% 總生命力消耗；(3) #11331（危險魅約・#5699 禁忌約期）與 #11332（溯時悲願・#5700 刻刻帝之降臨）自身無敵血消耗效果，但能替 #11330 湊齊 100% 消耗與減刻印消耗（三張在遊戲中均屬【約會大作戰】／【精靈】，即使維基 series 顯示子池名亦不影響全約戰條件）。註：十二之彈僅明文無視「兩相消耗」，是否受其他特殊封鎖敵技影響須依關卡實戰再核對（例：遇深淵滅襲 300% 須先消光壓低%數或改選十之彈點光）。",
+			Text:   "三張狂三定位不同，且唯獨 #11330（夢魘 ‧ 時崎狂三）主動技 #5698「刻刻帝」（EP 9→3）的選項「十二之彈」帶有條件式 100% 消耗敵血：(1) 發動前置須自身「刻印」≥6，預設消耗 6 點；僅「刻印消耗減免」採自身除外計算（隊中除施放者自身外每多 1 張 #11330/#11331/#11332 減耗 1，上限減 5＝全隊 6 張狂三時僅耗 1 刻印）；#11330 只要在隊中（含隊員）即於進場獲上限 12 並直接 +12 刻印（隊伍技 seq=1），約戰成員開技（#11330 除外）也可 +1；(2)「十二之彈」僅在「隊中只有【約會大作戰】成員」時消耗敵人 10% 總生命力（無視「兩相消耗」）；隊中每 1 張狂三（#11330／#11331／#11332，含施放者本身、可重複同張）再 +30%（上限 +90%）→ 全約戰且隊中狂三共 3 張即達 100% 總生命力消耗（10%＋30%×3，不須 4 張）；(3) #11331（危險魅約・#5699 禁忌約期）與 #11332（溯時悲願・#5700 刻刻帝之降臨）自身無敵血消耗效果，但能替 #11330 湊齊共 3 張 100% 消耗，並以「自身除外」隊員身分減免刻印消耗（三張在遊戲中均屬【約會大作戰】／【精靈】，即使維基 series 顯示子池名亦不影響全約戰條件）。註：十二之彈僅明文無視「兩相消耗」，是否受其他特殊封鎖敵技影響須依關卡實戰再核對（例：若未用 #11327 作隊長無視深淵滅襲，遇深淵滅襲 300% 須先消光壓低%數或改選十之彈點光）。",
 		},
 	}
 }
 
 // SeedBaselineNotes 冪等寫入共用記憶庫（user_id=0）的預設高價值戰術與機制筆記。
+// 若同名基準筆記（user_id=0, origin_user_id IS NULL, kind, key）已存在且文字修訂，
+// 會就地更新原筆記並清理重複舊列，保留原始 ID 與 hits 計數。
 func (d *DB) SeedBaselineNotes() (BaselineNoteResult, error) {
 	notes := BaselineKnowledgeNotes()
 	res := BaselineNoteResult{Total: len(notes)}
 	for _, n := range notes {
+		if n.Key != "" {
+			var existingID int
+			err := d.sql.QueryRow(
+				`SELECT id FROM agent_notes WHERE user_id = 0 AND origin_user_id IS NULL AND kind = ? AND key = ? ORDER BY id ASC LIMIT 1`,
+				n.Kind, n.Key,
+			).Scan(&existingID)
+			if err == nil && existingID > 0 {
+				n.ID = existingID
+				if _, err := d.sql.Exec(
+					`DELETE FROM agent_notes WHERE user_id = 0 AND origin_user_id IS NULL AND kind = ? AND key = ? AND id != ?`,
+					n.Kind, n.Key, existingID,
+				); err != nil {
+					return res, err
+				}
+			} else if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return res, err
+			}
+		}
 		if _, err := d.SaveAgentNote(n); err != nil {
 			return res, err
 		}
