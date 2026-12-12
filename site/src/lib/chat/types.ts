@@ -73,6 +73,8 @@ export interface AskDone {
   conversation_id: string;
   requests_left_today: number | null;
   logged_in: boolean;
+  /** 伺服器持有回合的 id（可續傳串流）；舊版伺服器沒有這個欄位。 */
+  turn_id?: string;
 }
 
 export interface AskError {
