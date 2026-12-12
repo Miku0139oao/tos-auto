@@ -59,6 +59,50 @@ func TestUpsertPreservesPinned(t *testing.T) {
 	}
 }
 
+// 更新時只帶部分欄位：空字串／零值不覆蓋既有資料（與原 ON CONFLICT CASE 語意相同）。
+func TestUpsertForumThreadKeepsExistingFields(t *testing.T) {
+	d := testDB(t)
+	if err := d.UpsertForumThread(&ForumThread{
+		ThreadID: 7, Title: "完整", Type: "攻略", SubBoard: "攻略心得",
+		Author: "小明", PostedAt: "2026-01-02", GP: 12, Replies: 34, Body: "內文",
+	}); err != nil {
+		t.Fatalf("第一次寫入: %v", err)
+	}
+	first, err := d.GetForumThread(7)
+	if err != nil {
+		t.Fatalf("GetForumThread: %v", err)
+	}
+	if err := d.UpsertForumThread(&ForumThread{ThreadID: 7, Title: "部分更新"}); err != nil {
+		t.Fatalf("部分更新: %v", err)
+	}
+	th, err := d.GetForumThread(7)
+	if err != nil {
+		t.Fatalf("GetForumThread: %v", err)
+	}
+	if th.Title != "部分更新" {
+		t.Fatalf("標題應更新：%q", th.Title)
+	}
+	if th.Type != "攻略" || th.SubBoard != "攻略心得" || th.Author != "小明" || th.PostedAt != "2026-01-02" ||
+		th.GP != 12 || th.Replies != 34 || th.Body != "內文" || th.BodyLen != first.BodyLen {
+		t.Fatalf("空值覆蓋了既有欄位：%+v", th)
+	}
+	// URL 與原 SQL 相同：空 URL 一律補回預設討論串網址（不是保留原值）。
+	if want := "https://forum.gamer.com.tw/C.php?bsn=23805&snA=7"; th.URL != want {
+		t.Fatalf("URL 應為預設值 %q：%q", want, th.URL)
+	}
+	// 非零值則要覆蓋。
+	if err := d.UpsertForumThread(&ForumThread{ThreadID: 7, Title: "再更新", Type: "心得", GP: 5, Replies: 6, Body: "新內文"}); err != nil {
+		t.Fatalf("覆蓋更新: %v", err)
+	}
+	th, err = d.GetForumThread(7)
+	if err != nil {
+		t.Fatalf("GetForumThread: %v", err)
+	}
+	if th.Type != "心得" || th.GP != 5 || th.Replies != 6 || th.Body != "新內文" {
+		t.Fatalf("非零值未覆蓋：%+v", th)
+	}
+}
+
 // LIKE 退路要跳脫 % 與 _，不能讓使用者輸入變成萬用字元。
 func TestLikeForumEscapesWildcards(t *testing.T) {
 	d := testDB(t)

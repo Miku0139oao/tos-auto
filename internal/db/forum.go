@@ -2,6 +2,7 @@
 package db
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -9,6 +10,12 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	entsql "entgo.io/ent/dialect/sql"
+
+	"github.com/Miku0139oao/tos-auto/internal/db/ent"
+	"github.com/Miku0139oao/tos-auto/internal/db/ent/communityterm"
+	"github.com/Miku0139oao/tos-auto/internal/db/ent/forumthread"
+	"github.com/Miku0139oao/tos-auto/internal/db/ent/predicate"
 	"github.com/Miku0139oao/tos-auto/internal/parser"
 )
 
@@ -43,29 +50,22 @@ type ForumReply struct {
 	Body     string `json:"body"`
 }
 
-const forumThreadCols = `thread_id, title, type, subboard, author, posted_at, gp, replies, pinned, body, body_len, url, fetched_at`
-
 // ForumThreadExists 回報討論串是否已收錄。
 func (d *DB) ForumThreadExists(id int64) (bool, error) {
-	var one int
-	err := d.sql.QueryRow(`SELECT 1 FROM forum_threads WHERE thread_id = ?`, id).Scan(&one)
-	if err == sql.ErrNoRows {
-		return false, nil
-	}
-	return err == nil, err
+	return d.ent.ForumThread.Query().Where(forumthread.ID(id)).Exist(context.Background())
 }
 
 // ForumThreadHasBody 回報討論串是否已收錄且有內文；內文為空的列應重新抓取。
 func (d *DB) ForumThreadHasBody(id int64) (bool, error) {
-	var n int
-	err := d.sql.QueryRow(`SELECT body_len FROM forum_threads WHERE thread_id = ?`, id).Scan(&n)
-	if err == sql.ErrNoRows {
+	t, err := d.ent.ForumThread.Query().Where(forumthread.ID(id)).
+		Select(forumthread.FieldBodyLen).Only(context.Background())
+	if ent.IsNotFound(err) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
 	}
-	return n > 0, nil
+	return t.BodyLen > 0, nil
 }
 
 // UpsertForumThread 寫入（或更新）一篇討論串並刷新其 FTS 列。
@@ -103,6 +103,8 @@ func (d *DB) UpsertForumThreadWithReplies(t *ForumThread, replies []ForumReply, 
 }
 
 // upsertForumThreadTx 是 UpsertForumThread 的交易內版本（不重建 FTS）。
+// 以 ent 寫入討論串；空字串／零值欄位不覆蓋既有資料，語意與原本的
+// INSERT ... ON CONFLICT DO UPDATE 逐欄 CASE 相同。
 func upsertForumThreadTx(tx *sql.Tx, t *ForumThread) error {
 	if t.ThreadID <= 0 {
 		return fmt.Errorf("討論串編號無效：%d", t.ThreadID)
@@ -117,28 +119,62 @@ func upsertForumThreadTx(tx *sql.Tx, t *ForumThread) error {
 		t.URL = fmt.Sprintf("https://forum.gamer.com.tw/C.php?bsn=23805&snA=%d", t.ThreadID)
 	}
 	t.BodyLen = utf8.RuneCountInString(t.Body)
-	pinned := 0
-	if t.Pinned {
-		pinned = 1
-	}
-	_, err := tx.Exec(`INSERT INTO forum_threads(`+forumThreadCols+`)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)
-		ON CONFLICT(thread_id) DO UPDATE SET
-		  title      = excluded.title,
-		  type       = CASE WHEN excluded.type = '' THEN forum_threads.type ELSE excluded.type END,
-		  subboard   = CASE WHEN excluded.subboard = '' THEN forum_threads.subboard ELSE excluded.subboard END,
-		  author     = CASE WHEN excluded.author = '' THEN forum_threads.author ELSE excluded.author END,
-		  posted_at  = CASE WHEN excluded.posted_at = '' THEN forum_threads.posted_at ELSE excluded.posted_at END,
-		  gp         = CASE WHEN excluded.gp = 0 THEN forum_threads.gp ELSE excluded.gp END,
-		  replies    = CASE WHEN excluded.replies = 0 THEN forum_threads.replies ELSE excluded.replies END,
-		  pinned     = CASE WHEN excluded.pinned = 0 THEN forum_threads.pinned ELSE excluded.pinned END,
-		  body       = CASE WHEN excluded.body = '' THEN forum_threads.body ELSE excluded.body END,
-		  body_len   = CASE WHEN excluded.body = '' THEN forum_threads.body_len ELSE excluded.body_len END,
-		  url        = excluded.url,
-		  fetched_at = excluded.fetched_at`,
-		t.ThreadID, t.Title, t.Type, t.SubBoard, t.Author, t.PostedAt,
-		t.GP, t.Replies, pinned, t.Body, t.BodyLen, t.URL, t.FetchedAt)
+	ctx := context.Background()
+	ec := entForTx(tx)
+	exists, err := ec.ForumThread.Query().Where(forumthread.ID(t.ThreadID)).Exist(ctx)
 	if err != nil {
+		return fmt.Errorf("查詢討論串 %d: %w", t.ThreadID, err)
+	}
+	if !exists {
+		_, err := ec.ForumThread.Create().
+			SetID(t.ThreadID).
+			SetTitle(t.Title).
+			SetType(t.Type).
+			SetSubboard(t.SubBoard).
+			SetAuthor(t.Author).
+			SetPostedAt(t.PostedAt).
+			SetGp(t.GP).
+			SetReplies(t.Replies).
+			SetPinned(t.Pinned).
+			SetBody(t.Body).
+			SetBodyLen(t.BodyLen).
+			SetURL(t.URL).
+			SetFetchedAt(t.FetchedAt).
+			Save(ctx)
+		if err != nil {
+			return fmt.Errorf("寫入討論串 %d: %w", t.ThreadID, err)
+		}
+		return nil
+	}
+	upd := ec.ForumThread.UpdateOneID(t.ThreadID).
+		SetTitle(t.Title).
+		SetURL(t.URL).
+		SetFetchedAt(t.FetchedAt)
+	if t.Type != "" {
+		upd.SetType(t.Type)
+	}
+	if t.SubBoard != "" {
+		upd.SetSubboard(t.SubBoard)
+	}
+	if t.Author != "" {
+		upd.SetAuthor(t.Author)
+	}
+	if t.PostedAt != "" {
+		upd.SetPostedAt(t.PostedAt)
+	}
+	if t.GP != 0 {
+		upd.SetGp(t.GP)
+	}
+	if t.Replies != 0 {
+		upd.SetReplies(t.Replies)
+	}
+	if t.Pinned {
+		upd.SetPinned(true)
+	}
+	if t.Body != "" {
+		upd.SetBody(t.Body).SetBodyLen(t.BodyLen)
+	}
+	if _, err := upd.Save(ctx); err != nil {
 		return fmt.Errorf("寫入討論串 %d: %w", t.ThreadID, err)
 	}
 	return nil
@@ -277,31 +313,35 @@ func (d *DB) ForumReplyCount(threadID int64) (int, error) {
 	return n, err
 }
 
-type rowScanner interface {
-	Scan(dest ...any) error
-}
-
-func scanForumThread(sc rowScanner) (*ForumThread, error) {
-	var t ForumThread
-	var pinned int
-	if err := sc.Scan(&t.ThreadID, &t.Title, &t.Type, &t.SubBoard, &t.Author, &t.PostedAt,
-		&t.GP, &t.Replies, &pinned, &t.Body, &t.BodyLen, &t.URL, &t.FetchedAt); err != nil {
-		return nil, err
+// forumThreadFromEnt 把 ent 實體轉回領域結構。
+func forumThreadFromEnt(e *ent.ForumThread) *ForumThread {
+	return &ForumThread{
+		ThreadID:  e.ID,
+		Title:     e.Title,
+		Type:      e.Type,
+		SubBoard:  e.Subboard,
+		Author:    e.Author,
+		PostedAt:  e.PostedAt,
+		GP:        e.Gp,
+		Replies:   e.Replies,
+		Pinned:    e.Pinned,
+		Body:      e.Body,
+		BodyLen:   e.BodyLen,
+		URL:       e.URL,
+		FetchedAt: e.FetchedAt,
 	}
-	t.Pinned = pinned != 0
-	return &t, nil
 }
 
 // GetForumThread 讀取單篇討論串（含內文）。
 func (d *DB) GetForumThread(id int64) (*ForumThread, error) {
-	t, err := scanForumThread(d.sql.QueryRow(`SELECT `+forumThreadCols+` FROM forum_threads WHERE thread_id = ?`, id))
-	if err == sql.ErrNoRows {
+	e, err := d.ent.ForumThread.Get(context.Background(), id)
+	if ent.IsNotFound(err) {
 		return nil, fmt.Errorf("找不到巴哈討論串 %d（尚未收錄；先用 tos_forum_refresh 或 tos-tool forum crawl 抓取）", id)
 	}
 	if err != nil {
 		return nil, err
 	}
-	return t, nil
+	return forumThreadFromEnt(e), nil
 }
 
 // ForumHit 是一筆文章檢索結果（含內文供上層擷取摘要）。
@@ -577,83 +617,64 @@ func (d *DB) ListForumThreads(typ string, limit int) ([]ForumThread, error) {
 	if limit <= 0 {
 		limit = 50
 	}
-	q := `SELECT thread_id, title, type, subboard, author, posted_at, gp, replies, pinned, '' AS body, body_len, url, fetched_at
-	      FROM forum_threads`
-	args := []any{}
+	q := d.ent.ForumThread.Query().
+		Select(forumthread.FieldID, forumthread.FieldTitle, forumthread.FieldType,
+			forumthread.FieldSubboard, forumthread.FieldAuthor, forumthread.FieldPostedAt,
+			forumthread.FieldGp, forumthread.FieldReplies, forumthread.FieldPinned,
+			forumthread.FieldBodyLen, forumthread.FieldURL, forumthread.FieldFetchedAt).
+		Order(ent.Desc(forumthread.FieldID)).
+		Limit(limit)
 	if typ != "" {
-		q += ` WHERE type = ?`
-		args = append(args, typ)
+		q.Where(forumthread.TypeEQ(typ))
 	}
-	q += ` ORDER BY thread_id DESC LIMIT ?`
-	args = append(args, limit)
-	rows, err := d.sql.Query(q, args...)
+	nodes, err := q.All(context.Background())
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	var out []ForumThread
-	for rows.Next() {
-		t, err := scanForumThread(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, *t)
+	for _, e := range nodes {
+		out = append(out, *forumThreadFromEnt(e))
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 // ForumThreadsForExport 依時間新→舊回傳完整文章（含內文），供語料匯出。
 func (d *DB) ForumThreadsForExport(limit int) ([]ForumThread, error) {
-	q := `SELECT ` + forumThreadCols + ` FROM forum_threads ORDER BY thread_id DESC`
-	args := []any{}
+	q := d.ent.ForumThread.Query().Order(ent.Desc(forumthread.FieldID))
 	if limit > 0 {
-		q += ` LIMIT ?`
-		args = append(args, limit)
+		q.Limit(limit)
 	}
-	rows, err := d.sql.Query(q, args...)
+	nodes, err := q.All(context.Background())
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	var out []ForumThread
-	for rows.Next() {
-		t, err := scanForumThread(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, *t)
+	for _, e := range nodes {
+		out = append(out, *forumThreadFromEnt(e))
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 // ForumThreadsMatchingTitle 列出標題含 filter 的已收錄討論串（新→舊），供回文回填。
 // filter 為空字串時列出全部；limit <= 0 時不限制。
+// TitleContains 會轉義 LIKE 萬用字元（%、_、\）並附 ESCAPE '\'，語意與原 likeContains 相同。
 func (d *DB) ForumThreadsMatchingTitle(filter string, limit int) ([]ForumThread, error) {
-	q := `SELECT ` + forumThreadCols + ` FROM forum_threads`
-	args := []any{}
+	q := d.ent.ForumThread.Query().Order(ent.Desc(forumthread.FieldID))
 	if filter != "" {
-		q += ` WHERE title LIKE ? ESCAPE '\'`
-		args = append(args, likeContains(filter))
+		q.Where(forumthread.TitleContains(filter))
 	}
-	q += ` ORDER BY thread_id DESC`
 	if limit > 0 {
-		q += ` LIMIT ?`
-		args = append(args, limit)
+		q.Limit(limit)
 	}
-	rows, err := d.sql.Query(q, args...)
+	nodes, err := q.All(context.Background())
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	var out []ForumThread
-	for rows.Next() {
-		t, err := scanForumThread(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, *t)
+	for _, e := range nodes {
+		out = append(out, *forumThreadFromEnt(e))
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 // ForumStats 是論壇語料統計。
@@ -733,23 +754,24 @@ func (d *DB) ReplaceCommunityTerms(terms []CommunityTerm) (int, error) {
 	}
 	n := 0
 	err := d.Tx(func(tx *sql.Tx) error {
-		if _, err := tx.Exec(`DELETE FROM community_terms`); err != nil {
+		ctx := context.Background()
+		ec := entForTx(tx)
+		if _, err := ec.CommunityTerm.Delete().Exec(ctx); err != nil {
 			return err
 		}
-		stmt, err := tx.Prepare(`INSERT INTO community_terms(term, category, meaning, aliases, examples, source, era, updated_at)
-			VALUES(?,?,?,?,?,?,?,?)
-			ON CONFLICT(term) DO UPDATE SET
-			  category = excluded.category, meaning = excluded.meaning, aliases = excluded.aliases,
-			  examples = excluded.examples, source = excluded.source, era = excluded.era, updated_at = excluded.updated_at`)
-		if err != nil {
-			return err
-		}
-		defer stmt.Close()
 		stamp := nowStamp()
 		for _, term := range order {
 			t := latest[term]
-			if _, err := stmt.Exec(term, t.Category, t.Meaning, JSONOr(t.Aliases, "[]"),
-				t.Examples, t.Source, t.Era, stamp); err != nil {
+			if _, err := ec.CommunityTerm.Create().
+				SetID(term).
+				SetCategory(t.Category).
+				SetMeaning(t.Meaning).
+				SetAliases(JSONOr(t.Aliases, "[]")).
+				SetExamples(t.Examples).
+				SetSource(t.Source).
+				SetEra(t.Era).
+				SetUpdatedAt(stamp).
+				Save(ctx); err != nil {
 				return fmt.Errorf("寫入術語 %q: %w", term, err)
 			}
 			n++
@@ -760,6 +782,7 @@ func (d *DB) ReplaceCommunityTerms(terms []CommunityTerm) (int, error) {
 }
 
 // SearchTerms 以 LIKE 檢索術語（term／aliases／meaning）；q 為空時列出分類下所有術語。
+// *Contains 會轉義 LIKE 萬用字元並附 ESCAPE '\'，語意與原 likeContains 相同。
 func (d *DB) SearchTerms(q, category string, limit int) ([]CommunityTerm, error) {
 	if limit <= 0 {
 		limit = 20
@@ -767,33 +790,37 @@ func (d *DB) SearchTerms(q, category string, limit int) ([]CommunityTerm, error)
 	if limit > 100 {
 		limit = 100
 	}
-	conds := []string{"1=1"}
-	args := []any{}
-	if q = strings.TrimSpace(q); q != "" {
-		like := likeContains(q)
-		conds = append(conds, `(term LIKE ? ESCAPE '\' OR aliases LIKE ? ESCAPE '\' OR meaning LIKE ? ESCAPE '\')`)
-		args = append(args, like, like, like)
+	query := d.ent.CommunityTerm.Query()
+	if s := strings.TrimSpace(q); s != "" {
+		// 主鍵 term 是字串 id 欄位，ent 不對 id 產生 Contains 述詞，改用 FieldContains 組合。
+		query.Where(communityterm.Or(
+			predicate.CommunityTerm(entsql.FieldContains(communityterm.FieldID, s)),
+			communityterm.AliasesContains(s),
+			communityterm.MeaningContains(s),
+		))
 	}
 	if category != "" {
-		conds = append(conds, "category = ?")
-		args = append(args, category)
+		query.Where(communityterm.CategoryEQ(category))
 	}
-	rows, err := d.sql.Query(`SELECT term, category, meaning, aliases, examples, source, era
-		FROM community_terms WHERE `+strings.Join(conds, " AND ")+`
-		ORDER BY category, term LIMIT ?`, append(args, limit)...)
+	nodes, err := query.
+		Order(ent.Asc(communityterm.FieldCategory), ent.Asc(communityterm.FieldID)).
+		Limit(limit).
+		All(context.Background())
 	if err != nil {
 		return nil, fmt.Errorf("檢索術語表: %w", err)
 	}
-	defer rows.Close()
 	var out []CommunityTerm
-	for rows.Next() {
-		var t CommunityTerm
-		var aliases string
-		if err := rows.Scan(&t.Term, &t.Category, &t.Meaning, &aliases, &t.Examples, &t.Source, &t.Era); err != nil {
-			return nil, err
+	for _, e := range nodes {
+		t := CommunityTerm{
+			Term:     e.ID,
+			Category: e.Category,
+			Meaning:  e.Meaning,
+			Examples: e.Examples,
+			Source:   e.Source,
+			Era:      e.Era,
 		}
-		_ = json.Unmarshal([]byte(aliases), &t.Aliases)
+		_ = json.Unmarshal([]byte(e.Aliases), &t.Aliases)
 		out = append(out, t)
 	}
-	return out, rows.Err()
+	return out, nil
 }

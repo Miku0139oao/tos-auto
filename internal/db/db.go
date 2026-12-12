@@ -3,6 +3,7 @@
 package db
 
 import (
+	"context"
 	"database/sql"
 	_ "embed"
 	"fmt"
@@ -12,16 +13,23 @@ import (
 	"strings"
 	"time"
 
+	"entgo.io/ent/dialect"
+	entsql "entgo.io/ent/dialect/sql"
 	_ "modernc.org/sqlite"
+
+	"github.com/Miku0139oao/tos-auto/internal/db/ent"
 )
 
 //go:embed schema.sql
 var schemaSQL string
 
 // DB 包裝 *sql.DB，提供神魔領域的存取方法。
+// ent 與 sql 共用同一條連線池：ent 走型別安全 CRUD，raw SQL 保留給 FTS5、
+// 複合主鍵表與批次維護；兩者在同一交易中可混用（見 ent.Tx）。
 type DB struct {
 	sql  *sql.DB
 	path string
+	ent  *ent.Client
 }
 
 // Open 開啟（必要時建立）指定路徑的 SQLite 資料庫並套用 schema。
@@ -43,13 +51,37 @@ func Open(path string) (*DB, error) {
 		sqlDB.Close()
 		return nil, fmt.Errorf("套用 schema: %w", err)
 	}
-	d := &DB{sql: sqlDB, path: path}
+	d := &DB{sql: sqlDB, path: path, ent: newEntClient(sqlDB)}
 	if err := d.migrate(); err != nil {
 		sqlDB.Close()
 		return nil, fmt.Errorf("資料庫遷移: %w", err)
 	}
 	return d, nil
 }
+
+// newEntClient 以既有連線池建立 ent client；ent 不管理 schema（見 schema.sql）。
+func newEntClient(sqlDB *sql.DB) *ent.Client {
+	return ent.NewClient(ent.Driver(entsql.OpenDB(dialect.SQLite, sqlDB)))
+}
+
+// entForTx 回傳綁定在 tx 上的 ent client：同一交易內可交錯使用 ent CRUD 與 raw SQL
+// （FTS5、fts_rowids、複合主鍵表）。回傳的 client 不擁有交易，不可呼叫 Close。
+func entForTx(tx *sql.Tx) *ent.Client {
+	return ent.NewClient(ent.Driver(&entTxDriver{entsql.Conn{ExecQuerier: tx}}))
+}
+
+// entTxDriver 把 ent client 綁在既有 *sql.Tx 上。ent 的 sqlgraph 在 Update／Delete
+// 路徑會呼叫 driver.Tx() 包一層交易；這裡讓 Tx 回傳自身（Commit／Rollback 皆為
+// no-op），真正的提交與回滾由呼叫端的 d.Tx 負責，避免在交易內再開交易。
+type entTxDriver struct {
+	entsql.Conn
+}
+
+func (d *entTxDriver) Tx(context.Context) (dialect.Tx, error) { return d, nil }
+func (d *entTxDriver) Close() error                           { return nil }
+func (d *entTxDriver) Dialect() string                        { return dialect.SQLite }
+func (d *entTxDriver) Commit() error                          { return nil }
+func (d *entTxDriver) Rollback() error                        { return nil }
 
 // columnMigrations 是 v1→v2 的欄位增補清單（SQLite 沒有 ALTER TABLE ... IF NOT EXISTS）。
 // 表格名稱皆為內部常數，可安全拼接。
@@ -276,11 +308,16 @@ func OpenQuery(path string) (*DB, error) {
 		sqlDB.Close()
 		return nil, fmt.Errorf("設定唯讀模式: %w", err)
 	}
-	return &DB{sql: sqlDB, path: path}, nil
+	return &DB{sql: sqlDB, path: path, ent: newEntClient(sqlDB)}, nil
 }
 
-// Close 關閉資料庫。
-func (d *DB) Close() error { return d.sql.Close() }
+// Close 關閉資料庫（ent driver 的 Close 會關閉共用連線池）。
+func (d *DB) Close() error {
+	if d.ent != nil {
+		return d.ent.Close()
+	}
+	return d.sql.Close()
+}
 
 // Path 回傳資料庫檔案路徑。
 func (d *DB) Path() string { return d.path }
