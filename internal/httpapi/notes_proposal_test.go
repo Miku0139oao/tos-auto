@@ -159,3 +159,67 @@ func TestAccountNoteProposeRejectsForeign(t *testing.T) {
 		t.Fatalf("跨使用者投稿不應成立：%+v", props)
 	}
 }
+
+// TestAdminNotesShowsSystemSharedNotes 確認 seed-notes 預置或直寫共用筆記（user_id=0、origin_user_id IS NULL）
+// 會顯示在 /admin/notes，非管理員仍得 404，管理員可安全刪除並寫入稽核。
+func TestAdminNotesShowsSystemSharedNotes(t *testing.T) {
+	e := newTestEnv(t, nil)
+	admin := mustUser(t, e.auth, "rootadmin", "admin")
+	alice := mustUser(t, e.auth, "alice", "user")
+
+	res, err := e.db.SeedBaselineNotes()
+	if err != nil || res.Written == 0 {
+		t.Fatalf("SeedBaselineNotes: %+v err=%v", res, err)
+	}
+	aliceNoteID, err := e.db.SaveAgentNoteFor(alice.ID, db.AgentNote{Kind: "機制", Text: "alice 的私人筆記不該被 admin 刪除"})
+	if err != nil {
+		t.Fatalf("SaveAgentNoteFor: %v", err)
+	}
+
+	loginAs(t, e, alice)
+	if r := e.get(t, "/admin/notes"); r.StatusCode != 404 {
+		bodyOf(t, r)
+		t.Fatalf("非管理員 GET /admin/notes = %d，期望 404", r.StatusCode)
+	}
+
+	loginAs(t, e, admin)
+	r := e.get(t, "/admin/notes")
+	body := bodyOf(t, r)
+	if r.StatusCode != 200 {
+		t.Fatalf("GET /admin/notes = %d：%s", r.StatusCode, trunc(body, 300))
+	}
+	for _, want := range []string{"兩相消耗", "毒蝕聖果", "時光牌編制規則", "系統與直寫共用筆記"} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("/admin/notes 缺少共用筆記內容 %q：%s", want, trunc(body, 600))
+		}
+	}
+	if strings.Contains(body, "alice 的私人筆記不該被 admin 刪除") {
+		t.Fatal("/admin/notes 不得顯示其他使用者的私人筆記")
+	}
+
+	// 不可透過 /admin/notes action=delete 誤刪私人筆記。
+	r = e.postForm(t, "/admin/notes/"+strconv.Itoa(aliceNoteID), url.Values{
+		"csrf": {e.csrf(t)}, "action": {"delete"},
+	})
+	if body := bodyOf(t, r); !strings.Contains(body, "找不到該投稿或筆記") {
+		t.Fatalf("刪除私人筆記應被拒絕：%s", trunc(body, 300))
+	}
+
+	// 可刪除系統／直寫共用筆記並記錄 note:delete_shared 稽核。
+	shared, err := e.db.ListSystemSharedNotes(20)
+	if err != nil || len(shared) == 0 {
+		t.Fatalf("ListSystemSharedNotes: %v", err)
+	}
+	delID := strconv.Itoa(shared[0].ID)
+	r = e.postForm(t, "/admin/notes/"+delID, url.Values{
+		"csrf": {e.csrf(t)}, "action": {"delete"},
+	})
+	if body := bodyOf(t, r); !strings.Contains(body, "已從共用知識層刪除") {
+		t.Fatalf("刪除系統共用筆記後頁面：%s", trunc(body, 400))
+	}
+	e.srv.usage.Flush()
+	logs, err := e.db.ListUserLogsFiltered(admin.ID, "admin", "note:delete_shared", "", "", time.Time{}, time.Time{}, 0, 20)
+	if err != nil || len(logs) == 0 {
+		t.Fatalf("缺少 note:delete_shared 稽核：err=%v logs=%+v", err, logs)
+	}
+}

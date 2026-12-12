@@ -2032,7 +2032,7 @@ bearer_token_env_var = "TOS_MCP_TOKEN"</pre>
     <h1 class="card-title">{{icon "note"}}<span>我的筆記</span></h1>
     <span class="badge tnum">私人筆記 {{.NoteCount}} 則 · {{.NoteBytesLabel}}</span>
   </div>
-  <p class="card-sub">你透過 MCP（<span class="mono">remember</span> 工具）存入的私人筆記；Agent 之後可用 <span class="mono">recall</span> 召回。寫入只走 MCP；網頁可檢視、投稿共用或刪除——投稿經管理員採納後，會成為所有使用者的共享知識。</p>
+  <p class="card-sub">你透過 MCP（<span class="mono">remember</span> 工具）存入的私人筆記；Agent 之後可用 <span class="mono">recall</span> 召回。寫入只走 MCP；網頁可檢視、投稿共用或刪除——投稿經管理員採納後，會成為所有使用者的共享知識。{{if .IsAdmin}}系統預置與全部共用筆記請至<a href="/admin/notes" style="color:var(--acc-text);text-decoration:underline;text-underline-offset:3px">管理後台「共用筆記」</a>檢視。{{end}}</p>
   <form class="note-search" method="get" action="/account/notes">
     {{if .NoteKind}}<input type="hidden" name="kind" value="{{.NoteKind}}">{{end}}
     <input class="ctrl mono" type="search" name="q" value="{{.NoteQuery}}" placeholder="搜尋內容、key、來源或參照…" aria-label="搜尋筆記">
@@ -2777,7 +2777,10 @@ table.tbl.admin-logs-tbl .col-status{position:sticky;right:0;background:var(--ca
 <div class="card admin-head-card">
   <div class="admin-head-top">
     <h1 class="card-title">{{icon "note"}}<span>共用筆記審核</span></h1>
-    <span class="badge tnum">待審核 {{len .Admin.Proposals}} 則</span>
+    <div class="admin-head-meta">
+      <span class="badge tnum">待審核 {{len .Admin.Proposals}} 則</span>
+      <span class="badge acc tnum">系統共用 {{len .Admin.SharedNotes}} 則</span>
+    </div>
   </div>
   <div class="admin-subnav-wrap">
     <nav class="pills subnav" aria-label="管理頁面">
@@ -2819,6 +2822,42 @@ table.tbl.admin-logs-tbl .col-status{position:sticky;right:0;background:var(--ca
     </div>
   {{else}}
     <div class="empty-box">{{icon "note"}}<span>目前沒有待審核的投稿。</span></div>
+  {{end}}
+</div>
+
+<div class="card">
+  <div class="card-hd">
+    <h2 class="card-title">{{icon "database"}}<span>系統與直寫共用筆記</span></h2>
+    <span class="badge tnum">{{len .Admin.SharedNotes}} 則</span>
+  </div>
+  <p class="card-sub">由 <span class="mono">seed-notes</span> 預置或管理員以 MCP（<span class="mono">shared=true</span>）直接寫入共用層（<span class="mono">user_id=0</span>）的知識；所有使用者的 Agent 皆可透過 <span class="mono">tos_recall</span>／<span class="mono">tos_get_card</span> 召回。</p>
+  {{if .Admin.SharedNotes}}
+    <div class="note-list">
+      {{range .Admin.SharedNotes}}
+        <article class="note-item">
+          <div class="note-hd">
+            <span class="badge {{if eq .Status "confirmed"}}ok{{else}}warn{{end}}">{{if eq .Status "confirmed"}}已確認{{else}}未驗證{{end}}</span>
+            <span class="note-kind">{{.Kind}}</span>
+            {{if .Key}}<span class="mono small mut">{{.Key}}</span>{{end}}
+            {{if .Hits}}<span class="small mut tnum">被召回 {{.Hits}} 次</span>{{end}}
+            <span class="note-meta mono tnum small mut">{{.Updated}}</span>
+          </div>
+          <p class="note-text">{{.Text}}</p>
+          <div class="note-ft">
+            <span class="small mut tnum">{{runes .Text}} 字</span>
+            {{if .Source}}<span class="small mut">{{.Source}}</span>{{end}}
+            {{if .Ref}}<span class="mono small mut">{{.Ref}}</span>{{end}}
+            <form method="post" action="/admin/notes/{{.ID}}" data-confirm="從共用知識層刪除此筆記？所有使用者的 Agent 之後將無法召回它。">
+              <input type="hidden" name="csrf" value="{{$.CSRF}}">
+              <input type="hidden" name="action" value="delete">
+              <button class="btn ghost sm" type="submit">{{icon "trash"}}<span>刪除</span></button>
+            </form>
+          </div>
+        </article>
+      {{end}}
+    </div>
+  {{else}}
+    <div class="empty-box">{{icon "database"}}<span>目前沒有系統或直寫共用筆記。</span></div>
   {{end}}
 </div>
 

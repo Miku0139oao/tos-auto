@@ -237,3 +237,53 @@ func TestProposedAtInQueries(t *testing.T) {
 		t.Fatal("查詢結果應帶 proposed_at")
 	}
 }
+
+// TestSystemSharedNotesListAndDelete 確認系統／直寫共用筆記（user_id=0 且 origin_user_id IS NULL）
+// 可被列出與安全刪除，且不會混入或誤刪私人筆記與使用者投稿採納筆記。
+func TestSystemSharedNotesListAndDelete(t *testing.T) {
+	d := testDB(t)
+	if _, err := d.SQL().Exec(`INSERT INTO users(id, username, email, created_at, updated_at)
+		VALUES(5, 'tester', 'tester@example.com', '2026-12-12 00:00:00', '2026-12-12 00:00:00')`); err != nil {
+		t.Fatalf("建立使用者: %v", err)
+	}
+	res, err := d.SeedBaselineNotes()
+	if err != nil || res.Written == 0 {
+		t.Fatalf("SeedBaselineNotes: %+v err=%v", res, err)
+	}
+	privID, err := d.SaveAgentNoteFor(5, AgentNote{Kind: "機制", Text: "私人筆記不應進系統共用清單"})
+	if err != nil {
+		t.Fatalf("SaveAgentNoteFor: %v", err)
+	}
+	adoptedPrivID, err := d.SaveAgentNoteFor(5, AgentNote{Kind: "機制", Text: "投稿後採納進共用層的筆記"})
+	if err != nil {
+		t.Fatalf("SaveAgentNoteFor: %v", err)
+	}
+	if err := d.ProposeNote(5, adoptedPrivID); err != nil {
+		t.Fatalf("ProposeNote: %v", err)
+	}
+	if _, err := d.AdoptProposal(adoptedPrivID); err != nil {
+		t.Fatalf("AdoptProposal: %v", err)
+	}
+
+	shared, err := d.ListSystemSharedNotes(200)
+	if err != nil {
+		t.Fatalf("ListSystemSharedNotes: %v", err)
+	}
+	if len(shared) != res.Total {
+		t.Fatalf("ListSystemSharedNotes 數量 = %d，期望 %d", len(shared), res.Total)
+	}
+	if err := d.DeleteSystemSharedNote(privID); err == nil {
+		t.Fatal("DeleteSystemSharedNote 不應刪除私人筆記")
+	}
+	if err := d.DeleteSystemSharedNote(adoptedPrivID); err == nil {
+		t.Fatal("DeleteSystemSharedNote 不應刪除來自使用者的共用筆記")
+	}
+	targetID := shared[0].ID
+	if err := d.DeleteSystemSharedNote(targetID); err != nil {
+		t.Fatalf("DeleteSystemSharedNote(%d): %v", targetID, err)
+	}
+	after, err := d.ListSystemSharedNotes(200)
+	if err != nil || len(after) != res.Total-1 {
+		t.Fatalf("刪除後剩餘 = %d (err=%v)，期望 %d", len(after), err, res.Total-1)
+	}
+}

@@ -60,15 +60,16 @@ func (s *Server) handleAdminIndex(w http.ResponseWriter, r *http.Request) {
 // ───────────────────────── 視圖（樣板資料） ─────────────────────────
 
 type adminConsoleView struct {
-	Page      string // overview | users | detail | audit | notes
-	Overview  *adminOverviewView
-	Users     []adminUserRowView
-	Detail    *adminUserDetailView
-	Audit     *adminAuditView
-	PlanFree  int64
-	PlanPro   int64
-	Proposals []adminProposalView
-	Adopted   []adminAdoptedView
+	Page        string // overview | users | detail | audit | notes
+	Overview    *adminOverviewView
+	Users       []adminUserRowView
+	Detail      *adminUserDetailView
+	Audit       *adminAuditView
+	PlanFree    int64
+	PlanPro     int64
+	Proposals   []adminProposalView
+	SharedNotes []noteView
+	Adopted     []adminAdoptedView
 }
 
 type adminOverviewView struct {
@@ -494,6 +495,8 @@ func adminFlash(r *http.Request) (flash, errMsg string) {
 		flash = "已退回投稿，筆記維持該使用者的私人筆記。"
 	case "demote":
 		flash = "已將筆記還原給原作者，不再屬於共用知識層。"
+	case "delete_shared":
+		flash = "已從共用知識層刪除此系統／直寫筆記。"
 	}
 	switch r.URL.Query().Get("err") {
 	case "self":
@@ -722,11 +725,15 @@ func (s *Server) handleAdminUserPost(w http.ResponseWriter, r *http.Request, u a
 
 // ───────────────────────── GET /admin/notes ─────────────────────────
 
-// handleAdminNotes 審核使用者投稿到共用知識層的筆記。
+// handleAdminNotes 審核使用者投稿到共用知識層的筆記，並列出系統／直寫與已採納共用筆記。
 func (s *Server) handleAdminNotes(w http.ResponseWriter, r *http.Request, u auth.User, _ string) {
 	props, err := s.db.ListNoteProposals(100)
 	if err != nil {
 		s.logf("投稿清單查詢失敗：%v", err)
+	}
+	shared, err := s.db.ListSystemSharedNotes(200)
+	if err != nil {
+		s.logf("系統共用筆記查詢失敗：%v", err)
 	}
 	adopted, err := s.db.ListAdoptedNotes(30)
 	if err != nil {
@@ -735,9 +742,10 @@ func (s *Server) handleAdminNotes(w http.ResponseWriter, r *http.Request, u auth
 	d := pageData{
 		Title: "共用筆記審核", User: &u, Section: "admin-notes", IsAdmin: true,
 		Admin: &adminConsoleView{
-			Page:      "notes",
-			Proposals: buildAdminProposalViews(props),
-			Adopted:   buildAdminAdoptedViews(adopted),
+			Page:        "notes",
+			Proposals:   buildAdminProposalViews(props),
+			SharedNotes: buildNoteViews(shared),
+			Adopted:     buildAdminAdoptedViews(adopted),
 		},
 	}
 	d.Flash, d.Error = adminFlash(r)
@@ -745,7 +753,7 @@ func (s *Server) handleAdminNotes(w http.ResponseWriter, r *http.Request, u auth
 	s.renderPage(w, r, http.StatusOK, tmplAdminNotes, d)
 }
 
-// handleAdminNotePost 採納／退回投稿，或還原已進共享層的筆記。
+// handleAdminNotePost 採納／退回投稿，還原已採納筆記，或刪除系統／直寫共用筆記。
 func (s *Server) handleAdminNotePost(w http.ResponseWriter, r *http.Request, u auth.User, _ string) {
 	id, err := strconv.Atoi(strings.TrimSpace(r.PathValue("id")))
 	if err != nil || id <= 0 {
@@ -785,6 +793,14 @@ func (s *Server) handleAdminNotePost(w http.ResponseWriter, r *http.Request, u a
 		}
 		audit("note:demote", "#"+strconv.Itoa(id))
 		http.Redirect(w, r, "/admin/notes?ok=demote", http.StatusSeeOther)
+	case "delete":
+		if err := s.db.DeleteSystemSharedNote(id); err != nil {
+			s.logf("刪除系統共用筆記失敗：%v", err)
+			http.Redirect(w, r, "/admin/notes?err=note", http.StatusSeeOther)
+			return
+		}
+		audit("note:delete_shared", "#"+strconv.Itoa(id))
+		http.Redirect(w, r, "/admin/notes?ok=delete_shared", http.StatusSeeOther)
 	default:
 		http.Redirect(w, r, "/admin/notes", http.StatusSeeOther)
 	}

@@ -533,3 +533,36 @@ func (d *DB) ListAdoptedNotes(limit int) ([]AdoptedNote, error) {
 	}
 	return out, rows.Err()
 }
+
+// ListSystemSharedNotes 列出非使用者投稿／發布的系統與直寫共用筆記（user_id=0 且
+// origin_user_id IS NULL，例如 seed-notes 預置或管理員 shared=true 寫入），
+// 供 /admin/notes 檢視與清理。
+func (d *DB) ListSystemSharedNotes(limit int) ([]AgentNote, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 200
+	}
+	rows, err := d.sql.Query(`SELECT `+agentNoteCols+` FROM agent_notes
+		WHERE user_id = 0 AND origin_user_id IS NULL
+		ORDER BY CASE status WHEN 'confirmed' THEN 0 ELSE 1 END, hits DESC, id ASC LIMIT ?`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return scanAgentNotes(rows)
+}
+
+// DeleteSystemSharedNote 刪除一則系統或管理員直寫的共用筆記（user_id=0 且 origin_user_id IS NULL）。
+// 來自使用者的共用筆記應走 DemoteNote 還原，此函式不會誤刪。
+func (d *DB) DeleteSystemSharedNote(id int) error {
+	if id <= 0 {
+		return fmt.Errorf("找不到系統共用筆記 #%d", id)
+	}
+	res, err := d.sql.Exec(`DELETE FROM agent_notes WHERE id = ? AND user_id = 0 AND origin_user_id IS NULL`, id)
+	if err != nil {
+		return err
+	}
+	if rows, _ := res.RowsAffected(); rows == 0 {
+		return fmt.Errorf("找不到系統共用筆記 #%d", id)
+	}
+	return nil
+}
