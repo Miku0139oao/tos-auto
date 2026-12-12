@@ -99,6 +99,8 @@
   // 每輪串流／每次切換對話遞增；舊回合的 finally 與 recovery 只在 epoch
   // 未變時才能改寫共享狀態，避免蓋掉使用者已開始的新回合。
   let turnEpoch = 0;
+  // 使用者是否按了「停止產生」；watchdog 中止不算，recovery 要能分辨。
+  let stopRequested = false;
   let online = $state(true);
   let isComposing = $state(false);
   let copiedMessageId: number | null = $state(null);
@@ -711,6 +713,7 @@
 
   async function streamAsk(text: string, outgoingImages: AskImage[], reuseAnswer?: ChatMessage) {
     sending = true;
+    stopRequested = false;
     const epoch = ++turnEpoch;
     const wasNewConv = pendingNewConversation;
     pendingNewConversation = false;
@@ -747,6 +750,7 @@
 
     abortController = new AbortController();
     const controller = abortController;
+    let activeController = controller;
     // 上一輪助理回覆：取回歷史時用來確認拿到的是「這次的新回覆」而非舊內容。
     let priorLastAssistant = '';
     for (let i = messages.length - 1; i >= 0; i--) {
@@ -847,17 +851,22 @@
         // 避免整段重跑（也省下重複的工具查詢與配額）。
         clearInterval(watchdog); // 別讓 watchdog 覆寫 recovery 狀態或重複 abort
         answer.status = '連線中斷，正在向伺服器確認是否已完成回覆…';
+        // watchdog 中止的是 /api/ask 的 controller；recovery 若沿用會一進場
+        // 就是 aborted。改用新 controller，停止鈕仍能取消它。
+        const recoveryController = new AbortController();
+        activeController = recoveryController;
+        abortController = recoveryController;
         const recovered = await recoverCompletedAnswer(answer, {
           prompt: text,
           priorText: priorLastAssistant,
           knownConvIds,
           epoch,
-          signal: controller.signal
+          signal: recoveryController.signal
         });
         if (recovered) {
           answer.recovered = true;
           answer.retryImages = undefined;
-        } else if (controller.signal.aborted && !watchdogReason) {
+        } else if (stopRequested) {
           // 使用者在 recovery 期間按了停止：不要改跳錯誤卡。
           answer.stopped = true;
           if (!answer.text.trim()) answer.text = '（已停止產生）';
@@ -870,7 +879,7 @@
       answer.status = undefined;
       // 只有還擁有共享串流狀態時才重設：recovery 期間使用者可能已切換
       // 對話或開始新回合，舊回合不能把新回合的 sending／停止鈕清掉。
-      if (abortController === controller) abortController = null;
+      if (abortController === activeController) abortController = null;
       if (streamingMessageId === answer.id) {
         streamingMessageId = null;
         sending = false;
@@ -1106,6 +1115,7 @@
   }
 
   function stopStreaming() {
+    stopRequested = true;
     abortController?.abort();
   }
 
