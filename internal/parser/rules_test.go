@@ -524,3 +524,171 @@ func TestTeamSkillTags(t *testing.T) {
 		t.Errorf("空白 desc 應回傳 nil，得到 %v", tags)
 	}
 }
+
+func TestUserFeedbackMechanicsAndRules(t *testing.T) {
+	// 1) 迷惑符石歸類於移形換影 (illusion)，並由「無視／解除／不受移形換影」應對
+	if got := DetectFamilies("迷惑符石", "", "將水符石偽裝成火符石；無法看透符石的本質"); len(got) == 0 || got[0] != "illusion" {
+		t.Errorf("DetectFamilies(迷惑符石) = %v，預期 illusion", got)
+	}
+	for _, effect := range []string{
+		"解除「移形換影」狀態，同時無視移形換影",
+		"1 回合內不受「移形換影」技能影響",
+		"無視「移形換影」",
+	} {
+		if !tagSet(ActiveSkillRules.Extract(effect))["ignore-shadow-shift"] {
+			t.Errorf("ActiveSkillRules.Extract(%q) 缺少 ignore-shadow-shift", effect)
+		}
+	}
+
+	// 2) 敵方改變 CD (CD1–CD9 / 首次攻擊變為 CD N) vs 玩家技能 CD+N 區分
+	if got := DetectFamilies("CD1", "", "敵人首次攻擊變為 CD 1。"); len(got) == 0 || got[0] != "enemy-cd-change" {
+		t.Errorf("DetectFamilies(CD1) = %v，預期 enemy-cd-change", got)
+	}
+	if got := DetectFamilies("CD9", "", "敵人首次攻擊變為 CD 9。"); len(got) == 0 || got[0] != "enemy-cd-change" {
+		t.Errorf("DetectFamilies(CD9) = %v，預期 enemy-cd-change", got)
+	}
+	if got := DetectFamilies("技能回復", "", "進場⏵CD+5"); len(got) == 0 || got[0] != "cd-increase" {
+		t.Errorf("DetectFamilies(進場 CD+5) = %v，預期 cd-increase", got)
+	}
+	for _, effect := range []string{
+		"使敵人行動 CD + 2",
+		"延遲所有敵人行動 1 回合",
+		"目標行動CD+3",
+	} {
+		if !tagSet(ActiveSkillRules.Extract(effect))["delay"] {
+			t.Errorf("ActiveSkillRules.Extract(%q) 缺少 delay", effect)
+		}
+	}
+
+	// 3) damage-up / hp-up / recovery-up 不應被一般「對敵人…」文字誤排除，仍排除真正負向敵技
+	if !tagSet(ActiveSkillRules.Extract("全隊攻擊力 2.5 倍，對敵人造成火屬性傷害"))["damage-up"] {
+		t.Errorf("含「對敵人」的一般增傷應保留 damage-up")
+	}
+	if !tagSet(LeaderSkillRules.Extract("火屬性攻擊力 6 倍、生命力及回復力 1.5 倍"))["hp-up"] {
+		t.Errorf("火屬性生命力倍率應命中 hp-up")
+	}
+	for _, neg := range []string{
+		"敵人攻擊力減少 50% 2 倍回合",
+		"敵人攻擊力變為 0 並提升防禦 2 倍",
+	} {
+		if tagSet(ActiveSkillRules.Extract(neg))["damage-up"] {
+			t.Errorf("負向句 %q 不應誤命中 damage-up", neg)
+		}
+	}
+
+	// 4) 兼具語法與數字分隔 Add Combo
+	allShare := tagSet(LeaderSkillRules.Extract("所有符石兼具 50% 其他屬性符石效果"))
+	for _, want := range []string{"attr-share-water", "attr-share-fire", "attr-share-earth", "attr-share-light", "attr-share-dark"} {
+		if !allShare[want] {
+			t.Errorf("所有符石兼具應命中 %s，got=%v", want, allShare)
+		}
+	}
+	mutual := tagSet(LeaderSkillRules.Extract("光及暗符石互相兼具效果"))
+	if !mutual["attr-share-light"] || !mutual["attr-share-dark"] {
+		t.Errorf("光暗互相兼具應命中光與暗，got=%v", mutual)
+	}
+	if !tagSet(ActiveSkillRules.Extract("1 回合內，增加 16 連擊 (Combo)"))["add-combo"] {
+		t.Errorf("增加 16 連擊 (Combo) 應命中 add-combo")
+	}
+	if !tagSet(ActiveSkillRules.Extract("1 回合內，增加連擊"))["add-combo"] {
+		t.Errorf("不帶數字的「增加連擊」應命中 add-combo")
+	}
+	if tagSet(ActiveSkillRules.Extract("增加 2 Ex.Combo"))["add-combo"] {
+		t.Errorf("純 Ex.Combo 不應誤命中 add-combo")
+	}
+
+	// 5) 敵方減傷狀態、隊長技失效、啟動盾與裝甲破壞（敵方減防）
+	for _, tc := range []struct {
+		name, effect, want string
+	}{
+		{"3回減傷99%", "• 3 回合內 ⇒ 敵人減少 99% 所受傷害", "enemy-damage-reduction-state"},
+		{"減傷90%", "所有傷害減至 10%", "enemy-damage-reduction-state"},
+		{"100%減傷盾-越攻越弱", "敵人為 100% 減傷狀態", "enemy-damage-reduction-state"},
+		{"隊長技失效", "召喚師不能發動隊長技能", "leader-skill-nullify"},
+		{"啟動盾", "每回合發動主動技能的次數愈多...", "startup-defense-shield"},
+	} {
+		got := DetectFamilies(tc.name, "", tc.effect)
+		found := false
+		for _, s := range got {
+			if s == tc.want {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("DetectFamilies(%q) = %v，缺少 %s", tc.name, got, tc.want)
+		}
+	}
+
+	if !tagSet(ActiveSkillRules.Extract("1 回合內，無視「減傷狀態」"))["ignore-enemy-damage-reduction"] {
+		t.Errorf("無視「減傷狀態」應命中 ignore-enemy-damage-reduction")
+	}
+
+	// 裝甲破壞：掛於敵人身上的減防狀態（enemy-defense-down），不同於無視防禦力（defense-break）
+	armor := tagSet(ActiveSkillRules.Extract("3 回合內，敵人的防禦力減少 75%"))
+	if !armor["enemy-defense-down"] || armor["defense-break"] {
+		t.Errorf("裝甲破壞應只命中 enemy-defense-down：%v", armor)
+	}
+	reviveDef := tagSet(ActiveSkillRules.Extract("II. 將全體敵人的攻擊力\n及防禦力減至 0，持續 1 回合"))
+	if !reviveDef["enemy-defense-down"] {
+		t.Errorf("返魂秘術跨行防禦力減至 0 應命中 enemy-defense-down：%v", reviveDef)
+	}
+	chainDef := tagSet(ActiveSkillRules.Extract("全體敵人的防禦力減少 90%，持續 3 回合；並延遲其行動 1 回合"))
+	if !chainDef["enemy-defense-down"] || !chainDef["delay"] {
+		t.Errorf("一髮千鈞應同時命中 enemy-defense-down 與 delay：%v", chainDef)
+	}
+	igniteCtrl := tagSet(ActiveSkillRules.Extract("點燃敵方全體，使受影響目標無法行動並轉為火屬性；效果期間，敵方全體的防禦力減少 80%"))
+	if !igniteCtrl["enemy-defense-down"] || !igniteCtrl["immobilize"] {
+		t.Errorf("傲視之燄應同時命中 enemy-defense-down 與 immobilize：%v", igniteCtrl)
+	}
+	bypass := tagSet(ActiveSkillRules.Extract("此傷害無視敵人防禦力"))
+	if !bypass["defense-break"] || bypass["enemy-defense-down"] {
+		t.Errorf("無視防禦力應只命中 defense-break：%v", bypass)
+	}
+
+	// 6) 使用者第二輪裁決：無敵／即效永生／障礙／狀態欄／可減傷嗜血狂刀／換皮／斬殺／敵扣血／擴散／種族符石
+	for _, tc := range []struct {
+		name, effect, want string
+	}{
+		{"墨汁噴發", "【墨汁】• 噴發墨汁", "board-obstacle"},
+		{"攻擊傷害無效", "所有攻擊傷害無效 (包括所有技能)", "enemy-invincible"},
+		{"無敵", "• 敵人不會受到任何傷害", "enemy-invincible"},
+		{"無限回復", "敵人每回合會完全回復生命力", "enemy-regen-eternal"},
+		{"即效永生", "• 敵人每回合及每次受到非致命傷害 ⇒ 完全回復生命力", "enemy-regen-eternal"},
+		{"左方附加⏵【光精靈守護狀態】", "施加光精靈守護狀態", "status-slot-occupy"},
+		{"25~30步數盾", "• 於 25-30 步數結束轉珠 ⇒ 才會對敵人造成傷害", "step-limit"},
+		{"嗜血狂刀180%", "扣除召喚師 180% 生命力 (受減傷或增傷效果影響)", "reducible-hp-drain"},
+		{"食物盾-【飯團】", "食材累積盾", "accumulated-rune-barrier"},
+		{"每回⏵心附機械族符石", "每回合將心符石添加為機械族符石", "rune-conversion"},
+		{"進場⏵全版引爆掉心", "入場時引爆所有符石 ⇒ 掉落心符石", "siege"},
+	} {
+		got := DetectFamilies(tc.name, "", tc.effect)
+		found := false
+		for _, s := range got {
+			if s == tc.want {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("DetectFamilies(%q) = %v，缺少 %s", tc.name, got, tc.want)
+		}
+	}
+
+	if !tagSet(ActiveSkillRules.Extract("敵方生命力 20% 以下時，即殺"))["execute"] {
+		t.Errorf("即殺應命中 execute")
+	}
+	if !tagSet(ActiveSkillRules.Extract("消秏敵方現有 30% 生命力"))["enemy-hp-drain"] {
+		t.Errorf("敵方百分比扣血（含異體「消秏」）應命中 enemy-hp-drain")
+	}
+	if tagSet(ActiveSkillRules.Extract("消耗自身現有 50% 生命力"))["enemy-hp-drain"] {
+		t.Errorf("消耗自身生命力不應誤中 enemy-hp-drain")
+	}
+	if !tagSet(ActiveSkillRules.Extract("3 回合內，敵方所受傷害的 50% 分別擴散到其他敵人身上"))["enemy-vulnerability"] {
+		t.Errorf("傷害擴散應命中 enemy-vulnerability")
+	}
+	if !tagSet(ActiveSkillRules.Extract("水符石添加為機械族符石"))["race-rune-convert"] {
+		t.Errorf("機械配置應命中 race-rune-convert")
+	}
+	if !tagSet(ActiveSkillRules.Extract("1 回合內 I. 敵方互相或自我進行 1 次攻擊 II. 效果期間，敵人防禦力變 0"))["enemy-defense-down"] {
+		t.Errorf("敵人防禦力變 0 應命中 enemy-defense-down")
+	}
+}

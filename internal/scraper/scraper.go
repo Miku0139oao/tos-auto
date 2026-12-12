@@ -146,6 +146,11 @@ func (s *Scraper) runFull(ctx context.Context) error {
 			fail(err)
 		}
 		enemies = preferESTemplates(enemies)
+		if extra, err := s.fetchFeatureSceneSkills(ctx, enemies); err == nil && len(extra) > 0 {
+			enemies = append(enemies, extra...)
+		} else if err != nil {
+			s.logf("場景技（Template:特性）補強略過：%v", err)
+		}
 	}
 	if s.opts.want("stages") {
 		titles, err := s.discoverStageTitles(ctx)
@@ -237,6 +242,10 @@ func (s *Scraper) runFull(ctx context.Context) error {
 // ───────────────────────── 增量更新 ─────────────────────────
 
 func (s *Scraper) runIncremental(ctx context.Context) error {
+	// 僅補抓場景技（--only scene）時不必列舉整週變更，直接讀取既有敵技索引並抓 Template:特性
+	if len(s.opts.Only) == 1 && s.opts.Only["scene"] {
+		return s.runSceneSkillsOnly(ctx)
+	}
 	since := time.Now().AddDate(0, 0, -s.opts.Days)
 	s.logf("=== 增量更新（%s 之後的變更）===", since.Format("2006-01-02"))
 
@@ -336,6 +345,11 @@ func (s *Scraper) runIncremental(ctx context.Context) error {
 			return err
 		}
 		enemies = preferESTemplates(enemies)
+		if extra, err := s.fetchFeatureSceneSkills(ctx, enemies); err == nil && len(extra) > 0 {
+			enemies = append(enemies, extra...)
+		} else if err != nil {
+			s.logf("場景技（Template:特性）補強略過：%v", err)
+		}
 	}
 
 	// 技能標籤
@@ -626,6 +640,96 @@ func (s *Scraper) fetchEnemies(ctx context.Context, titles []string) ([]model.Sk
 	return enemies, nil
 }
 
+// fetchFeatureSceneSkills 抓取 Template:特性 中的內嵌場景技能與 WS 轉指別名，
+// 補齊未單獨建立 Template:WS* 頁面的場地／場景技能。
+func (s *Scraper) fetchFeatureSceneSkills(ctx context.Context, existingEnemies []model.Skill) ([]model.Skill, error) {
+	pages, err := s.client.GetPagesContent(ctx, []string{"Template:特性"})
+	if err != nil {
+		return nil, fmt.Errorf("抓取 Template:特性: %w", err)
+	}
+	pc, ok := pages["Template:特性"]
+	if !ok || pc.Missing {
+		return nil, fmt.Errorf("Template:特性 不存在")
+	}
+	inlines, remaps, err := wiki.ParseFeatureSceneSkills(pc)
+	if err != nil {
+		return nil, err
+	}
+	byID := make(map[string]model.Skill, len(existingEnemies)*2)
+	for _, e := range existingEnemies {
+		if e.SrcID != "" {
+			byID[e.SrcID] = e
+		}
+		if strings.HasPrefix(e.WikiPage, "Template:WS") {
+			byID[strings.TrimPrefix(e.WikiPage, "Template:WS")] = e
+		}
+	}
+	var out []model.Skill
+	for _, sk := range inlines {
+		if _, exists := byID[sk.SrcID]; exists {
+			continue
+		}
+		byID[sk.SrcID] = sk
+		out = append(out, sk)
+	}
+	for fromID, toID := range remaps {
+		if _, exists := byID[fromID]; exists {
+			continue
+		}
+		if target, ok := byID[toID]; ok {
+			alias := target
+			alias.ID = 0
+			alias.SrcID = fromID
+			alias.Family = "場景技能/" + fromID
+			alias.WikiPage = "Template:特性#" + fromID
+			alias.UpdatedAt = pc.Timestamp
+			out = append(out, alias)
+			byID[fromID] = alias
+		}
+	}
+	s.logf("場景技（Template:特性）：補齊 %d 個未獨立建頁的場景技能（轉指 %d 個）", len(out), len(remaps))
+	return out, nil
+}
+
+func (s *Scraper) runSceneSkillsOnly(ctx context.Context) error {
+	s.logf("=== 補抓場景技能（Template:特性）===")
+	rows, err := s.db.SQL().Query(`SELECT id, name, kind, subtype, effect, detail, family, src_id, wiki_page FROM skills WHERE kind = 'enemy'`)
+	if err != nil {
+		return err
+	}
+	var existing []model.Skill
+	for rows.Next() {
+		var sk model.Skill
+		if err := rows.Scan(&sk.ID, &sk.Name, &sk.Kind, &sk.Subtype, &sk.Effect, &sk.Detail, &sk.Family, &sk.SrcID, &sk.WikiPage); err != nil {
+			rows.Close()
+			return err
+		}
+		existing = append(existing, sk)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+
+	extra, err := s.fetchFeatureSceneSkills(ctx, existing)
+	if err != nil {
+		return err
+	}
+	for i := range extra {
+		extra[i].Tags = enemySkillTags(&extra[i])
+	}
+	if err := s.db.UpsertTags(parser.Taxonomy); err != nil {
+		return err
+	}
+	if err := s.persistSkills(ctx, extra); err != nil {
+		return err
+	}
+	s.ensureFamilyTags(extra)
+	s.result = Result{Enemies: len(extra)}
+	s.report()
+	return nil
+}
+
 func (s *Scraper) fetchStages(ctx context.Context, titles []string) ([]model.Stage, error) {
 	titles = applyLimit(titles, s.opts.Limit)
 	pages, err := s.client.GetPagesContent(ctx, titles)
@@ -680,21 +784,33 @@ func classifyPage(pc wiki.PageContent) string {
 
 // ───────────────────────── 標籤 ─────────────────────────
 
-// skillTags 依技能類型套用對應規則。
+// skillTags 依技能類型套用對應規則與人工標記覆寫。
 func skillTags(s *model.Skill) []string {
+	var tags []string
 	switch s.Kind {
 	case "leader":
-		return parser.LeaderSkillRules.Extract(s.Effect)
+		tags = parser.LeaderSkillRules.Extract(s.Effect)
 	default: // active / combo / refine
-		return parser.ActiveSkillRules.Extract(s.Effect)
+		tags = parser.ActiveSkillRules.Extract(s.Effect)
 	}
+	merged, _, has := parser.ApplyManualSkillTags(s.Kind, s.SrcID, s.Name, tags)
+	if has {
+		return merged
+	}
+	return tags
 }
 
-// enemySkillTags 為敵技產生標籤：家族 slug（name>link>effect 判定）＋跨家族機制旗標。
+// enemySkillTags 為敵技產生標籤：家族 slug（name>link>effect 判定）＋跨家族機制旗標＋人工覆寫。
 func enemySkillTags(s *model.Skill) []string {
 	tags := parser.DetectFamilies(s.Name, s.Family, s.Effect+"\n"+s.Detail)
 	for _, t := range parser.EnemySkillRules.Extract(s.Name + "\n" + s.Effect + "\n" + s.Detail) {
 		tags = appendUniqueStr(tags, t)
+	}
+	if merged, famOverride, has := parser.ApplyManualSkillTags(s.Kind, s.SrcID, s.Name, tags); has {
+		tags = merged
+		if famOverride != "" {
+			s.Family = famOverride
+		}
 	}
 	// 未策展的維基家族（link= 中文家族頁）保留原名，讓 ensureFamilyTags 建立標籤列
 	if fam := strings.TrimSpace(s.Family); fam != "" && !strings.ContainsAny(fam, "/{}") &&
@@ -704,7 +820,7 @@ func enemySkillTags(s *model.Skill) []string {
 	return tags
 }
 
-// computeCardTags 由技能文字映射與昇華文字合成卡片標籤（主動/隊長分開套規則）。
+// computeCardTags 由技能文字映射與昇華文字合成卡片標籤（主動/隊長分開套規則，並合併人工標註）。
 func computeCardTags(c *model.Card, skillText map[string]string) []string {
 	var activeTexts, leaderTexts []string
 	if t := skillText[c.ActiveSkill]; t != "" {
@@ -721,7 +837,7 @@ func computeCardTags(c *model.Card, skillText map[string]string) []string {
 	for _, t := range parser.LeaderSkillRules.Extract(strings.Join(leaderTexts, "\n")) {
 		tags = appendUniqueStr(tags, t)
 	}
-	return tags
+	return parser.ApplyCardManualTags(c.ActiveSkill, c.ActiveSkill2, c.LeaderSkill, tags)
 }
 
 // computeCardTagsDB 以資料庫中的技能內容合成卡片標籤（增量更新用）。
@@ -747,7 +863,7 @@ func (s *Scraper) computeCardTagsDB(c *model.Card) []string {
 	for _, t := range parser.LeaderSkillRules.Extract(strings.Join(leaderTexts, "\n")) {
 		tags = appendUniqueStr(tags, t)
 	}
-	return tags
+	return parser.ApplyCardManualTags(c.ActiveSkill, c.ActiveSkill2, c.LeaderSkill, tags)
 }
 
 func refineEffects(refineJSON string) []string {

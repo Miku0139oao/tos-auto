@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/Miku0139oao/tos-auto/internal/model"
 	"github.com/Miku0139oao/tos-auto/internal/parser"
@@ -21,7 +22,9 @@ var (
 	reNoteES     = regexp.MustCompile(`\{\{\s*ES\s*\|?\s*(\d+)`)
 	reAttrCode   = regexp.MustCompile(`\{\{[Aa]\|([^}|]+)\}\}`)
 	// 關卡數據注釋中的裸 ES10xxx 形標記（如「R1-R3 ES10964」）。
-	reBareESID = regexp.MustCompile(`\bES\s*(\d{3,6})\b`)
+	reBareESID     = regexp.MustCompile(`\bES\s*(\d{3,6})\b`)
+	reFeatureEntry = regexp.MustCompile(`^\s*\|(\d+)\s*=\s*(.*)$`)
+	reFeatureWSRef = regexp.MustCompile(`^\{\{\s*WS(\d+)(?:\|[^}]*)?\}\}$`)
 )
 
 // stageAnnotation 是單一子關卡的關卡層級注記（{{關卡數據注釋}}／場景技能標記）。
@@ -336,6 +339,101 @@ func ParseEnemySkill(pc PageContent) (*model.Skill, error) {
 	}
 	s.Raw = rawParamsJSON(tp)
 	return s, nil
+}
+
+// ParseFeatureSceneSkills 解析 Template:特性 中的 |技能={{#switch:…}} 區塊，
+// 抽取出未另建 Template:WS* 頁面的內嵌場景技能，並記錄轉指映射（如 10537 → 10550）。
+func ParseFeatureSceneSkills(pc PageContent) (skills []model.Skill, remaps map[string]string, err error) {
+	text := StripComments(StripNoInclude(pc.Wikitext))
+	idx := strings.Index(text, "|技能=")
+	if idx < 0 {
+		return nil, nil, fmt.Errorf("頁面 %s 找不到 |技能= 區塊", pc.Title)
+	}
+	sub := text[idx+len("|技能="):]
+	sw := strings.Index(sub, "{{#switch:")
+	if sw < 0 {
+		return nil, nil, fmt.Errorf("頁面 %s |技能= 內找不到 {{#switch:", pc.Title)
+	}
+	// 以單層大括號深度定位 {{#switch:...}} 的結尾（容納 |#default={{ {{{2|}}}}} 等分支）
+	depth := 0
+	end := len(sub)
+	for i := sw; i < len(sub); i++ {
+		switch sub[i] {
+		case '{':
+			depth++
+		case '}':
+			depth--
+			if depth == 0 {
+				end = i + 1
+				i = len(sub) // break
+			}
+		}
+	}
+	block := sub[sw:end]
+	remaps = map[string]string{}
+	for _, rawLine := range strings.Split(block, "\n") {
+		m := reFeatureEntry.FindStringSubmatch(rawLine)
+		if m == nil {
+			continue
+		}
+		id := strings.TrimSpace(m[1])
+		val := strings.TrimSpace(m[2])
+		if val == "" {
+			continue
+		}
+		if ws := reFeatureWSRef.FindStringSubmatch(val); ws != nil {
+			if ws[1] != id {
+				remaps[id] = ws[1]
+			}
+			continue
+		}
+		eff := parser.NormalizeWikiText(val)
+		if eff == "" {
+			continue
+		}
+		rawBytes, _ := json.Marshal(map[string]string{
+			"source":   pc.Title,
+			"scene_id": id,
+		})
+		skills = append(skills, model.Skill{
+			Name:      summarizeSceneSkillName(id, eff),
+			Kind:      "enemy",
+			Effect:    eff,
+			Family:    "場景技能/" + id,
+			SrcID:     id,
+			WikiPage:  pc.Title + "#" + id,
+			Raw:       string(rawBytes),
+			UpdatedAt: pc.Timestamp,
+		})
+	}
+	return skills, remaps, nil
+}
+
+func summarizeSceneSkillName(id, eff string) string {
+	line := eff
+	if i := strings.IndexByte(line, '\n'); i >= 0 {
+		line = line[:i]
+	}
+	line = strings.TrimSpace(strings.TrimLeft(line, "•·▶▷⇒ "))
+	if line == "" {
+		return "場景技能 " + id
+	}
+	if utf8.RuneCountInString(line) <= 32 {
+		return line
+	}
+	for _, sep := range []string{"。", "；", "：", "，"} {
+		if idx := strings.Index(line, sep); idx > 0 {
+			head := strings.TrimSpace(line[:idx])
+			if n := utf8.RuneCountInString(head); n >= 4 && n <= 32 {
+				return head
+			}
+		}
+	}
+	runes := []rune(line)
+	if len(runes) > 31 {
+		return string(runes[:31]) + "…"
+	}
+	return line
 }
 
 // ───────────────────────── 關卡 ─────────────────────────

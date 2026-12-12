@@ -270,6 +270,19 @@ func ruleMatch(rule TagRule, text, expanded string) bool {
 //	額外增加 30 個 Ex. Combo
 //	連擊 (Ex. Combo) 數目增加 3
 var reExComboAdd = regexp.MustCompile(`增加[^，。；;\n◆▍▶]{0,12}?Ex\.Combo|Ex\.Combo[^，。；;\n◆▍▶]{0,12}?增加`)
+var reComboAdd = regexp.MustCompile(`(?:增加|額外增加|提升)(?:\d+個?)?(?:連擊|Combo)|Combo數(?:目)?增加`)
+var reEnemyDefDown = regexp.MustCompile(`(?:敵人|敵方|敵方全體|全體敵人|受影響目標)[^。；;◆▍▶]{0,28}?防禦力(?:減少|降低|減至0|變0)`)
+var reEnemyHPDrain = regexp.MustCompile(`(?:消耗|消秏)(?:敵方|敵人)[^。；;\n◆▍▶]{0,16}?生命力`)
+var reRaceRuneConvert = regexp.MustCompile(`(?:轉化為|轉換為|添加為|產生|掉落|變成)[^。；;\n◆▍▶]{0,18}?(?:(?:神族|魔族|人類|人族|獸類|龍類|妖精類|妖族|機械族|種族)(?:強化)?符石|種族符石)|(?:人族|神族|魔族|機械族|妖族|龍類|獸類|妖精類|種族)(?:強化)?符石代替`)
+
+func attrShareRule(slug, zh string) TagRule {
+	return TagRule{
+		Tag: slug,
+		Re: regexp.MustCompile(
+			zh + `符石兼具|(?:所有|其他)(?:屬性)?符石兼具[^，。；;\n]{0,14}(?:所有屬性|其他屬性|` + zh + `)` +
+				`|(?:` + zh + `[^，。；;\n]{0,6}互相兼具|互相兼具[^，。；;\n]{0,6}` + zh + `)`),
+	}
+}
 
 // reBlessingRuneAdd 比對「添加為／附加為／轉化為／掉落…加護符石」的製造敘述。
 // 只認製造動詞，讓「場上每新增 1 粒加護符石」「場上有加護符石」「增加護盾」等
@@ -283,11 +296,13 @@ var reIgnoreHolyFruit = regexp.MustCompile(`無視[^，。；;\n]{0,20}(?:不朽
 
 var ruleOffense = []TagRule{
 	{Tag: "direct-damage", Any: []string{"砲擊", "直接造成", "無屬性傷害", "對敵人造成", "對敵方造成", "對全體敵人造成", "造成所有敵"}},
+	{Tag: "execute", Any: []string{"即殺"}},
+	{Tag: "enemy-hp-drain", Re: reEnemyHPDrain},
 	{Tag: "defense-break", Any: []string{"無視防禦力", "無視敵人防禦", "無視敵方防禦", "無視防禦"}},
-	{Tag: "damage-up", All: []string{"攻擊力"}, Any: []string{"倍", "提升"}, Not: []string{"敵人", "攻擊力減少", "攻擊力下降", "攻擊力越低", "攻擊力歸零"}},
+	{Tag: "damage-up", All: []string{"攻擊力"}, Any: []string{"倍", "提升"}, Not: []string{"敵人攻擊力", "敵人的攻擊力", "敵方攻擊力", "攻擊力減少", "攻擊力下降", "攻擊力越低", "攻擊力歸零"}},
 	{Tag: "king-fist", All: []string{"自身攻擊力"}, Any: []string{"倍"}},
-	{Tag: "hp-up", All: []string{"生命力"}, Any: []string{"倍", "提升"}, Not: []string{"敵人", "生命力減少", "生命力下降", "生命力扣除", "生命力減至"}},
-	{Tag: "recovery-up", All: []string{"回復力"}, Any: []string{"倍", "提升"}, Not: []string{"敵人", "回復力變0", "回復力歸零", "回復力減少", "回復力下降"}},
+	{Tag: "hp-up", All: []string{"生命力"}, Any: []string{"倍", "提升"}, Not: []string{"敵人生命力", "敵人的生命力", "敵方生命力", "生命力減少", "生命力下降", "生命力扣除", "生命力減至"}},
+	{Tag: "recovery-up", All: []string{"回復力"}, Any: []string{"倍", "提升"}, Not: []string{"敵人回復力", "敵人的回復力", "敵方回復力", "回復力變0", "回復力歸零", "回復力減少", "回復力下降"}},
 	{Tag: "damage-reduction", Any: []string{"所受傷害減少", "受到傷害減少", "減少所受傷害", "受到的傷害減少", "所受傷害降低"}},
 	{Tag: "hard-reduction", Any: []string{"所受傷害減至0", "受到的傷害減至0", "傷害無效"}},
 	{Tag: "enemy-skill-dmg-zero", Any: []string{"敵技減傷至0"}},
@@ -299,7 +314,7 @@ var ruleOffense = []TagRule{
 	{Tag: "counterattack", Any: []string{"反擊"}, Not: []string{"防反擊", "反擊傷害"}},
 	{Tag: "counter-relation-change", Any: []string{"無視屬性相剋", "屬性相剋無效", "無視相剋"}},
 	{Tag: "attack-convert-attribute", Any: []string{"攻擊轉化為", "攻擊屬性轉為"}},
-	{Tag: "enemy-vulnerability", Any: []string{"敵人所受傷害", "敵人受到傷害增加", "敵人受到的傷害增加", "敵人受到的傷害提升", "目標受到的傷害"}},
+	{Tag: "enemy-vulnerability", Any: []string{"敵人所受傷害", "敵人受到傷害增加", "敵人受到的傷害增加", "敵人受到的傷害提升", "目標受到的傷害", "擴散到其他敵人", "擴散至其他敵人"}},
 	{Tag: "combo-damage-up", Any: []string{"連擊(Combo)時攻擊力", "連擊時攻擊力", "Combo時攻擊力"}},
 	{Tag: "combo-recovery-up", Any: []string{"連擊(Combo)時回復力", "Combo時回復力"}},
 	{Tag: "extra-hit-water", All: []string{"追打"}, Any: []string{"水屬性"}},
@@ -322,9 +337,9 @@ var ruleOffense = []TagRule{
 	{Tag: "enemy-electrify", Any: []string{"電擊敵方", "電擊敵人"}},
 	{Tag: "parasite", Any: []string{"寄生"}},
 	{Tag: "poison-enemy", Any: []string{"使敵人中毒", "敵人中毒", "令敵人中毒", "敵方全體中毒", "敵全體中毒"}},
-	{Tag: "delay", Any: []string{"延遲敵方", "使敵人延遲", "延遲所有敵人", "延遲敵人"}},
-	{Tag: "immobilize", Any: []string{"使敵人無法行動", "敵人無法行動"}},
-	{Tag: "charm-enemy", Any: []string{"魅惑"}},
+	{Tag: "delay", Any: []string{"延遲敵方", "使敵人延遲", "延遲所有敵人", "延遲敵人", "延遲其行動", "延遲目標行動", "敵人行動CD+", "敵方行動CD+", "目標行動CD+", "行動CD+"}},
+	{Tag: "immobilize", Any: []string{"使敵人無法行動", "敵人無法行動", "使受影響目標無法行動", "受影響目標無法行動", "敵方無法行動"}},
+	{Tag: "charm-enemy", Any: []string{"魅惑", "敵方互相或自我進行"}},
 	{Tag: "stun-enemy", Any: []string{"暈擊"}},
 	{Tag: "nether-control", Any: []string{"冥控"}},
 	{Tag: "sleep-enemy", All: []string{"敵人"}, Any: []string{"睡眠"}},
@@ -333,6 +348,7 @@ var ruleOffense = []TagRule{
 	{Tag: "storm-bind", Any: []string{"暴風牽制"}},
 	{Tag: "bleed", Any: []string{"刀傷"}},
 	{Tag: "enemy-attack-down", Any: []string{"敵人攻擊力減少", "敵人攻擊力降低", "降低敵人攻擊力"}},
+	{Tag: "enemy-defense-down", Re: reEnemyDefDown},
 	{Tag: "crit-status", Any: []string{"暴擊"}},
 	{Tag: "excited-status", Any: []string{"亢奮狀態", "亢奮"}},
 }
@@ -341,6 +357,7 @@ var ruleOffense = []TagRule{
 
 var ruleBoard = []TagRule{
 	{Tag: "rune-convert", All: []string{"符石"}, Any: []string{"轉化為", "轉換為", "變成"}},
+	{Tag: "race-rune-convert", Re: reRaceRuneConvert},
 	{Tag: "rune-enhance", Any: []string{"強化符石", "符石強化", "添加為強化"}},
 	{Tag: "blessing-rune-create", Re: reBlessingRuneAdd},
 	{Tag: "board-five-attr-heart", Any: []string{"五屬及心", "五屬性及心", "水火木光暗及心"}},
@@ -353,12 +370,12 @@ var ruleBoard = []TagRule{
 	{Tag: "move-time-reduce", All: []string{"移動符石時間"}, Any: []string{"減少"}},
 	{Tag: "explode", Any: []string{"引爆"}},
 	{Tag: "rune-remove", Any: []string{"移除符石", "將符石移除", "移除所有符石"}},
-	{Tag: "attr-share-water", Any: []string{"水符石兼具"}},
-	{Tag: "attr-share-fire", Any: []string{"火符石兼具"}},
-	{Tag: "attr-share-earth", Any: []string{"木符石兼具"}},
-	{Tag: "attr-share-light", Any: []string{"光符石兼具"}},
-	{Tag: "attr-share-dark", Any: []string{"暗符石兼具"}},
-	{Tag: "attr-share-heart", Any: []string{"心符石兼具"}},
+	attrShareRule("attr-share-water", "水"),
+	attrShareRule("attr-share-fire", "火"),
+	attrShareRule("attr-share-earth", "木"),
+	attrShareRule("attr-share-light", "光"),
+	attrShareRule("attr-share-dark", "暗"),
+	attrShareRule("attr-share-heart", "心"),
 	{Tag: "dissolve-two", Any: []string{"2粒相連", "兩粒相連"}},
 	{Tag: "dissolve-three", Any: []string{"3粒相連", "三粒相連"}},
 	{Tag: "dissolve-four", Any: []string{"4粒相連", "四粒相連"}},
@@ -370,7 +387,7 @@ var ruleBoard = []TagRule{
 // ── Combat/Combo 節奏 ──
 
 var ruleTempo = []TagRule{
-	{Tag: "add-combo", Any: []string{"增加連擊", "增加Combo", "提升Combo", "Combo數增加"}, Not: []string{"Ex"}},
+	{Tag: "add-combo", Re: reComboAdd, Not: []string{"Ex"}},
 	{Tag: "add-ex-combo", Any: []string{"增加Ex.Combo", "增加ExCombo", "Ex.Combo數目增加", "Ex.Combo數目額外增加"}, Re: reExComboAdd},
 	{Tag: "cd-reduce", Any: []string{"CD減少", "CD降低", "減少CD", "技能CD減少", "冷卻時間減少"}},
 	{Tag: "ep-recover", Any: []string{"EP增加", "EP回復", "回復EP", "EP提升"}},
@@ -442,7 +459,7 @@ var ruleIgnore = []TagRule{
 	{Tag: "ignore-time-shrink-terrain", Any: []string{"無視縮時地型"}},
 	{Tag: "ignore-character-rune-terrain", Any: []string{"無視角色符石地型"}},
 	{Tag: "ignore-defense-terrain", Any: []string{"無視防禦地型"}},
-	{Tag: "ignore-enemy-damage-reduction", Any: []string{"無視敵身減傷", "無視敵人減傷", "無視敵方減傷", "無視敵人的減傷"}},
+	{Tag: "ignore-enemy-damage-reduction", Any: []string{"無視敵身減傷", "無視敵人減傷", "無視敵方減傷", "無視敵人的減傷", "無視減傷狀態", "無視敵人減傷狀態", "無視敵方減傷狀態"}},
 	{Tag: "ignore-damage-reduction-resistance", Any: []string{"無視減傷抗性", "指定減傷抗性敵技"}},
 	{Tag: "ignore-skill-hp-cost", Any: []string{"無視開技扣血", "開技消耗代價"}},
 	{Tag: "ignore-ability-point-cost", Any: []string{"無視能力點消耗"}},
@@ -450,7 +467,7 @@ var ruleIgnore = []TagRule{
 	{Tag: "ignore-holy-fruit", Re: reIgnoreHolyFruit},
 	{Tag: "ignore-traffic-light", Any: []string{"無視紅綠燈"}},
 	{Tag: "ignore-step-limit", Any: []string{"無視步數限制"}},
-	{Tag: "ignore-shadow-shift", Any: []string{"無視移形換影"}},
+	{Tag: "ignore-shadow-shift", Any: []string{"無視移形換影", "解除移形換影", "不受移形換影"}},
 	{Tag: "ignore-percent-shield", Any: []string{"無視%數盾", "無視%盾", "無視％數盾", "%防禦盾", "％防禦盾"}},
 	{Tag: "ignore-start-end", Any: []string{"無視起結有序", "起結有序"}},
 	{Tag: "ignore-multiplier-and-enemy-skill", Any: []string{"無視加乘及敵人技能"}},

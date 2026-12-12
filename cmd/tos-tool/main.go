@@ -45,6 +45,8 @@ func main() {
 		err = cmdTags(args)
 	case "retag":
 		err = cmdRetag(args)
+	case "tag-ui":
+		err = cmdTagUI(args)
 	case "seed-notes":
 		err = cmdSeedNotes(args)
 	case "counters":
@@ -111,6 +113,7 @@ func usage() {
   tag <名稱|slug>        標籤詳情（定義、解盾對策、持有卡片/技能）
   tags                   標籤清單（--kind card|enemy|leader|team）
   retag                  依最新規則離線重算 tags／skill_tags／card_tags／FTS（--dry-run、--json）
+  tag-ui                 啟動本機互動式網頁工作台手動標記技能（--addr 127.0.0.1:18787、--open）
   seed-notes             冪等寫入共用記憶庫預設高價值戰術筆記（user_id=0）
   counters <敵技關鍵字>  解盾對照查詢（敵技家族 → 可用卡片標籤與策略）
   stats                  資料庫統計與資料新鮮度

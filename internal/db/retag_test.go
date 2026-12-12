@@ -1,10 +1,12 @@
 package db
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/Miku0139oao/tos-auto/internal/model"
+	"github.com/Miku0139oao/tos-auto/internal/parser"
 )
 
 func TestRetagAllUpdatesSkillCardTeamTagsAndFTS(t *testing.T) {
@@ -122,5 +124,50 @@ func TestRetagAllUpdatesSkillCardTeamTagsAndFTS(t *testing.T) {
 	}
 	if len(enemyTags) != 1 || enemyTags[0].Slug != "stealth" {
 		t.Errorf("同名舊 wiki 標籤應被清除，enemy 只留 stealth：%#v", enemyTags)
+	}
+}
+
+func TestRetagPreservesManualTagsAndPropagatesToCards(t *testing.T) {
+	d := testDB(t)
+	tmpFile := filepath.Join(t.TempDir(), "manual.json")
+	t.Cleanup(func() {
+		_ = parser.LoadManualTagsFile(filepath.Join(t.TempDir(), "empty.json"))
+	})
+
+	if err := d.UpsertSkills([]model.Skill{
+		{Name: "特殊舊主動", Kind: "active", Effect: "完全不對任何正則的自訂特殊效果"},
+		{Name: "長尾場地技", Kind: "enemy", SrcID: "10099", Effect: "場上出現無標記機制"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.UpsertCards([]model.Card{
+		{ID: 6001, Name: "手標測試卡", Attr: "木", Race: "獸類", Star: 6, ActiveSkill: "特殊舊主動"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := parser.SaveManualEntriesFile(tmpFile, []parser.ManualSkillEntry{
+		{Kind: "active", Name: "特殊舊主動", AddTags: []string{"cd-reduce"}},
+		{Kind: "enemy", SrcID: "10099", Name: "長尾場地技", AddTags: []string{"fog-remove"}, Family: "迷霧場地"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := d.RetagAll(RetagOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	c, _, err := d.GetCard("6001")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.Tags) != 1 || c.Tags[0] != "cd-reduce" {
+		t.Fatalf("RetagAll 應將手動主動技標籤同步至卡片，得到 %v", c.Tags)
+	}
+	esk, err := d.GetSkill("長尾場地技", "enemy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if esk.Family != "迷霧場地" || len(esk.Tags) == 0 {
+		t.Fatalf("RetagAll 應保留敵技手動標籤與家族：%#v", esk)
 	}
 }

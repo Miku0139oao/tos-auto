@@ -728,3 +728,35 @@ func TestParseCardInvalid(t *testing.T) {
 	}
 	_ = model.Card{} // 保持 model 匯入
 }
+
+func TestParseFeatureSceneSkills(t *testing.T) {
+	raw := `{{{{{1|}}}
+|#switch:{{{1|}}}
+|迷霧=其他說明
+|技能='''「場景技能」'''：<font color=yellow>{{#switch:{{{2|}}}
+  |#default={{ {{{2|}}}}}
+  |10007=每回合隨機霧化 1 個位置
+  |10097=
+  |10401={{WS10401}}
+  |10537={{WS10550}}
+  |10659=• 若移動符石前<br>  隊伍生命力為 <80%<br>⇒ 全隊攻擊力變 0
+}}</font>
+|枯藤=不應被當成場景技
+}}`
+	skills, remaps, err := ParseFeatureSceneSkills(page("Template:特性", raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(skills) != 2 {
+		t.Fatalf("ParseFeatureSceneSkills 筆數 = %d，want 2 (%+v)", len(skills), skills)
+	}
+	if skills[0].SrcID != "10007" || skills[0].WikiPage != "Template:特性#10007" || skills[0].Name != "每回合隨機霧化 1 個位置" {
+		t.Errorf("10007 解析異常：%+v", skills[0])
+	}
+	if skills[1].SrcID != "10659" || !strings.Contains(skills[1].Effect, "<80%") {
+		t.Errorf("10659 不應遺失 <80%%：%+v", skills[1])
+	}
+	if remaps["10537"] != "10550" || len(remaps) != 1 {
+		t.Errorf("remaps = %v，want map[10537:10550]", remaps)
+	}
+}

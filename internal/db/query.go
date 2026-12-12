@@ -1138,11 +1138,12 @@ func (d *DB) Stats() (map[string]any, error) {
 		// 先關閉結果集：後續 count 查詢需要同一個連線（MaxOpenConns(1)）
 		mrows.Close()
 	}
-	enemyTotal := count(`SELECT COUNT(*) FROM skills WHERE kind = 'enemy'`)
+	const tacticalEnemyCond = `kind = 'enemy' AND wiki_page NOT LIKE 'Template:WS%' AND wiki_page NOT LIKE 'Template:特性#%' AND family NOT LIKE '場景技能/%' AND name NOT LIKE '掉落【%' AND name != '沒有技能'`
+	enemyTotal := count(`SELECT COUNT(*) FROM skills WHERE ` + tacticalEnemyCond)
 	enemyTagged := count(`SELECT COUNT(DISTINCT s.id) FROM skills s
 		JOIN skill_tags st ON st.skill_id = s.id
 		JOIN tags t ON t.slug = st.tag AND t.kind = 'enemy'
-		WHERE s.kind = 'enemy'`)
+		WHERE s.` + strings.ReplaceAll(tacticalEnemyCond, " AND ", " AND s."))
 	coverage := map[string]any{"tagged": enemyTagged, "total": enemyTotal}
 	if enemyTotal > 0 {
 		coverage["pct"] = float64(enemyTagged) * 100 / float64(enemyTotal)

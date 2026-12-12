@@ -174,6 +174,22 @@ func TestEquivalentCardMapAndSceneSkills(t *testing.T) {
 	if sc["10969"] == nil || sc["10969"].Name != "心動臨界" {
 		t.Errorf("SceneSkillsByIDs 未去除 HTML/引號：%#v", sc["10969"])
 	}
+	if err := d.UpsertSkills([]model.Skill{
+		{Name: "火精靈守護狀態", Kind: "enemy", SrcID: "10879", WikiPage: "Template:WS10876", Effect: "火精靈守護"},
+		{Name: "每回合隨機霧化 1 個位置", Kind: "enemy", SrcID: "10007", WikiPage: "Template:特性#10007", Effect: "每回合隨機霧化 1 個位置"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	sc2, err := d.SceneSkillsByIDs([]string{"10876", "10007"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sc2["10876"] == nil || sc2["10876"].Name != "火精靈守護狀態" {
+		t.Errorf("SceneSkillsByIDs 未相容 Template:WS10876 編號差異：%#v", sc2["10876"])
+	}
+	if sc2["10007"] == nil || sc2["10007"].Effect != "每回合隨機霧化 1 個位置" {
+		t.Errorf("SceneSkillsByIDs 未命中 Template:特性#10007：%#v", sc2["10007"])
+	}
 }
 
 func TestSearchRanksModernNonSkinCardsFirst(t *testing.T) {

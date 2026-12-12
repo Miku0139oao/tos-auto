@@ -117,7 +117,7 @@ var EnemyFamilies = []EnemyFamily{
 	{
 		Slug: "number-shield", Name: "粒數／數字盾", Group: "A",
 		Mechanic: "首消必須剛好／至少／至多 N 粒符石（或數屬各 N 粒），否則傷害無效",
-		Keywords: []string{"數字盾", "粒數盾", "顆符石盾", "首消指定符石盾", "首消≤", "首消≥", "符石追擊盾"},
+		Keywords: []string{"數字盾", "粒數盾", "顆符石盾", "首消指定符石盾", "首消≤", "首消≥", "符石追擊盾", "粒數相等"},
 		Anti:     []string{"組", "Combo", "法印"},
 		Links:    []string{"數字盾"},
 		Counters: []model.Counter{
@@ -248,13 +248,60 @@ var EnemyFamilies = []EnemyFamily{
 		},
 	},
 	{
+		Slug: "enemy-damage-reduction-state", Name: "敵方減傷狀態（含減傷99%／100%減傷狀態）", Group: "A",
+		Mechanic: "敵人身上附帶固定或限定回合的高比例減傷狀態（如 3 回減傷 99%、減傷 90%、100% 減傷狀態遞減），大幅壓低所受傷害",
+		Keywords: []string{"減傷99%", "減傷98%", "減傷95%", "減傷90%", "減傷80%", "減傷75%", "減傷70%", "減傷60%", "減傷50%", "100%減傷盾", "減傷狀態", "敵人減少99%所受傷害", "敵人所受傷害減至"},
+		Anti:     []string{"弱攻", "啟動", "抗性盾"},
+		Counters: []model.Counter{
+			{Type: "card_tag", Value: "ignore-enemy-damage-reduction", Note: "無視減傷狀態／無視敵身減傷"},
+			{Type: "card_tag", Value: "damage-up", Note: "高火力直接硬打"},
+			{Type: "strategy", Value: "開「無視減傷狀態／無視敵人減傷」技能穿透；若為有限回合（如 3 回減傷 99%）可先撐過回合再爆發，或隊伍火力夠高時直接硬打"},
+		},
+	},
+	{
+		Slug: "startup-defense-shield", Name: "啟動防禦盾", Group: "A",
+		Mechanic: "每回合發動主動技能次數愈多（組合技能作 2 次計算），敵人減傷愈高，達 3 次時完全免傷（目前正式關卡尚未使用，類似機制為我方狀態欄負面減益）",
+		Keywords: []string{"啟動盾", "啟動防禦盾"},
+		Links:    []string{"啟動防禦盾"},
+		Counters: []model.Counter{
+			{Type: "card_tag", Value: "ignore-enemy-damage-reduction", Note: "無視敵身減傷"},
+			{Type: "strategy", Value: "控制單回合開主動技次數少於 3 次，改靠隊長技、常駐效果或平砍輸出（目前正式關卡尚無此敵技實裝）"},
+		},
+	},
+	{
 		Slug: "absolute-domain", Name: "絕對領域", Group: "A",
 		Mechanic: "高血量／絕對防護型敵技（2025+，機制待驗證）",
-		Keywords: []string{"絕對領域"},
+		Keywords: []string{"絕對領域", "億護盾", "億盾"},
 		Counters: []model.Counter{
 			{Type: "card_tag", Value: "damage-up", Note: "高倍率爆發"},
 			{Type: "card_tag", Value: "direct-damage", Note: "直傷"},
 			{Type: "strategy", Value: "機制未完全文件化：以最高倍率爆發＋直傷測試，避免長線作戰"},
+		},
+	},
+	{
+		Slug: "enemy-invincible", Name: "無敵（攻擊傷害無效）", Group: "A",
+		Mechanic: "敵人處於無敵狀態，所有普通攻擊與主動技能傷害皆無效，通常需撐過指定回合或滿足條件後解除",
+		Keywords: []string{"無敵", "攻擊傷害無效", "不會受到任何傷害"},
+		Links:    []string{"無敵"},
+		Counters: []model.Counter{
+			{Type: "card_tag", Value: "damage-reduction", Note: "減傷撐過無敵回合"},
+			{Type: "card_tag", Value: "hard-reduction", Note: "硬減傷撐過回合"},
+			{Type: "card_tag", Value: "undying", Note: "意志"},
+			{Type: "card_tag", Value: "dodge", Note: "迴避"},
+			{Type: "strategy", Value: "無敵期間任何攻擊、直傷與無視減傷皆無效，防守撐過回合或待機制解除"},
+		},
+	},
+	{
+		Slug: "enemy-regen-eternal", Name: "即效永生／無限回復／復甦", Group: "A",
+		Mechanic: "敵人每回合或受到非致命攻擊時完全回復生命力（新版稱「即效永生」，舊版為「無限回復／攻後復甦／引爆復甦」）",
+		Keywords: []string{"即效永生", "無限回復", "攻後復甦", "移除復甦", "引爆復甦", "滅木-1顆恢復", "滅水恢復", "滅木恢復", "滅光恢復", "滅暗恢復", "滅心恢復"},
+		Counters: []model.Counter{
+			{Type: "card_tag", Value: "ignore-instant-eternal", Note: "無視即效永生（新版「即效永生」對策）"},
+			{Type: "card_tag", Value: "damage-up", Note: "極高爆發一擊秒殺"},
+			{Type: "card_tag", Value: "direct-damage", Note: "超高直傷單回擊殺"},
+			{Type: "card_tag", Value: "execute", Note: "斬殺（生命門檻即殺）"},
+			{Type: "card_tag", Value: "delay", Note: "延遲控制"},
+			{Type: "strategy", Value: "新版寫作「即效永生」、舊版為「無限回復／攻後復甦／引爆復甦」；未單回致命即回滿血，需超高爆發一擊秒殺或帶「無視即效永生」"},
 		},
 	},
 	{
@@ -265,14 +312,15 @@ var EnemyFamilies = []EnemyFamily{
 		Links:    []string{"屬性外防禦盾", "防禦某些種族的攻擊傷害"},
 		Counters: []model.Counter{
 			{Type: "card_tag", Value: "ignore-enemy-damage-reduction", Note: "無視敵身減傷"},
-			{Type: "card_tag", Value: "defense-break", Note: "破防"},
+			{Type: "card_tag", Value: "defense-break", Note: "破防（無視防禦）"},
+			{Type: "card_tag", Value: "enemy-defense-down", Note: "敵方減防（裝甲破壞；若敵具無法控制則無效）"},
 			{Type: "strategy", Value: "改用不被防禦的種族/屬性輸出（如「獸外防禦」→ 用獸隊）"},
 		},
 	},
 	{
 		Slug: "race-hunter", Name: "獵殺（種族剋制）", Group: "A",
 		Mechanic: "對指定種族的傷害倍率（獵人/獵獸/獵龍…，銅銀金為強度級）",
-		Keywords: []string{"倍獵", "獵人", "獵獸", "獵龍", "獵妖", "獵神", "獵魔", "獵機", "剋制"},
+		Keywords: []string{"倍獵", "獵人", "獵獸", "獵龍", "獵妖", "獵神", "獵魔", "獵機", "獵3種", "獵4種", "獵5種", "獵6種", "獵【", "剋制", "剋水", "剋火", "剋木", "剋光", "剋暗"},
 		Links:    []string{"隊伍剋制 ‧ 攻 ‧ 屬性"},
 		Counters: []model.Counter{
 			{Type: "card_tag", Value: "damage-reduction", Note: "減傷扛倍率"},
@@ -313,6 +361,18 @@ var EnemyFamilies = []EnemyFamily{
 			{Type: "card_tag", Value: "heal", Note: "回血維持"},
 			{Type: "card_tag", Value: "damage-up", Note: "速殺"},
 			{Type: "strategy", Value: "普通減傷與意志無效，只有硬減傷可擋；速殺或高回復維持"},
+		},
+	},
+	{
+		Slug: "reducible-hp-drain", Name: "可減傷百分比攻擊（如嗜血狂刀）", Group: "B",
+		Mechanic: "發動攻擊時按召喚師生命力 N% 造成傷害，但明文標示「受減傷或增傷效果影響」（不同於無視減傷的百分比扣血）",
+		Keywords: []string{"嗜血狂刀", "受減傷或增傷效果影響"},
+		Counters: []model.Counter{
+			{Type: "card_tag", Value: "damage-reduction", Note: "一般比例減傷即有效"},
+			{Type: "card_tag", Value: "hard-reduction", Note: "硬減傷"},
+			{Type: "card_tag", Value: "undying", Note: "意志"},
+			{Type: "card_tag", Value: "heal", Note: "回血補回"},
+			{Type: "strategy", Value: "開一般減傷、意志或高回復即可減免此百分比傷害；但注意敵方自身增傷（如越戰越強）也會同步放大該傷害"},
 		},
 	},
 	{
@@ -543,12 +603,22 @@ var EnemyFamilies = []EnemyFamily{
 			{Type: "strategy", Value: "機制待驗證；以固定版面/還原類卡應對"},
 		},
 	},
+	{
+		Slug: "board-obstacle", Name: "版面障礙（墨汁／咖啡遮蔽）", Group: "B",
+		Mechanic: "敵人噴發墨汁或咖啡等視覺／操作障礙遮蔽版面符石",
+		Keywords: []string{"墨汁", "咖啡噴發"},
+		Counters: []model.Counter{
+			{Type: "card_tag", Value: "fixed-board", Note: "固定版面覆蓋"},
+			{Type: "card_tag", Value: "free-arrange", Note: "排珠配合記憶"},
+			{Type: "strategy", Value: "記憶原有珠位後轉珠，或開固定版面直接覆蓋版面"},
+		},
+	},
 
 	// ───────────────────── C. 版面／屬性轉換類 ─────────────────────
 	{
 		Slug: "rune-conversion", Name: "轉換符石", Group: "C",
 		Mechanic: "敵人定期把符石轉成指定／相剋屬性；含攻後轉、每回轉、橫縱輪轉",
-		Keywords: []string{"轉換符石", "轉化符石", "轉水", "轉火", "轉木", "轉光", "轉暗", "轉心", "輪轉"},
+		Keywords: []string{"轉換符石", "轉化符石", "轉水", "轉火", "轉木", "轉光", "轉暗", "轉心", "輪轉", "附神族符石", "附魔族符石", "附人類符石", "附獸類符石", "附龍類符石", "附妖精類符石", "附機械族符石"},
 		Links:    []string{"轉換符石", "冰火轉化"},
 		Counters: []model.Counter{
 			{Type: "card_tag", Value: "fixed-board", Note: "固定版面直接覆蓋"},
@@ -567,21 +637,21 @@ var EnemyFamilies = []EnemyFamily{
 		},
 	},
 	{
-		Slug: "illusion", Name: "幻變／幻界／移形換影", Group: "C",
-		Mechanic: "符石外觀與實際屬性不一致；幻界把某區域轉為屬性",
-		Keywords: []string{"幻變", "幻界", "移形換影", "幻化"},
+		Slug: "illusion", Name: "移形換影（含迷惑／幻變／幻界）", Group: "C",
+		Mechanic: "符石外觀被偽裝或與實際屬性不一致（迷惑符石／移形換影），或幻界把某區域轉為特定屬性",
+		Keywords: []string{"迷惑符石", "無法看透符石", "偽裝成", "幻變", "幻界", "移形換影", "幻化", "眩惑"},
 		Links:    []string{"移形換影", "幻變"},
 		Counters: []model.Counter{
-			{Type: "card_tag", Value: "ignore-shadow-shift", Note: "無視移形換影"},
+			{Type: "card_tag", Value: "ignore-shadow-shift", Note: "無視／解除移形換影"},
 			{Type: "card_tag", Value: "fixed-board", Note: "固定版面"},
 			{Type: "card_tag", Value: "restore-board", Note: "還原版面"},
-			{Type: "strategy", Value: "記住真實屬性；固定版面重建"},
+			{Type: "strategy", Value: "記住真實屬性或帶無視移形換影／固定版面重建"},
 		},
 	},
 	{
-		Slug: "siege", Name: "圍城", Group: "C",
-		Mechanic: "版面全數轉為某屬性（或凍結／隱藏圍城）",
-		Keywords: []string{"圍城"},
+		Slug: "siege", Name: "圍城（含全版強制單屬掉落）", Group: "C",
+		Mechanic: "版面全數轉為或強制掉落單一指定屬性（含圍城、全版引爆掉單屬珠、凍結／隱藏圍城）",
+		Keywords: []string{"圍城", "全版引爆掉"},
 		Links:    []string{"圍城"},
 		Counters: []model.Counter{
 			{Type: "card_tag", Value: "fixed-board", Note: "固定版面覆蓋"},
@@ -592,7 +662,7 @@ var EnemyFamilies = []EnemyFamily{
 	{
 		Slug: "rune-ban", Name: "禁消", Group: "C",
 		Mechanic: "指定屬性符石不可消除",
-		Keywords: []string{"禁消"},
+		Keywords: []string{"禁消", "禁咒"},
 		Links:    []string{"禁消"},
 		Counters: []model.Counter{
 			{Type: "card_tag", Value: "ignore-rune-ban", Note: "無視符石禁消"},
@@ -619,7 +689,7 @@ var EnemyFamilies = []EnemyFamily{
 	{
 		Slug: "drop-lock", Name: "掉落限制", Group: "C",
 		Mechanic: "特定符石不再掉落（五消不掉強化等）",
-		Keywords: []string{"沒有符石掉落", "不掉強化", "掉落限制", "禁珠掉落"},
+		Keywords: []string{"沒有符石掉落", "不掉強化", "掉落限制", "禁珠掉落", "掉落0%"},
 		Links:    []string{"沒有符石掉落"},
 		Counters: []model.Counter{
 			{Type: "card_tag", Value: "rune-convert", Note: "轉珠補足被禁屬性"},
@@ -671,9 +741,19 @@ var EnemyFamilies = []EnemyFamily{
 		},
 	},
 	{
+		Slug: "leader-skill-nullify", Name: "隊長技失效／封鎖", Group: "D",
+		Mechanic: "極少數特殊關卡規則（如靈罩塔），召喚師不能發動隊長技能；沒有直接解除對策，但關卡整體通常偏簡單",
+		Keywords: []string{"隊長技失效", "隊長技封鎖", "不能發動隊長技能"},
+		Links:    []string{"隊長技封鎖"},
+		Counters: []model.Counter{
+			{Type: "card_tag", Value: "direct-damage", Note: "強力直傷砲直接炸過（仍須破除對應敵盾）"},
+			{Type: "strategy", Value: "無直接解除對策（極少關卡出現，如靈罩塔）；利用關卡整體偏簡單的設計，改以高倍率直傷砲直接炸過並處理對應敵盾"},
+		},
+	},
+	{
 		Slug: "imprison", Name: "禁錮", Group: "D",
 		Mechanic: "成員被禁錮無法行動",
-		Keywords: []string{"禁錮"},
+		Keywords: []string{"禁錮", "鎖鏈"},
 		Links:    []string{"禁錮"},
 		Counters: []model.Counter{
 			{Type: "strategy", Value: "靠其他成員輸出；減傷/意志撐過；防拘束為隊伍技"},
@@ -753,12 +833,24 @@ var EnemyFamilies = []EnemyFamily{
 	{
 		Slug: "cd-increase", Name: "CD 干擾", Group: "D",
 		Mechanic: "進場技能 CD 增加／技能回復型干擾（部分機制待驗證）",
-		Keywords: []string{"CD+1", "CD + 1", "CD增加", "技能回復"},
+		Keywords: []string{"CD+1", "CD + 1", "CD+2", "CD+3", "CD+4", "CD+5", "CD+6", "CD+7", "CD+8", "CD+9", "CD+10", "CD增加", "技能CD+", "技能回復", "EP-10", "EP-9", "EP-8", "EP-7", "EP-6", "EP-5", "EP-4", "EP-3", "EP-2", "EP-1"},
+		Anti:     []string{"敵人行動CD", "敵方行動CD"},
 		Links:    []string{"技能回復"},
 		Counters: []model.Counter{
 			{Type: "card_tag", Value: "cd-reduce", Note: "減 CD"},
 			{Type: "card_tag", Value: "ep-recover", Note: "回 EP"},
 			{Type: "strategy", Value: "進場先放短 CD 技能墊檔"},
+		},
+	},
+	{
+		Slug: "enemy-cd-change", Name: "敵方 CD 調整／首次攻擊 CD", Group: "D",
+		Mechanic: "進場或特定條件將敵人攻擊頻率／首次攻擊變為固定 CD N（如 CD1、CD2）",
+		Keywords: []string{"CD1", "CD2", "CD3", "CD4", "CD5", "CD6", "CD7", "CD8", "CD9", "敵人首次攻擊變為CD", "敵人首次攻擊延長至CD", "攻擊頻率變為CD", "首攻CD"},
+		Anti:     []string{"CD+", "CD-", "CD回復"},
+		Counters: []model.Counter{
+			{Type: "card_tag", Value: "delay", Note: "延遲（敵人行動 CD + X）"},
+			{Type: "card_tag", Value: "immobilize", Note: "控場／無法行動"},
+			{Type: "strategy", Value: "用延遲（CD + X）或控場延長敵人行動間隔"},
 		},
 	},
 	{
@@ -885,12 +977,20 @@ var EnemyFamilies = []EnemyFamily{
 
 	{
 		Slug: "step-limit", Name: "步數限制", Group: "D",
-		Mechanic: "每回合只能移動 N 步，步數用盡即停止移動符石",
-		Keywords: []string{"步限制"},
+		Mechanic: "每回合限定在 N 步（或區間 M–N 步）內完成轉珠",
+		Keywords: []string{"步限制", "步數盾"},
 		Counters: []model.Counter{
 			{Type: "card_tag", Value: "ignore-step-limit", Note: "無視步數限制"},
 			{Type: "card_tag", Value: "free-arrange", Note: "排珠"},
-			{Type: "strategy", Value: "先規劃最短路線再起手；固定版面／排珠類技能可繞過步數壓力"},
+			{Type: "strategy", Value: "先規劃最短路線或精算區間步數再起手；固定版面／排珠類技能可繞過步數壓力"},
+		},
+	},
+	{
+		Slug: "status-slot-occupy", Name: "狀態欄佔位（精靈守護／寶石等，上限4格）", Group: "D",
+		Mechanic: "不算單純增益或負面，對召喚師左上方狀態欄施加佔位狀態（上限 4 格），常搭配「沒有該守護狀態就無法造成傷害」",
+		Keywords: []string{"精靈守護狀態", "寶石狀態"},
+		Counters: []model.Counter{
+			{Type: "strategy", Value: "左上方狀態欄上限 4 個，避免開「消除附加效果」或擠掉守護狀態導致無法對敵人造成傷害"},
 		},
 	},
 	{
@@ -906,7 +1006,7 @@ var EnemyFamilies = []EnemyFamily{
 	{
 		Slug: "scaling-attack", Name: "越戰越強（動態倍率）", Group: "E",
 		Mechanic: "攻擊力隨血量降低／攻擊次數／Combo 等條件遞增",
-		Keywords: []string{"越戰越強", "越攻越強", "越扣越強", "血多越強", "越低越強", "Combo越低越強", "屬多越強", "屬少越強", "種多越強", "數多越強"},
+		Keywords: []string{"越戰越強", "越攻越強", "越扣越強", "溢怒加攻", "血多越強", "越低越強", "Combo越低越強", "屬多越強", "屬少越強", "種多越強", "數多越強"},
 		Links:    []string{"越攻越強", "越戰越強"},
 		Counters: []model.Counter{
 			{Type: "card_tag", Value: "hard-reduction", Note: "硬減傷"},
@@ -1120,14 +1220,13 @@ var EnemyFamilies = []EnemyFamily{
 	{
 		Slug: "mark", Name: "印記／氣", Group: "E",
 		Mechanic: "版面或敵人身上的印記／氣場，需累積或清除",
-		Keywords: []string{"印記", "陽之氣", "炎之氣", "雷之氣", "即效永生", "佑律"},
+		Keywords: []string{"印記", "陽之氣", "炎之氣", "雷之氣", "佑律"},
 		Links:    []string{"力的印記"},
 		Counters: []model.Counter{
 			{Type: "card_tag", Value: "ignore-force-mark", Note: "無視力的印記"},
 			{Type: "card_tag", Value: "ignore-yang-qi", Note: "無視陽之氣"},
 			{Type: "card_tag", Value: "ignore-flame-qi", Note: "無視炎之氣"},
 			{Type: "card_tag", Value: "ignore-thunder-qi", Note: "無視雷之氣"},
-			{Type: "card_tag", Value: "ignore-instant-eternal", Note: "無視即效永生"},
 			{Type: "card_tag", Value: "ignore-blessing-law", Note: "無視佑律"},
 			{Type: "strategy", Value: "依印記種類清除/疊加；速殺"},
 		},
@@ -1406,9 +1505,9 @@ var EnemyFamilies = []EnemyFamily{
 		},
 	},
 	{
-		Slug: "accumulated-rune-barrier", Name: "符石護盾", Group: "A",
-		Mechanic: "需累積消除指定屬性符石達 N 粒才能破盾",
-		Keywords: []string{"符石護盾"},
+		Slug: "accumulated-rune-barrier", Name: "符石護盾（含食物盾）", Group: "A",
+		Mechanic: "需累積消除指定屬性符石或指定食材圖示達 N 粒才能破盾",
+		Keywords: []string{"符石護盾", "食物盾"},
 		Counters: []model.Counter{
 			{Type: "card_tag", Value: "ignore-accumulated-rune-shield", Note: "無視累積符石盾"},
 			{Type: "card_tag", Value: "free-arrange", Note: "排珠累積消除數"},
@@ -1574,6 +1673,7 @@ var CardTagDefs = []model.Tag{
 	cardTag("move-time-extend", "延長轉珠時間", "增加移動符石時間"),
 	cardTag("move-time-reduce", "減少轉珠時間", "減少移動符石時間（負面）"),
 	cardTag("rune-convert", "符石轉化", "把符石轉化為指定屬性"),
+	cardTag("race-rune-convert", "種族符石轉換", "將符石轉化、添加或產生為指定種族符石"),
 	cardTag("rune-enhance", "符石強化", "製造強化符石"),
 	cardTag("blessing-rune-create", "加護符石製造", "添加或掉落加護符石"),
 	cardTag("explode", "引爆", "引爆符石"),
@@ -1594,6 +1694,8 @@ var CardTagDefs = []model.Tag{
 	cardTag("drop-ban", "禁珠", "指定符石不再掉落"),
 	// 進攻
 	cardTag("direct-damage", "直傷", "無視轉珠直接造成傷害"),
+	cardTag("execute", "斬殺（即殺）", "敵方生命力低於指定比例或數值門檻時直接擊殺"),
+	cardTag("enemy-hp-drain", "敵方百分比扣血", "直接消耗敵方現有或總生命力指定百分比"),
 	cardTag("defense-break", "破防", "無視敵人防禦力"),
 	cardTag("damage-up", "增傷", "攻擊力倍化"),
 	cardTag("attack-up", "增攻", "隊長技攻擊力倍化"),
@@ -1646,6 +1748,7 @@ var CardTagDefs = []model.Tag{
 	cardTag("storm-bind", "暴風牽制敵方", "暴風牽制敵人"),
 	cardTag("bleed", "敵附刀傷", "附加刀傷"),
 	cardTag("enemy-attack-down", "敵方減攻", "降低敵人攻擊力"),
+	cardTag("enemy-defense-down", "敵方減防（裝甲破壞）", "掛在敵人身上的負面狀態，減少敵人防禦力或減至 0（若敵人具「無法控制」則無法開技／無效）"),
 	cardTag("crit-status", "暴擊狀態", "機率暴擊"),
 	cardTag("excited-status", "亢奮", "進入亢奮狀態（解/防異常）"),
 	cardTag("status-immune", "免疫中毒", "不受中毒影響"),
@@ -1717,7 +1820,7 @@ var CardTagDefs = []model.Tag{
 	cardTag("ignore-time-shrink-terrain", "無視縮時地型", "無視縮時地型"),
 	cardTag("ignore-character-rune-terrain", "無視角色符石地型", "無視角色符石地型"),
 	cardTag("ignore-defense-terrain", "無視防禦地型", "無視防禦地型"),
-	cardTag("ignore-enemy-damage-reduction", "無視敵身減傷", "無視敵人身上的減傷"),
+	cardTag("ignore-enemy-damage-reduction", "無視敵身／減傷狀態", "無視敵人身上的減傷／減傷狀態"),
 	cardTag("ignore-damage-reduction-resistance", "無視減傷抗性", "無視減傷抗性"),
 	cardTag("ignore-skill-hp-cost", "無視開技扣血", "無視開技扣血"),
 	cardTag("ignore-ability-point-cost", "無視能力點消耗", "無視能力點消耗"),

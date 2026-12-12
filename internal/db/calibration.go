@@ -474,10 +474,11 @@ func stripSkinSuffix(name string) string {
 }
 
 // SceneSkillsByIDs 依官方敵技／場景技 src_id（如 "10969" 或 "ES10969"）查詢技能，
+// 同時相容以 Template:WS<id> 或 Template:特性#<id> 保存的頁面（部分 WS 模板內 |id= 與標題編號不同），
 // 並清除名稱中殘留的維基 HTML／引號標記。
 func (d *DB) SceneSkillsByIDs(srcIDs []string) (map[string]*model.Skill, error) {
 	out := make(map[string]*model.Skill)
-	var cleanIDs []string
+	var cleanIDs, wikiPages []string
 	seen := map[string]bool{}
 	for _, raw := range srcIDs {
 		id := strings.TrimSpace(raw)
@@ -487,11 +488,19 @@ func (d *DB) SceneSkillsByIDs(srcIDs []string) (map[string]*model.Skill, error) 
 		}
 		seen[id] = true
 		cleanIDs = append(cleanIDs, id)
+		wikiPages = append(wikiPages, "Template:WS"+id, "Template:特性#"+id)
 	}
 	if len(cleanIDs) == 0 {
 		return out, nil
 	}
-	rows, err := d.sql.Query(`SELECT `+skillCols+` FROM skills WHERE kind = 'enemy' AND src_id IN (`+placeholders(len(cleanIDs))+`) ORDER BY id`, anyArgs(cleanIDs)...)
+	args := make([]any, 0, len(cleanIDs)+len(wikiPages))
+	for _, id := range cleanIDs {
+		args = append(args, id)
+	}
+	for _, wp := range wikiPages {
+		args = append(args, wp)
+	}
+	rows, err := d.sql.Query(`SELECT `+skillCols+` FROM skills WHERE kind = 'enemy' AND (src_id IN (`+placeholders(len(cleanIDs))+`) OR wiki_page IN (`+placeholders(len(wikiPages))+`)) ORDER BY id`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -512,7 +521,21 @@ func (d *DB) SceneSkillsByIDs(srcIDs []string) (map[string]*model.Skill, error) 
 	rows.Close()
 	for _, s := range list {
 		s.Tags = d.tagsFor("skill_tags", "skill_id", s.ID)
-		out[s.SrcID] = s
+		if s.SrcID != "" {
+			out[s.SrcID] = s
+		}
+		if strings.HasPrefix(s.WikiPage, "Template:WS") {
+			wsID := strings.TrimPrefix(s.WikiPage, "Template:WS")
+			if out[wsID] == nil {
+				out[wsID] = s
+			}
+		}
+		if strings.HasPrefix(s.WikiPage, "Template:特性#") {
+			featID := strings.TrimPrefix(s.WikiPage, "Template:特性#")
+			if out[featID] == nil {
+				out[featID] = s
+			}
+		}
 	}
 	return out, nil
 }
