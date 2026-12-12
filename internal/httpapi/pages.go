@@ -1808,7 +1808,7 @@ bearer_token_env_var = "TOS_MCP_TOKEN"</pre>
   <div class="card-hd">
     <div>
       <h1 class="card-title">{{icon "shield"}}<span>恢復碼管理</span></h1>
-      <p class="card-sub">因 v1 不寄送重設電子郵件，恢復碼是忘記密碼時唯一自助找回管道</p>
+      <p class="card-sub">忘記密碼時，恢復碼是唯一自助找回帳號的管道</p>
     </div>
   </div>
   <p class="small mut">點擊下方按鈕會產生全新的 8 組 12 字元恢復碼（Crockford Base32），並立即作廢過去尚未使用的舊碼。</p>
