@@ -1,11 +1,15 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/Miku0139oao/tos-auto/internal/checkup"
 	"github.com/Miku0139oao/tos-auto/internal/db"
 	"github.com/Miku0139oao/tos-auto/internal/model"
+	"github.com/Miku0139oao/tos-auto/internal/toolapi"
 )
 
 func TestMCPCheckupProfileFiltersAndRankEquivalence(t *testing.T) {
@@ -115,7 +119,103 @@ func TestMCPCheckupProfileFiltersAndRankEquivalence(t *testing.T) {
 		t.Fatalf("tos_recall 失敗: %v", err)
 	}
 	notes := recOut.(map[string]any)["notes"].([]db.AgentNote)
-	if len(notes) != 1 || notes[0].Status != "confirmed" {
-		t.Fatalf("重複 seed 後召回「兩相消耗」應為去重 1 筆 confirmed：%#v", notes)
+	twoPhaseCount := 0
+	for _, n := range notes {
+		if n.Key == "兩相消耗" && n.Status == "confirmed" {
+			twoPhaseCount++
+		}
+	}
+	if twoPhaseCount != 1 {
+		t.Fatalf("重複 seed 後召回 Key=兩相消耗 應為去重 1 筆 confirmed：%#v", notes)
+	}
+}
+
+// TestKurumiStrategyRegressionAndBaselineNotes 驗證 IMG_0407 回歸修正：
+// 1) 共用筆記預置含重複成員規則與三張狂三 100% 消耗條件（user_id=0、confirmed）；
+// 2) tos_get_card(11330/11331/11332) 自動附掛狂三十二之彈筆記；
+// 3) SKILL.md、cases.md 與雙邊 MCP 系統提示皆已修正重複上陣規則並含「條件盤點→策略枚舉」。
+func TestKurumiStrategyRegressionAndBaselineNotes(t *testing.T) {
+	api, path := testQueryAPI(t)
+	w, err := db.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.UpsertCards([]model.Card{
+		{ID: 11330, Name: "夢魘 ‧ 時崎狂三", Attr: "暗", Race: "神族", Star: 6, MaxLevel: 99},
+		{ID: 11331, Name: "危險魅約 ‧ 時崎狂三", Attr: "暗", Race: "神族", Star: 7, MaxLevel: 99},
+		{ID: 11332, Name: "溯時悲願 ‧ 時崎狂三", Attr: "火", Race: "神族", Star: 6, MaxLevel: 99},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	res, err := w.SeedBaselineNotes()
+	if err != nil || res.Written < 10 {
+		t.Fatalf("SeedBaselineNotes 應寫入至少 10 筆（含重複規則與狂三）：%+v err=%v", res, err)
+	}
+	w.Close()
+
+	tools := mcpTools(api)
+	recallTool := findTool(tools, "tos_recall")
+	for _, q := range []string{"複製人", "十二之彈"} {
+		out, err := recallTool.Handler(map[string]any{"query": q, "limit": float64(5)})
+		if err != nil {
+			t.Fatalf("tos_recall(%q): %v", q, err)
+		}
+		notes := out.(map[string]any)["notes"].([]db.AgentNote)
+		if len(notes) == 0 || notes[0].Status != "confirmed" {
+			t.Fatalf("tos_recall(%q) 應命中 confirmed 共用筆記：%#v", q, out)
+		}
+	}
+
+	getCardTool := findTool(tools, "tos_get_card")
+	for _, cid := range []string{"11330", "11331", "11332"} {
+		out, err := getCardTool.Handler(map[string]any{"card": cid})
+		if err != nil {
+			t.Fatalf("tos_get_card(%s): %v", cid, err)
+		}
+		cv, ok := out.(*toolapi.CardView)
+		if !ok {
+			t.Fatalf("tos_get_card(%s) 回傳型別 = %T，期望 *toolapi.CardView", cid, out)
+		}
+		if len(cv.Notes) == 0 || !strings.Contains(cv.Notes[0].Text, "十二之彈") {
+			t.Fatalf("tos_get_card(%s) 應自動附掛狂三十二之彈筆記，實際 %#v", cid, cv.Notes)
+		}
+	}
+
+	for name, prompt := range map[string]string{
+		"mcpInstructions":      mcpInstructions,
+		"serveMCPInstructions": serveMCPInstructions,
+	} {
+		for _, want := range []string{"重複", "條件盤點", "策略枚舉", "十二之彈"} {
+			if !strings.Contains(prompt, want) {
+				t.Errorf("%s 缺少關鍵指導 %q", name, want)
+			}
+		}
+	}
+
+	skillBytes, err := os.ReadFile(filepath.Join("..", "..", "skills", "tos-strategy", "SKILL.md"))
+	if err != nil {
+		t.Fatalf("讀 SKILL.md: %v", err)
+	}
+	skill := string(skillBytes)
+	for _, banned := range []string{"不可重複同編號", "同一編號召喚獸不可重複上陣"} {
+		if strings.Contains(skill, banned) {
+			t.Errorf("SKILL.md 仍殘留錯誤禁重複句子 %q", banned)
+		}
+	}
+	for _, want := range []string{"隊伍條件清單", "斷言「做不到」前強制複檢", "十二之彈"} {
+		if !strings.Contains(skill, want) {
+			t.Errorf("SKILL.md 缺少 %q", want)
+		}
+	}
+
+	casesBytes, err := os.ReadFile(filepath.Join("..", "..", "skills", "tos-strategy", "references", "cases.md"))
+	if err != nil {
+		t.Fatalf("讀 cases.md: %v", err)
+	}
+	cases := string(casesBytes)
+	for _, want := range []string{"回歸驗證案例", "11330", "11331", "11332", "十二之彈", "禁忌檢查"} {
+		if !strings.Contains(cases, want) {
+			t.Errorf("cases.md 缺少回歸案例關鍵字 %q", want)
+		}
 	}
 }
