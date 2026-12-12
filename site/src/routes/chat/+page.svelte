@@ -32,6 +32,7 @@
     AskImage,
     Attachment,
     ChatMessage,
+    ConversationDetailMessage,
     ConversationSummary,
     GeneratedCard,
     Meta,
@@ -56,6 +57,19 @@
   const convStorageKey = 'tosai.chat.conversation';
   const maxImages = 2;
   const maxImageBytes = 5 * 1024 * 1024;
+  const maxImageSourceBytes = 25 * 1024 * 1024;
+  // 解碼炸彈防線：像素數與位元組數無關，小檔也可能帶巨大尺寸。
+  const maxImagePixels = 40_000_000;
+  // PNG 截圖在 ≤1.5 MB 時保留無損格式，避免文字被 JPEG 壓糊。
+  const maxPngKeepBytes = 1.5 * 1024 * 1024;
+  // 弱網優化：上傳前縮圖（長邊 ≤1600px、JPEG q0.82），並以 watchdog 偵測
+  // 靜默卡死的連線（行動網路換手時 TCP 可能很久都不報錯）。
+  const maxImageDim = 1600;
+  const compressQuality = 0.82;
+  const requestWarnMs = 15_000;
+  const streamWarnMs = 20_000;
+  const requestAbortMs = 90_000;
+  const streamAbortMs = 100_000;
   const runeElements = ['水', '火', '木', '光', '暗'] as const;
 
   let tab: 'chat' | 'tools' = $state('chat');
@@ -75,6 +89,16 @@
   let attachments: Attachment[] = $state([]);
   let attachmentError = $state('');
   let nextAttachmentId = 1;
+  // 圖片解碼是 async：以序列佇列＋回合 epoch 避免競態（送出時附件尚未解完、
+  // 切換對話後舊圖片落進新對話、兩個批次同時突破 2 張上限）。
+  let preparingCount = $state(0);
+  let prepareTask: Promise<void> = Promise.resolve();
+  let attachmentsEpoch = 0;
+  // 圖片解碼完成前按 Enter 時，讓送出行為等待解碼，而不是漏掉圖片。
+  let sendGate = false;
+  // 每輪串流／每次切換對話遞增；舊回合的 finally 與 recovery 只在 epoch
+  // 未變時才能改寫共享狀態，避免蓋掉使用者已開始的新回合。
+  let turnEpoch = 0;
   let online = $state(true);
   let isComposing = $state(false);
   let copiedMessageId: number | null = $state(null);
@@ -311,9 +335,25 @@
     }
   }
 
-  async function addFiles(files: FileList | File[]) {
+  function addFiles(files: FileList | File[]) {
+    const batch = Array.from(files);
+    if (!batch.length) return;
     attachmentError = '';
+    // 序列化所有批次：解碼期間 attachments 還是空的，若並行處理，
+    // 兩個批次會各自讀到過期長度而突破 2 張上限。
+    preparingCount += batch.length;
+    const epoch = attachmentsEpoch;
+    prepareTask = prepareTask
+      .then(() => addFilesNow(batch, epoch))
+      .catch(() => {})
+      .finally(() => {
+        preparingCount = Math.max(0, preparingCount - batch.length);
+      });
+  }
+
+  async function addFilesNow(files: File[], epoch: number) {
     for (const file of files) {
+      if (epoch !== attachmentsEpoch) return; // 對話已切換／附件已送出：丟棄舊批次
       if (attachments.length >= maxImages) {
         attachmentError = `每次最多附上 ${maxImages} 張圖片。`;
         break;
@@ -322,23 +362,36 @@
         attachmentError = '僅支援 JPG 或 PNG 格式圖片。';
         continue;
       }
-      if (file.size > maxImageBytes) {
-        attachmentError = '單張圖片不可超過 5 MB。';
+      // 原檔先擋在解碼安全上限；5 MB 是「送出」上限，壓縮後才判定，
+      // 否則手機拍的 6–10 MB 照片會在縮圖前就被拒絕。
+      if (file.size > maxImageSourceBytes) {
+        attachmentError = '單張圖片原檔不可超過 25 MB。';
+        continue;
+      }
+      const meta = await readImageMeta(file);
+      if (meta.width && meta.height && meta.width * meta.height > maxImagePixels) {
+        attachmentError = '圖片解析度過高（超過 4000 萬像素），請先縮小再上傳。';
         continue;
       }
       try {
-        const dataUrl = await readAsDataURL(file);
+        const prepared = await prepareImage(file, meta);
+        if (prepared.blob.size > maxImageBytes) {
+          attachmentError = '單張圖片壓縮後仍超過 5 MB，請換一張再試。';
+          continue;
+        }
+        const dataUrl = await readAsDataURL(prepared.blob);
         const comma = dataUrl.indexOf(',');
         const b64 = comma >= 0 ? dataUrl.slice(comma + 1) : '';
         if (!b64) {
           attachmentError = '圖片讀取失敗，請換一張再試。';
           continue;
         }
+        if (epoch !== attachmentsEpoch) return;
         attachments.push({
           id: nextAttachmentId++,
           name: file.name || 'image',
-          mediaType: file.type,
-          size: file.size,
+          mediaType: prepared.mediaType,
+          size: prepared.blob.size,
           data: b64,
           preview: dataUrl
         });
@@ -348,12 +401,235 @@
     }
   }
 
-  function readAsDataURL(file: File): Promise<string> {
+  // prepareImage 在瀏覽器端縮圖：手機原圖動輒數 MB，弱網上傳幾乎必定逾時。
+  // 長邊縮到 1600px；PNG 來源先試無損（保留截圖文字與透明），太大才轉 JPEG。
+  // 失敗、壓不小或已夠小則保留原檔（伺服器端仍只接受 JPG/PNG）。
+  async function prepareImage(
+    file: File,
+    meta: ImageMeta
+  ): Promise<{ blob: Blob; mediaType: 'image/jpeg' | 'image/png' }> {
+    const originalType: 'image/jpeg' | 'image/png' = file.type === 'image/png' ? 'image/png' : 'image/jpeg';
+    if (typeof document === 'undefined' || typeof createImageBitmap !== 'function') {
+      return { blob: file, mediaType: originalType };
+    }
+    let bitmap: ImageBitmap | null = null;
+    try {
+      // 不傳 imageOrientation：各引擎對 EXIF 的預設處理不一。旋轉 90° 的方向
+      // 會交換寬高，用這一點實測瀏覽器是否已轉正，沒轉就手動套方向。
+      bitmap = await createImageBitmap(file);
+      const bmp = bitmap;
+      const srcW = bmp.width;
+      const srcH = bmp.height;
+      if (!srcW || !srcH) return { blob: file, mediaType: originalType };
+      const swapped = meta.orientation >= 5 && meta.orientation <= 8;
+      const applied =
+        swapped && meta.width && meta.height ? srcW === meta.height && srcH === meta.width : true;
+      const manual = swapped && !applied;
+      const displayW = manual ? srcH : srcW;
+      const displayH = manual ? srcW : srcH;
+      const scale = Math.min(1, maxImageDim / Math.max(displayW, displayH));
+      // 已夠小（尺寸在範圍內且 ≤600 KB）就不重壓：PNG 截圖保持無損。
+      // 但瀏覽器沒轉正時仍要重編碼，否則方向錯誤會留在原檔裡。
+      if (scale === 1 && file.size <= 600 * 1024 && !manual) {
+        return { blob: file, mediaType: originalType };
+      }
+      const width = Math.max(1, Math.round(displayW * scale));
+      const height = Math.max(1, Math.round(displayH * scale));
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return { blob: file, mediaType: originalType };
+      ctx.imageSmoothingQuality = 'high';
+      const draw = (fill: string | null) => {
+        if (fill) {
+          ctx.fillStyle = fill;
+          ctx.fillRect(0, 0, width, height);
+        }
+        ctx.save();
+        if (manual) {
+          const dw = srcW * scale;
+          const dh = srcH * scale;
+          switch (meta.orientation) {
+            case 5:
+              ctx.transform(0, 1, 1, 0, 0, 0);
+              break;
+            case 6:
+              ctx.translate(width, 0);
+              ctx.rotate(Math.PI / 2);
+              break;
+            case 7:
+              ctx.transform(0, -1, -1, 0, width, height);
+              break;
+            case 8:
+              ctx.translate(0, height);
+              ctx.rotate(-Math.PI / 2);
+              break;
+          }
+          ctx.drawImage(bmp, 0, 0, dw, dh);
+        } else {
+          ctx.drawImage(bmp, 0, 0, width, height);
+        }
+        ctx.restore();
+      };
+      draw(null);
+      if (file.type === 'image/png') {
+        const png = await canvasToBlob(canvas, 'image/png');
+        if (png && png.size <= maxPngKeepBytes && png.size < file.size) {
+          return { blob: png, mediaType: 'image/png' };
+        }
+      }
+      // 轉 JPEG 前鋪中性灰底（透明區不變黑、白字也看得見），再畫一次。
+      draw('#808080');
+      const jpeg = await canvasToBlob(canvas, 'image/jpeg', compressQuality);
+      if (jpeg && jpeg.size < file.size) return { blob: jpeg, mediaType: 'image/jpeg' };
+      // 壓不小：原檔在上限內就用原檔；超過 5 MB 才勉強用 JPEG 結果。
+      if (file.size <= maxImageBytes) return { blob: file, mediaType: originalType };
+      if (jpeg) return { blob: jpeg, mediaType: 'image/jpeg' };
+      return { blob: file, mediaType: originalType };
+    } catch {
+      return { blob: file, mediaType: originalType };
+    } finally {
+      bitmap?.close?.();
+    }
+  }
+
+  function canvasToBlob(canvas: HTMLCanvasElement, type: string, quality?: number): Promise<Blob | null> {
+    return new Promise((resolve) => canvas.toBlob(resolve, type, quality));
+  }
+
+  type ImageMeta = { width: number | null; height: number | null; orientation: number };
+
+  // readImageMeta 只讀檔頭（PNG IHDR／JPEG SOF＋EXIF），避免為了量尺寸而整張解碼。
+  async function readImageMeta(file: File): Promise<ImageMeta> {
+    try {
+      const buf = new Uint8Array(await file.slice(0, 512 * 1024).arrayBuffer());
+      if (file.type === 'image/png') {
+        return { ...pngSize(buf), orientation: 1 };
+      }
+      if (file.type === 'image/jpeg') {
+        return { ...jpegSize(buf), orientation: jpegOrientation(buf) };
+      }
+      return { width: null, height: null, orientation: 1 };
+    } catch {
+      return { width: null, height: null, orientation: 1 };
+    }
+  }
+
+  function pngSize(buf: Uint8Array): { width: number | null; height: number | null } {
+    if (buf.length < 24) return { width: null, height: null };
+    if (buf[0] !== 0x89 || buf[1] !== 0x50 || buf[2] !== 0x4e || buf[3] !== 0x47) {
+      return { width: null, height: null };
+    }
+    return {
+      width: buf[16] * 0x1000000 + (buf[17] << 16) + (buf[18] << 8) + buf[19],
+      height: buf[20] * 0x1000000 + (buf[21] << 16) + (buf[22] << 8) + buf[23]
+    };
+  }
+
+  function jpegSize(buf: Uint8Array): { width: number | null; height: number | null } {
+    let i = 2;
+    while (i + 4 <= buf.length) {
+      if (buf[i] !== 0xff) {
+        i++;
+        continue;
+      }
+      let marker = buf[i + 1];
+      while (marker === 0xff && i + 2 < buf.length) {
+        i++;
+        marker = buf[i + 1];
+      }
+      if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd9)) {
+        i += 2;
+        continue;
+      }
+      if (marker === 0xda) break; // 掃描資料開始前未見 SOF
+      const length = (buf[i + 2] << 8) | buf[i + 3];
+      if (length < 2) break;
+      const isSOF =
+        marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc;
+      if (isSOF) {
+        if (i + 9 > buf.length) break;
+        return {
+          width: (buf[i + 7] << 8) | buf[i + 8],
+          height: (buf[i + 5] << 8) | buf[i + 6]
+        };
+      }
+      i += 2 + length;
+    }
+    return { width: null, height: null };
+  }
+
+  // 讀 JPEG EXIF Orientation（1–8）；找不到或非 JPEG 一律視為 1（正常方向）。
+  function jpegOrientation(buf: Uint8Array): number {
+    if (buf.length < 4 || buf[0] !== 0xff || buf[1] !== 0xd8) return 1;
+    let i = 2;
+    while (i + 4 <= buf.length) {
+      if (buf[i] !== 0xff) {
+        i++;
+        continue;
+      }
+      let marker = buf[i + 1];
+      while (marker === 0xff && i + 2 < buf.length) {
+        i++;
+        marker = buf[i + 1];
+      }
+      if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd9)) {
+        i += 2;
+        continue;
+      }
+      if (marker === 0xda) break;
+      const length = (buf[i + 2] << 8) | buf[i + 3];
+      if (length < 2) break;
+      const base = i + 4;
+      if (
+        marker === 0xe1 &&
+        base + 6 <= buf.length &&
+        buf[base] === 0x45 && // "Exif\0\0"
+        buf[base + 1] === 0x78 &&
+        buf[base + 2] === 0x69 &&
+        buf[base + 3] === 0x66 &&
+        buf[base + 4] === 0x00 &&
+        buf[base + 5] === 0x00
+      ) {
+        const tiff = base + 6;
+        const little =
+          buf[tiff] === 0x49 && buf[tiff + 1] === 0x49;
+        const big =
+          buf[tiff] === 0x4d && buf[tiff + 1] === 0x4d;
+        if ((little || big) && tiff + 8 <= buf.length) {
+          const u16 = (o: number) => (little ? buf[o] | (buf[o + 1] << 8) : (buf[o] << 8) | buf[o + 1]);
+          const u32 = (o: number) =>
+            little
+              ? buf[o] + (buf[o + 1] << 8) + (buf[o + 2] << 16) + buf[o + 3] * 0x1000000
+              : buf[o] * 0x1000000 + (buf[o + 1] << 16) + (buf[o + 2] << 8) + buf[o + 3];
+          if (u16(tiff + 2) === 42) {
+            const ifd = tiff + u32(tiff + 4);
+            if (ifd + 2 <= buf.length) {
+              const count = u16(ifd);
+              for (let k = 0; k < count; k++) {
+                const entry = ifd + 2 + k * 12;
+                if (entry + 12 > buf.length) break;
+                if (u16(entry) === 0x0112) {
+                  const value = u16(entry + 8);
+                  return value >= 1 && value <= 8 ? value : 1;
+                }
+              }
+            }
+          }
+        }
+      }
+      i += 2 + length;
+    }
+    return 1;
+  }
+
+  function readAsDataURL(blob: Blob): Promise<string> {
     return new Promise((resolve, reject) => {
       const reader = new FileReader();
       reader.onload = () => resolve(String(reader.result || ''));
       reader.onerror = () => reject(reader.error || new Error('read failed'));
-      reader.readAsDataURL(file);
+      reader.readAsDataURL(blob);
     });
   }
 
@@ -363,8 +639,10 @@
   }
 
   async function sendMessage() {
-    const text = input.trim();
+    if (sendGate) return;
+    let text = input.trim();
     if ((!text && attachments.length === 0) || sending || metaState === 'loading') return;
+    if (!online) return; // 離線橫幅已說明，避免清空輸入後才失敗
     if (!canSend) {
       pushMessage({
         id: nextId++,
@@ -373,6 +651,19 @@
         error: describeError('login_required', '')
       });
       return;
+    }
+
+    // 圖片還在解碼：等它完成再送出，避免只送出文字或漏圖。
+    if (preparingCount > 0) {
+      sendGate = true;
+      try {
+        await prepareTask;
+      } finally {
+        sendGate = false;
+      }
+      if (sending) return;
+      text = input.trim();
+      if ((!text && attachments.length === 0) || !online) return;
     }
 
     const picked = attachments.slice();
@@ -384,6 +675,7 @@
 
     attachmentError = '';
     input = '';
+    attachmentsEpoch++;
     attachments = [];
 
     pushMessage({
@@ -398,7 +690,7 @@
 
   async function retryMessage(msg: ChatMessage) {
     if (!msg.prompt && !msg.retryImages?.length) return;
-    if (sending) return;
+    if (sending || sendGate || !online) return;
     const promptText = msg.prompt ?? '';
     const retryImgs = msg.retryImages ?? [];
     const last = messages[messages.length - 1];
@@ -419,8 +711,14 @@
 
   async function streamAsk(text: string, outgoingImages: AskImage[], reuseAnswer?: ChatMessage) {
     sending = true;
+    const epoch = ++turnEpoch;
     const wasNewConv = pendingNewConversation;
     pendingNewConversation = false;
+    // 新對話若在 done 前斷線，conversationId 還是空的；記下送出前已知的
+    // 對話清單，失敗後才能從清單認出「這次新建的那一筆」。
+    const knownConvIds = new Set(
+      [...conversations, ...archivedConversations].map((item) => item.id)
+    );
 
     let answer: ChatMessage;
     if (reuseAnswer) {
@@ -429,6 +727,7 @@
       reuseAnswer.cards = undefined;
       reuseAnswer.error = undefined;
       reuseAnswer.stopped = false;
+      reuseAnswer.recovered = false;
       reuseAnswer.status = '連線並確認提問條件…';
       reuseAnswer.prompt = text;
       reuseAnswer.retryImages = outgoingImages.length ? outgoingImages : undefined;
@@ -447,57 +746,136 @@
     scrollToBottom('smooth', true);
 
     abortController = new AbortController();
+    const controller = abortController;
+    // 上一輪助理回覆：取回歷史時用來確認拿到的是「這次的新回覆」而非舊內容。
+    let priorLastAssistant = '';
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const m = messages[i];
+      if (m.id === answer.id) continue;
+      if (m.role === 'assistant' && m.text.trim()) {
+        priorLastAssistant = m.text.trim();
+        break;
+      }
+    }
+
+    // 弱網 watchdog：行動網路換手時 TCP 可能長時間不報錯，reader 會一直等；
+    // 靜默 15/20 秒先提示，90/100 秒才中止（後端單回合上限 90 秒）。
+    // 提示只在每階段第一次跨越門檻時寫一次，避免 aria-live 每秒朗讀。
+    let watchdogReason: string | null = null;
+    let warned = false;
+    let phase: 'request' | 'stream' = 'request';
+    let lastActivity = Date.now();
+    const watchdog = setInterval(() => {
+      if (watchdogReason) return;
+      const idle = Date.now() - lastActivity;
+      const warn = phase === 'request' ? requestWarnMs : streamWarnMs;
+      const limit = phase === 'request' ? requestAbortMs : streamAbortMs;
+      if (idle >= limit) {
+        watchdogReason =
+          phase === 'request'
+            ? '連線停滯：90 秒內未收到伺服器回應，請確認網路後重試。'
+            : '回覆中斷：已 100 秒沒有收到新內容，請確認網路後重試。';
+        controller.abort();
+        return;
+      }
+      if (idle >= warn && !warned) {
+        warned = true;
+        answer.status =
+          phase === 'request' ? '網路較慢，仍在等待伺服器接收…' : '網路不穩，仍在等待伺服器回應…';
+      }
+    }, 1000);
+
+    let networkFailure: string | null = null;
     try {
-      const body: Record<string, unknown> = { message: text };
-      if (wasNewConv) {
-        body.new_conversation = true;
-      } else if (conversationId) {
-        body.conversation_id = conversationId;
-      }
-      if (outgoingImages.length) body.images = outgoingImages;
-
-      const res = await fetch('/api/ask', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Accept: 'text/event-stream'
-        },
-        body: JSON.stringify(body),
-        signal: abortController.signal
-      });
-
-      const contentType = res.headers.get('content-type') || '';
-      if (contentType.includes('text/event-stream') && res.body) {
-        const completed = await readSSE(res.body, answer);
-        if (!completed && !answer.error) {
-          answer.error = '連線中斷，沒有收到完整回覆，請重試。';
+      try {
+        const body: Record<string, unknown> = { message: text };
+        if (wasNewConv) {
+          body.new_conversation = true;
+        } else if (conversationId) {
+          body.conversation_id = conversationId;
         }
-      } else {
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok || data.code) {
-          answer.error = describeError(
-            data.code || '',
-            data.message || `HTTP ${res.status}`,
-            data.retry_after
-          );
-          if (data.code === 'login_required' && meta) meta.login_required = true;
+        if (outgoingImages.length) body.images = outgoingImages;
+
+        const res = await fetch('/api/ask', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Accept: 'text/event-stream'
+          },
+          body: JSON.stringify(body),
+          signal: controller.signal
+        });
+        phase = 'stream';
+        lastActivity = Date.now();
+
+        const contentType = res.headers.get('content-type') || '';
+        if (contentType.includes('text/event-stream') && res.body) {
+          const completed = await readSSE(res.body, answer, () => {
+            lastActivity = Date.now();
+            warned = false;
+          });
+          if (!completed && !answer.error) {
+            networkFailure = '連線中斷，沒有收到完整回覆，請重試。';
+          }
         } else {
-          applyDone(answer, data as AskDone);
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok || data.code) {
+            answer.error = describeError(
+              data.code || '',
+              data.message || `HTTP ${res.status}`,
+              data.retry_after
+            );
+            if (data.code === 'login_required' && meta) meta.login_required = true;
+          } else {
+            applyDone(answer, data as AskDone);
+          }
+        }
+      } catch (err) {
+        if ((err as Error).name === 'AbortError') {
+          if (watchdogReason) {
+            networkFailure = watchdogReason;
+          } else {
+            answer.stopped = true;
+            if (!answer.text.trim()) answer.text = '（已停止產生）';
+          }
+        } else {
+          networkFailure = '網路連線異常，請確認網路狀態後重試。';
         }
       }
-    } catch (err) {
-      if ((err as Error).name === 'AbortError') {
-        answer.stopped = true;
-        if (!answer.text.trim()) answer.text = '（已停止產生）';
-      } else {
-        answer.error = '網路連線異常，請確認網路狀態後重試。';
+      if (networkFailure) {
+        // 行動網路斷線時伺服器可能已完成並寫入歷史：先取回完整回覆，
+        // 避免整段重跑（也省下重複的工具查詢與配額）。
+        clearInterval(watchdog); // 別讓 watchdog 覆寫 recovery 狀態或重複 abort
+        answer.status = '連線中斷，正在向伺服器確認是否已完成回覆…';
+        const recovered = await recoverCompletedAnswer(answer, {
+          prompt: text,
+          priorText: priorLastAssistant,
+          knownConvIds,
+          epoch,
+          signal: controller.signal
+        });
+        if (recovered) {
+          answer.recovered = true;
+          answer.retryImages = undefined;
+        } else if (controller.signal.aborted && !watchdogReason) {
+          // 使用者在 recovery 期間按了停止：不要改跳錯誤卡。
+          answer.stopped = true;
+          if (!answer.text.trim()) answer.text = '（已停止產生）';
+        } else {
+          answer.error = networkFailure;
+        }
       }
     } finally {
+      clearInterval(watchdog);
       answer.status = undefined;
-      streamingMessageId = null;
-      sending = false;
-      abortController = null;
-      if (!conversationId && wasNewConv) {
+      // 只有還擁有共享串流狀態時才重設：recovery 期間使用者可能已切換
+      // 對話或開始新回合，舊回合不能把新回合的 sending／停止鈕清掉。
+      if (abortController === controller) abortController = null;
+      if (streamingMessageId === answer.id) {
+        streamingMessageId = null;
+        sending = false;
+      }
+      if (turnEpoch === epoch && !conversationId && wasNewConv) {
         // Keep the new-conversation flag intact until the server actually issues a conversation id.
         pendingNewConversation = true;
       }
@@ -505,7 +883,118 @@
     }
   }
 
-  async function readSSE(stream: ReadableStream<Uint8Array>, answer: ChatMessage): Promise<boolean> {
+  // recoverCompletedAnswer 在串流中斷後向伺服器確認該回合是否已完成：
+  // 以「最後一則 user 訊息＝本次提問」對位，且回覆不是上一輪內容才採用。
+  // 新對話（done 前 conversationId 仍為空）會先從對話清單找出唯一新增的一筆。
+  // 伺服器可能晚幾秒才寫入歷史，因此分次重試而不是只查一次。
+  async function recoverCompletedAnswer(
+    answer: ChatMessage,
+    opts: {
+      prompt: string;
+      priorText: string;
+      knownConvIds: Set<string>;
+      epoch: number;
+      signal: AbortSignal;
+    }
+  ): Promise<boolean> {
+    let convId = conversationId;
+    let discovered = false;
+    const promptText = opts.prompt.trim();
+    const delays = [1200, 2500, 4000];
+    for (const delay of delays) {
+      // 給伺服器一點時間把剛完成的回合寫入歷史。
+      await new Promise((resolve) => setTimeout(resolve, delay));
+      if (turnEpoch !== opts.epoch) return false;
+      const signal = withTimeoutSignal(opts.signal, 10_000);
+      try {
+        if (!convId) {
+          convId = await discoverNewConversation(opts.knownConvIds, signal);
+          if (!convId) continue;
+          discovered = true;
+          if (turnEpoch !== opts.epoch) return false;
+        }
+        const res = await fetch(`/api/conversations/${encodeURIComponent(convId)}`, {
+          headers: { Accept: 'application/json' },
+          signal
+        });
+        if (!res.ok) continue;
+        const data = await res.json();
+        if (turnEpoch !== opts.epoch) return false;
+        if (!discovered && conversationId !== convId) return false;
+        const list: ConversationDetailMessage[] = Array.isArray(data?.messages) ? data.messages : [];
+        // 找最後一則 user，以及它之後最後一則非空 assistant。
+        let lastUser = -1;
+        let lastAssistant = -1;
+        for (let i = list.length - 1; i >= 0; i--) {
+          const item = list[i];
+          if (!item) continue;
+          if (lastAssistant < 0 && item.role === 'assistant') {
+            const text = typeof item.content === 'string' ? item.content.trim() : '';
+            if (text) lastAssistant = i;
+          }
+          if (lastUser < 0 && item.role === 'user') lastUser = i;
+          if (lastUser >= 0 && lastAssistant >= 0) break;
+        }
+        if (lastAssistant < 0 || lastUser < 0 || lastUser > lastAssistant) continue;
+        const content = (list[lastAssistant].content || '').trim();
+        if (!content || content === opts.priorText) continue;
+        // 有文字時必須對上本次提問；純圖片提問只在「新對話」情境採用。
+        if (promptText) {
+          const lastUserText = (list[lastUser].content || '').trim();
+          if (lastUserText !== promptText) continue;
+        } else if (!discovered) {
+          return false;
+        }
+        if (turnEpoch !== opts.epoch) return false;
+        answer.text = content;
+        if (discovered) {
+          rememberConversation(convId);
+          pendingNewConversation = false;
+          conversationArchived = false;
+        }
+        void loadConversations({ silent: true });
+        return true;
+      } catch {
+        // 使用者按停止：不必再試。其餘（離線／逾時）留給下一輪。
+        if (opts.signal.aborted) return false;
+      }
+    }
+    return false;
+  }
+
+  async function discoverNewConversation(knownIds: Set<string>, signal: AbortSignal): Promise<string | null> {
+    try {
+      const res = await fetch('/api/conversations', {
+        headers: { Accept: 'application/json' },
+        signal
+      });
+      if (!res.ok) return null;
+      const data = await res.json();
+      const list: ConversationSummary[] = Array.isArray(data?.conversations) ? data.conversations : [];
+      const fresh = list.filter(
+        (item) => typeof item?.id === 'string' && item.id && !knownIds.has(item.id)
+      );
+      return fresh.length === 1 ? fresh[0].id : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function withTimeoutSignal(signal: AbortSignal, ms: number): AbortSignal {
+    if (typeof AbortSignal === 'undefined') return signal;
+    const timeout = typeof AbortSignal.timeout === 'function' ? AbortSignal.timeout(ms) : null;
+    if (!timeout) return signal;
+    const anyFn = (AbortSignal as unknown as { any?: (signals: AbortSignal[]) => AbortSignal }).any;
+    if (typeof anyFn === 'function') return anyFn([signal, timeout]);
+    // 舊引擎沒有 AbortSignal.any：至少讓停止鈕能取消，不掛 10 秒上限。
+    return signal;
+  }
+
+  async function readSSE(
+    stream: ReadableStream<Uint8Array>,
+    answer: ChatMessage,
+    onActivity?: () => void
+  ): Promise<boolean> {
     const reader = stream.getReader();
     const decoder = new TextDecoder();
     let buffer = '';
@@ -514,6 +1003,7 @@
     while (true) {
       const { value, done } = await reader.read();
       if (done) break;
+      onActivity?.();
       buffer += decoder.decode(value, { stream: true });
 
       let sep: number;
@@ -601,6 +1091,8 @@
       }
     }
     if (done.reply) answer.text = done.reply;
+    // 成功後不會再顯示重試鈕：釋放整組圖片的 base64，長對話才不會囤積記憶體。
+    answer.retryImages = undefined;
     if (done.conversation_id) rememberConversation(done.conversation_id);
     if (done.requests_left_today !== null) requestsLeft = done.requests_left_today;
     if (meta && done.logged_in !== meta.logged_in) meta.logged_in = done.logged_in;
@@ -695,7 +1187,10 @@
   async function fetchConversationDetail(id: string, opts?: { silentNotFound?: boolean }) {
     if (!id) return;
     abortController?.abort();
+    abortController = null;
     detailAbortController?.abort();
+    turnEpoch++;
+    attachmentsEpoch++;
     const controller = new AbortController();
     detailAbortController = controller;
 
@@ -802,6 +1297,9 @@
         conversations = conversations.filter((item) => item.id !== id);
         if (conversationId === id) {
           abortController?.abort();
+          abortController = null;
+          turnEpoch++;
+          attachmentsEpoch++;
           sending = false;
           streamingMessageId = null;
           messages = [];
@@ -849,6 +1347,9 @@
       archivedConversations = archivedConversations.filter((item) => item.id !== id);
       if (conversationId === id) {
         abortController?.abort();
+        abortController = null;
+        turnEpoch++;
+        attachmentsEpoch++;
         sending = false;
         streamingMessageId = null;
         messages = [];
@@ -868,7 +1369,10 @@
 
   function startNewConversation() {
     abortController?.abort();
+    abortController = null;
     detailAbortController?.abort();
+    turnEpoch++;
+    attachmentsEpoch++;
     loadingConversationId = '';
     conversationLoadError = '';
     failedConversationId = '';
@@ -1484,6 +1988,15 @@
                             已停止
                           </span>
                         {/if}
+
+                        {#if message.recovered}
+                          <span
+                            class="inline-flex items-center rounded-full border border-emerald-500/35 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300"
+                            title="串流中斷後已從伺服器取回這回合的回覆"
+                          >
+                            已取回伺服器回覆
+                          </span>
+                        {/if}
                       </div>
 
                       {#if message.text && !isStreamingTurn && !message.stopped}
@@ -1608,7 +2121,7 @@
                             {/if}
                           </span>
                         </span>
-                        {#if (message.prompt || message.retryImages?.length) && !sending}
+                        {#if (message.prompt || message.retryImages?.length) && !sending && messages[messages.length - 1]?.id === message.id}
                           <button
                             type="button"
                             onclick={() => retryMessage(message)}
@@ -1619,7 +2132,7 @@
                           </button>
                         {/if}
                       </div>
-                    {:else if message.stopped && (message.prompt || message.retryImages?.length) && !sending}
+                    {:else if message.stopped && (message.prompt || message.retryImages?.length) && !sending && messages[messages.length - 1]?.id === message.id}
                       <div class="flex items-center gap-2">
                         <button
                           type="button"
@@ -1762,7 +2275,11 @@
             <!-- Composer Telemetry Footer (5-Runestone Bar + Counter) -->
             <div class="flex items-center justify-between gap-2 border-t border-border/60 px-3.5 py-1.5 text-[11px] text-muted-foreground">
               <span class="truncate">
-                <span class="hidden sm:inline">Enter 送出 · Shift+Enter 換行 · </span>圖片上限 2 張（5 MB）
+                {#if preparingCount > 0}
+                  圖片處理中…
+                {:else}
+                  <span class="hidden sm:inline">Enter 送出 · Shift+Enter 換行 · </span>圖片上限 2 張（5 MB）
+                {/if}
               </span>
               <div class="flex items-center gap-3">
                 <span class="runestone-bar" title={sending ? 'AI 推演執行中' : '待機就緒'} aria-hidden="true">

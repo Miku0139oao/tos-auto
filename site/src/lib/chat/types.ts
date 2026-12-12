@@ -49,6 +49,8 @@ export interface ChatMessage {
   status?: string;
   /** Intermediate delta stream preserved when done.reply supersedes it. */
   streamTrace?: string;
+  /** 串流中斷後，已從伺服器歷史取回完整回覆。 */
+  recovered?: boolean;
   /** Original prompt text for one-click retry on error or aborted turns. */
   prompt?: string;
   /** Original outgoing images for retry when a request with attachments fails. */
