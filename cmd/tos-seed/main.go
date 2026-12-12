@@ -3,9 +3,9 @@
 //
 // 安全邊界（與 integration-spec 的「種子純度」一致）：
 //   - 只複製遊戲／內容與論壇表：cards、skills、stages、stage_waves、tags、
-//     card_tags、skill_tags、aliases、extreme_*、forum_threads、community_terms、
-//     team_skills，以及 FTS（fts＋fts_rowids，直接複製資料列與 rowid 對照，
-//     不重新斷詞）。
+//     card_tags、skill_tags、aliases、extreme_*、forum_threads、forum_replies、
+//     community_terms、team_skills，以及 FTS（fts＋fts_rowids，直接複製資料列與
+//     rowid 對照，不重新斷詞）。
 //   - 絕不觸碰 meta／users／api_tokens／sessions／invite_codes／recovery_codes／
 //     agent_notes／usage_daily／usage_ip_daily。
 //   - 也不複製 checkup_players／checkup_cards（健檢個資，含 UID，不應上伺服器）。
@@ -22,8 +22,9 @@
 //	tos-seed --from data/tos.db --to /srv/tos-ai/tos.db --skip-forum
 //
 // --skip-forum 用於「目標資料庫的論壇內容較新」的部署（例如遠端持續爬取、本機種子
-// 較舊）：不複製 forum_threads／community_terms，fts 只替換非 forum 文件（以新
-// rowid 重插並重建 fts_rowids 對應），目標的論壇文章、回文與其 FTS 文件原樣保留。
+// 較舊）：不複製 forum_threads／forum_replies／community_terms，fts 只替換非 forum
+// 文件（以新 rowid 重插並重建 fts_rowids 對應），目標的論壇文章、回文與其 FTS
+// 文件原樣保留。
 //
 // 每張表一個短交易（DELETE＋INSERT…SELECT），可重複執行（idempotent）。
 // 執行前請先停止 tos-ai serve／tos-tool cron（serve 期間換表會讓查詢看到
@@ -64,6 +65,7 @@ var copyTables = []string{
 	"extreme_teams",
 	"extreme_card_stats",
 	"forum_threads",
+	"forum_replies",
 	"community_terms",
 	"team_skills",
 	"fts_rowids",
@@ -90,9 +92,12 @@ type Summary struct {
 	TotalMs   int64         `json:"total_ms"`
 }
 
-// skipForumTables 是 --skip-forum 時不複製的表：目標的論壇內容較新時保留目標。
+// skipForumTables 是 --skip-forum 時不複製的表：目標的論壇內容較新時保留目標
+// （含回文；非跳過模式則連同 forum_replies 一起複製，否則 forum_threads 與
+// FTS 都有回文、forum_replies 卻是空的，get 會誤報「回文尚未收錄」）。
 var skipForumTables = map[string]bool{
 	"forum_threads":   true,
+	"forum_replies":   true,
 	"community_terms": true,
 }
 

@@ -38,6 +38,7 @@ type Summary struct {
 	Fetched     int      `json:"fetched"`
 	Stored      int      `json:"stored"`
 	Replies     int      `json:"replies"`
+	Partial     int      `json:"partial,omitempty"` // 回文只抓到部分頁面的串數（非失敗）
 	Failed      int      `json:"failed"`
 	Errors      []string `json:"errors,omitempty"`
 }
@@ -171,17 +172,15 @@ func (im *Importer) Crawl(ctx context.Context, opts Options) (*Summary, error) {
 		if th.Title == "" {
 			th.Title = ref.Title
 		}
-		if err := im.DB.UpsertForumThread(th); err != nil {
+		n, err := im.DB.UpsertForumThreadWithReplies(th, ToDBReplies(thr.Replies), thr.Complete)
+		if err != nil {
 			sum.Failed++
 			sum.addError(fmt.Sprintf("%d %s：寫入資料庫: %v", ref.ID, ref.Title, err))
 			continue
 		}
-		if n, err := im.DB.UpsertForumReplies(ref.ID, ToDBReplies(thr.Replies), thr.Complete); err != nil {
-			sum.Failed++
-			sum.addError(fmt.Sprintf("%d %s：寫入回文: %v", ref.ID, ref.Title, err))
-			continue
-		} else {
-			sum.Replies += n
+		sum.Replies += n
+		if !thr.Complete {
+			sum.Partial++
 		}
 		sum.Stored++
 		if attempts%20 == 0 {
@@ -191,11 +190,17 @@ func (im *Importer) Crawl(ctx context.Context, opts Options) (*Summary, error) {
 	if sum.Stored > 0 {
 		_ = im.DB.SetMeta("forum_last_crawl_at", time.Now().UTC().Format(time.RFC3339))
 	}
-	im.progress(&opts, "完成：嘗試 %d、新抓 %d、跳過既有 %d、回文 %d 則、失敗 %d", attempts, sum.Stored, sum.Skipped, sum.Replies, sum.Failed)
+	if sum.Partial > 0 {
+		im.progress(&opts, "完成：嘗試 %d、新抓 %d（回文部分 %d）、跳過既有 %d、回文 %d 則、失敗 %d", attempts, sum.Stored, sum.Partial, sum.Skipped, sum.Replies, sum.Failed)
+	} else {
+		im.progress(&opts, "完成：嘗試 %d、新抓 %d、跳過既有 %d、回文 %d 則、失敗 %d", attempts, sum.Stored, sum.Skipped, sum.Replies, sum.Failed)
+	}
 	return sum, nil
 }
 
 // ImportOne 抓取單一討論串（第一樓＋全部回文）並寫入資料庫（使用者貼上某串時用）。
+// 回文因分頁錯誤／逾時只抓到部分時，回傳值的 RepliesPartial 為 true，
+// RepliesStored 一律是實際入庫數。
 func (im *Importer) ImportOne(ctx context.Context, id int64) (*db.ForumThread, error) {
 	thr, err := im.Client.FetchThread(ctx, id, ThreadOptions{AllReplies: true})
 	if err != nil {
@@ -211,18 +216,24 @@ func (im *Importer) ImportOne(ctx context.Context, id int64) (*db.ForumThread, e
 		Body:     art.Body,
 		URL:      ThreadURL(id),
 	}
-	if err := im.DB.UpsertForumThread(th); err != nil {
-		return nil, err
+	if thr.Complete {
+		th.Replies = len(thr.Replies)
 	}
-	if _, err := im.DB.UpsertForumReplies(id, ToDBReplies(thr.Replies), thr.Complete); err != nil {
+	if _, err := im.DB.UpsertForumThreadWithReplies(th, ToDBReplies(thr.Replies), thr.Complete); err != nil {
 		return nil, err
 	}
 	_ = im.DB.SetMeta("forum_last_crawl_at", time.Now().UTC().Format(time.RFC3339))
 	if out, err := im.DB.GetForumThread(id); err == nil {
-		if replies, err := im.DB.ListForumReplies(id, 0); err == nil {
-			out.ReplyPosts = replies
-			out.RepliesStored = len(replies)
+		if stored, err := im.DB.ForumReplyCount(id); err == nil {
+			out.RepliesStored = stored
 		}
+		if replies, err := im.DB.ListForumReplies(id, 1000); err == nil {
+			out.ReplyPosts = replies
+			if out.RepliesStored == 0 {
+				out.RepliesStored = len(replies)
+			}
+		}
+		out.RepliesPartial = !thr.Complete
 		return out, nil
 	}
 	return th, nil

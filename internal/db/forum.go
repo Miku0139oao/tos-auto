@@ -28,10 +28,11 @@ type ForumThread struct {
 	URL       string `json:"url"`
 	FetchedAt string `json:"fetched_at"`
 
-	// 以下欄位由查詢層（toolapi）視需要填入，不參與掃描。
-	ReplyPosts    []ForumReply `json:"reply_posts,omitempty"`    // 已收錄的回文（依樓層）
-	RepliesStored int          `json:"replies_stored,omitempty"` // 本機已收錄的回文數
-	RepliesHint   string       `json:"replies_hint,omitempty"`   // 回文缺漏或截斷時的提示
+	// 以下欄位由查詢層（toolapi／ImportOne）視需要填入，不參與掃描。
+	ReplyPosts     []ForumReply `json:"reply_posts,omitempty"`     // 已收錄的回文（依樓層）
+	RepliesStored  int          `json:"replies_stored,omitempty"`  // 本機已收錄的回文數（實際入庫數）
+	RepliesPartial bool         `json:"replies_partial,omitempty"` // 抓取中途失敗，只收錄了部分回文
+	RepliesHint    string       `json:"replies_hint,omitempty"`    // 回文缺漏或截斷時的提示
 }
 
 // ForumReply 是一則已收錄的回文（樓層 >= 2）。
@@ -70,6 +71,39 @@ func (d *DB) ForumThreadHasBody(id int64) (bool, error) {
 // UpsertForumThread 寫入（或更新）一篇討論串並刷新其 FTS 列。
 // 空字串／零值欄位不覆蓋既有資料（例如以 ImportOne 補抓時沒有列表的分類與回覆數）。
 func (d *DB) UpsertForumThread(t *ForumThread) error {
+	return d.Tx(func(tx *sql.Tx) error {
+		if err := upsertForumThreadTx(tx, t); err != nil {
+			return err
+		}
+		// FTS 以「實際存回資料庫的內容」重建（內文為空時 upsert 會保留舊內文），
+		// 並一併納入已收錄的回文。
+		return rebuildForumFTS(tx, t.ThreadID)
+	})
+}
+
+// UpsertForumThreadWithReplies 在同一個交易內寫入討論串與回文，只重建一次 FTS。
+// 匯入流程（Crawl／ImportOne）應優先使用：先 UpsertForumThread（以舊回文重建 FTS）
+// 再 UpsertForumReplies（再重建一次）會重複重建，且中間狀態的 FTS 與實際內容短暫不一致。
+func (d *DB) UpsertForumThreadWithReplies(t *ForumThread, replies []ForumReply, complete bool) (int, error) {
+	n := 0
+	err := d.Tx(func(tx *sql.Tx) error {
+		if err := upsertForumThreadTx(tx, t); err != nil {
+			return err
+		}
+		var err error
+		if n, err = upsertForumRepliesTx(tx, t.ThreadID, replies, complete); err != nil {
+			return err
+		}
+		return rebuildForumFTS(tx, t.ThreadID)
+	})
+	if err != nil {
+		return 0, err
+	}
+	return n, nil
+}
+
+// upsertForumThreadTx 是 UpsertForumThread 的交易內版本（不重建 FTS）。
+func upsertForumThreadTx(tx *sql.Tx, t *ForumThread) error {
 	if t.ThreadID <= 0 {
 		return fmt.Errorf("討論串編號無效：%d", t.ThreadID)
 	}
@@ -87,83 +121,86 @@ func (d *DB) UpsertForumThread(t *ForumThread) error {
 	if t.Pinned {
 		pinned = 1
 	}
-	return d.Tx(func(tx *sql.Tx) error {
-		_, err := tx.Exec(`INSERT INTO forum_threads(`+forumThreadCols+`)
-			VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)
-			ON CONFLICT(thread_id) DO UPDATE SET
-			  title      = excluded.title,
-			  type       = CASE WHEN excluded.type = '' THEN forum_threads.type ELSE excluded.type END,
-			  subboard   = CASE WHEN excluded.subboard = '' THEN forum_threads.subboard ELSE excluded.subboard END,
-			  author     = CASE WHEN excluded.author = '' THEN forum_threads.author ELSE excluded.author END,
-			  posted_at  = CASE WHEN excluded.posted_at = '' THEN forum_threads.posted_at ELSE excluded.posted_at END,
-			  gp         = CASE WHEN excluded.gp = 0 THEN forum_threads.gp ELSE excluded.gp END,
-			  replies    = CASE WHEN excluded.replies = 0 THEN forum_threads.replies ELSE excluded.replies END,
-			  pinned     = CASE WHEN excluded.pinned = 0 THEN forum_threads.pinned ELSE excluded.pinned END,
-			  body       = CASE WHEN excluded.body = '' THEN forum_threads.body ELSE excluded.body END,
-			  body_len   = CASE WHEN excluded.body = '' THEN forum_threads.body_len ELSE excluded.body_len END,
-			  url        = excluded.url,
-			  fetched_at = excluded.fetched_at`,
-			t.ThreadID, t.Title, t.Type, t.SubBoard, t.Author, t.PostedAt,
-			t.GP, t.Replies, pinned, t.Body, t.BodyLen, t.URL, t.FetchedAt)
-		if err != nil {
-			return fmt.Errorf("寫入討論串 %d: %w", t.ThreadID, err)
-		}
-		// FTS 以「實際存回資料庫的內容」重建（內文為空時 upsert 會保留舊內文），
-		// 並一併納入已收錄的回文。
-		return rebuildForumFTS(tx, t.ThreadID)
-	})
+	_, err := tx.Exec(`INSERT INTO forum_threads(`+forumThreadCols+`)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)
+		ON CONFLICT(thread_id) DO UPDATE SET
+		  title      = excluded.title,
+		  type       = CASE WHEN excluded.type = '' THEN forum_threads.type ELSE excluded.type END,
+		  subboard   = CASE WHEN excluded.subboard = '' THEN forum_threads.subboard ELSE excluded.subboard END,
+		  author     = CASE WHEN excluded.author = '' THEN forum_threads.author ELSE excluded.author END,
+		  posted_at  = CASE WHEN excluded.posted_at = '' THEN forum_threads.posted_at ELSE excluded.posted_at END,
+		  gp         = CASE WHEN excluded.gp = 0 THEN forum_threads.gp ELSE excluded.gp END,
+		  replies    = CASE WHEN excluded.replies = 0 THEN forum_threads.replies ELSE excluded.replies END,
+		  pinned     = CASE WHEN excluded.pinned = 0 THEN forum_threads.pinned ELSE excluded.pinned END,
+		  body       = CASE WHEN excluded.body = '' THEN forum_threads.body ELSE excluded.body END,
+		  body_len   = CASE WHEN excluded.body = '' THEN forum_threads.body_len ELSE excluded.body_len END,
+		  url        = excluded.url,
+		  fetched_at = excluded.fetched_at`,
+		t.ThreadID, t.Title, t.Type, t.SubBoard, t.Author, t.PostedAt,
+		t.GP, t.Replies, pinned, t.Body, t.BodyLen, t.URL, t.FetchedAt)
+	if err != nil {
+		return fmt.Errorf("寫入討論串 %d: %w", t.ThreadID, err)
+	}
+	return nil
 }
 
 // UpsertForumReplies 寫入（或更新）一篇討論串的回文並重建其 FTS 文件。
 // complete 為 true 表示所有頁面都已抓取：本次沒出現的樓層（站方刪文）一併移除；
 // false（只抓了第一頁或中途失敗）只更新、不刪除，避免把先前抓到的回文清掉。
+// 本次解析不到任何回文時一律不刪除既有資料：寧可留下舊回文，也不因頁面異常清空整串。
 func (d *DB) UpsertForumReplies(threadID int64, replies []ForumReply, complete bool) (int, error) {
+	n := 0
+	err := d.Tx(func(tx *sql.Tx) error {
+		var err error
+		if n, err = upsertForumRepliesTx(tx, threadID, replies, complete); err != nil {
+			return err
+		}
+		return rebuildForumFTS(tx, threadID)
+	})
+	if err != nil {
+		return 0, err
+	}
+	return n, nil
+}
+
+// upsertForumRepliesTx 是 UpsertForumReplies 的交易內版本（不重建 FTS）。
+func upsertForumRepliesTx(tx *sql.Tx, threadID int64, replies []ForumReply, complete bool) (int, error) {
 	if threadID <= 0 {
 		return 0, fmt.Errorf("討論串編號無效：%d", threadID)
 	}
 	stamp := nowStamp()
 	n := 0
 	floors := make([]int, 0, len(replies))
-	err := d.Tx(func(tx *sql.Tx) error {
-		for _, r := range replies {
-			if r.Floor <= 1 || strings.TrimSpace(r.Body) == "" {
-				continue
-			}
-			if _, err := tx.Exec(`INSERT INTO forum_replies(thread_id, floor, author, posted_at, body, body_len, fetched_at)
-				VALUES(?,?,?,?,?,?,?)
-				ON CONFLICT(thread_id, floor) DO UPDATE SET
-				  author     = excluded.author,
-				  posted_at  = excluded.posted_at,
-				  body       = excluded.body,
-				  body_len   = excluded.body_len,
-				  fetched_at = excluded.fetched_at`,
-				threadID, r.Floor, r.Author, r.PostedAt, r.Body, utf8.RuneCountInString(r.Body), stamp); err != nil {
-				return fmt.Errorf("寫入討論串 %d 回文 #%d: %w", threadID, r.Floor, err)
-			}
-			n++
-			floors = append(floors, r.Floor)
+	for _, r := range replies {
+		if r.Floor <= 1 || strings.TrimSpace(r.Body) == "" {
+			continue
 		}
-		if complete {
-			if len(floors) == 0 {
-				if _, err := tx.Exec(`DELETE FROM forum_replies WHERE thread_id = ?`, threadID); err != nil {
-					return err
-				}
-			} else {
-				ph := strings.TrimSuffix(strings.Repeat("?,", len(floors)), ",")
-				args := make([]any, 0, len(floors)+1)
-				args = append(args, threadID)
-				for _, f := range floors {
-					args = append(args, f)
-				}
-				if _, err := tx.Exec(`DELETE FROM forum_replies WHERE thread_id = ? AND floor NOT IN (`+ph+`)`, args...); err != nil {
-					return err
-				}
-			}
+		if _, err := tx.Exec(`INSERT INTO forum_replies(thread_id, floor, author, posted_at, body, body_len, fetched_at)
+			VALUES(?,?,?,?,?,?,?)
+			ON CONFLICT(thread_id, floor) DO UPDATE SET
+			  author     = excluded.author,
+			  posted_at  = excluded.posted_at,
+			  body       = excluded.body,
+			  body_len   = excluded.body_len,
+			  fetched_at = excluded.fetched_at`,
+			threadID, r.Floor, r.Author, r.PostedAt, r.Body, utf8.RuneCountInString(r.Body), stamp); err != nil {
+			return 0, fmt.Errorf("寫入討論串 %d 回文 #%d: %w", threadID, r.Floor, err)
 		}
-		return rebuildForumFTS(tx, threadID)
-	})
-	if err != nil {
-		return 0, err
+		n++
+		floors = append(floors, r.Floor)
+	}
+	// 只在「完整抓取且本次確實解析到回文」時修剪；空集合代表頁面異常（維護頁、
+	// 版面改版、站方忽略分頁參數），不是「回文全被刪光」，不可據此清空整串。
+	if complete && len(floors) > 0 {
+		ph := strings.TrimSuffix(strings.Repeat("?,", len(floors)), ",")
+		args := make([]any, 0, len(floors)+1)
+		args = append(args, threadID)
+		for _, f := range floors {
+			args = append(args, f)
+		}
+		if _, err := tx.Exec(`DELETE FROM forum_replies WHERE thread_id = ? AND floor NOT IN (`+ph+`)`, args...); err != nil {
+			return 0, err
+		}
 	}
 	return n, nil
 }
@@ -348,26 +385,26 @@ func (d *DB) searchForumOnce(query, typ string, limit int) ([]ForumHit, error) {
 
 // fillReplyMatches 為第一樓未命中的結果補上第一則命中的回文（樓層＋內文），
 // 讓以卡片編號記載的通關紀錄（如「11201/54/1 排行」）能出現在摘要裡。
+// 每個 hit 只發一次查詢（所有查詢詞以 OR 併入），避免「hit 數×詞數」次 LIKE。
 func (d *DB) fillReplyMatches(hits []ForumHit, query string) {
-	needles := strings.Fields(query)
+	needles := make([]string, 0, 4)
+	for _, n := range strings.Fields(query) {
+		if len([]rune(n)) >= 2 {
+			needles = append(needles, n)
+		}
+	}
 	if len(needles) == 0 {
-		needles = []string{query}
+		return
 	}
 	for i := range hits {
 		if containsAnyNeedle(hits[i].Body, needles) {
 			continue
 		}
-		for _, n := range needles {
-			if len([]rune(n)) < 2 {
-				continue
-			}
-			floor, body, ok := d.firstReplyLike(hits[i].ThreadID, n)
-			if ok {
-				hits[i].ReplyFloor = floor
-				hits[i].ReplyBody = body
-				hits[i].ReplyNeedle = n
-				break
-			}
+		floor, body, needle, ok := d.firstReplyLike(hits[i].ThreadID, needles)
+		if ok {
+			hits[i].ReplyFloor = floor
+			hits[i].ReplyBody = body
+			hits[i].ReplyNeedle = needle
 		}
 	}
 }
@@ -381,45 +418,96 @@ func containsAnyNeedle(text string, needles []string) bool {
 	return false
 }
 
-// firstReplyLike 找出討論串中第一則內文包含 needle 的回文。
-func (d *DB) firstReplyLike(threadID int64, needle string) (int, string, bool) {
+// firstReplyLike 找出討論串中第一則內文包含任一 needle 的回文（單一查詢），
+// 並回報實際命中的詞供摘要使用。
+func (d *DB) firstReplyLike(threadID int64, needles []string) (int, string, string, bool) {
+	if len(needles) == 0 {
+		return 0, "", "", false
+	}
+	conds := make([]string, len(needles))
+	args := make([]any, 0, len(needles)+1)
+	args = append(args, threadID)
+	for i, n := range needles {
+		conds[i] = `body LIKE ? ESCAPE '\'`
+		args = append(args, likeContains(n))
+	}
 	var floor int
 	var body string
 	err := d.sql.QueryRow(`SELECT floor, body FROM forum_replies
-		WHERE thread_id = ? AND body LIKE ? ESCAPE '\' ORDER BY floor LIMIT 1`,
-		threadID, likeContains(needle)).Scan(&floor, &body)
+		WHERE thread_id = ? AND (`+strings.Join(conds, " OR ")+`) ORDER BY floor LIMIT 1`,
+		args...).Scan(&floor, &body)
 	if err != nil {
-		return 0, "", false
+		return 0, "", "", false
 	}
-	return floor, body, true
+	needle := needles[0]
+	for _, n := range needles {
+		if strings.Contains(body, n) {
+			needle = n
+			break
+		}
+	}
+	return floor, body, needle, true
 }
 
-// CardIDByName 以卡片名稱（或卡片別名）查編號；查無時回 0, false。
-// 通關隊長彙整的回文只寫卡片編號，搜尋角色名時要先展開成編號才對得上。
-func (d *DB) CardIDByName(name string) (int64, bool) {
+// CardIDsByName 以卡片完整名稱（或卡片別名）查所有同名的卡片編號（依編號遞增、最多 limit 筆）。
+// 通關隊長彙整的回文只寫卡片編號，搜尋角色名時要先展開成編號才對得上；
+// 同名多卡（例如不同星數形態共用名稱）全部都要展開，只取最小編號會漏掉其他形態。
+func (d *DB) CardIDsByName(name string, limit int) []int64 {
 	name = strings.TrimSpace(name)
-	if name == "" {
-		return 0, false
+	if name == "" || limit <= 0 {
+		return nil
 	}
-	var id int64
-	if err := d.sql.QueryRow(`SELECT id FROM cards WHERE name = ? ORDER BY id LIMIT 1`, name).Scan(&id); err == nil && id > 0 {
-		return id, true
+	ids := make([]int64, 0, limit)
+	appendRows := func(q string) {
+		rows, err := d.sql.Query(q, name, limit-len(ids))
+		if err != nil {
+			return
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var id int64
+			if err := rows.Scan(&id); err != nil {
+				return
+			}
+			if id > 0 {
+				ids = append(ids, id)
+			}
+		}
 	}
-	if err := d.sql.QueryRow(`SELECT ref_id FROM aliases WHERE kind = 'card' AND alias = ? AND ref_id > 0 LIMIT 1`, name).Scan(&id); err == nil && id > 0 {
-		return id, true
+	appendRows(`SELECT id FROM cards WHERE name = ? ORDER BY id LIMIT ?`)
+	if len(ids) < limit {
+		appendRows(`SELECT ref_id FROM aliases WHERE kind = 'card' AND alias = ? AND ref_id > 0 ORDER BY ref_id LIMIT ?`)
 	}
-	return 0, false
+	// 去重（名稱命中與別名可能重疊）。
+	seen := make(map[int64]bool, len(ids))
+	out := ids[:0]
+	for _, id := range ids {
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		out = append(out, id)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 // CardIDsContaining 以「名稱包含」查卡片編號（例如「深雪」對到「司波深雪」）。
-// 只接受 2 字以上的查詢；命中超過 limit 張視為過於寬鬆（「神」「龍」之類），回 nil。
+// 只接受 2 字以上的查詢；為避免泛用詞誤展開（「地獄 攻略」的「地獄」對到
+// 「地獄三頭犬」），只接受查詢是名稱的結尾（後綴，如「深雪」之於「司波深雪」）
+// 或至少 3 字的名稱開頭（前綴）；命中超過 limit 張視為過於寬鬆，回 nil。
 func (d *DB) CardIDsContaining(name string, limit int) []int64 {
 	name = strings.TrimSpace(name)
 	if len([]rune(name)) < 2 || limit <= 0 {
 		return nil
 	}
-	rows, err := d.sql.Query(`SELECT id FROM cards WHERE name LIKE ? ESCAPE '\' ORDER BY id LIMIT ?`,
-		likeContains(name), limit+1)
+	rows, err := d.sql.Query(`SELECT id FROM cards
+		WHERE name LIKE ? ESCAPE '\'
+		  AND (substr(name, -length(?)) = ? OR (length(?) >= 3 AND substr(name, 1, length(?)) = ?))
+		ORDER BY id LIMIT ?`,
+		likeContains(name), name, name, name, name, name, limit+1)
 	if err != nil {
 		return nil
 	}
@@ -465,8 +553,12 @@ func likeContains(s string) string {
 
 func (d *DB) likeForum(query, typ string, limit int) ([]ForumHit, error) {
 	like := likeContains(query)
-	q := `SELECT ` + forumHitCols + ` FROM forum_threads WHERE (title LIKE ? ESCAPE '\' OR body LIKE ? ESCAPE '\')`
-	args := []any{like, like}
+	// FTS 對不上時（全形數字、罕字）連回文一起退路檢索：卡片編號多半只寫在回文裡。
+	q := `SELECT ` + forumHitCols + ` FROM forum_threads
+	      WHERE (title LIKE ? ESCAPE '\' OR body LIKE ? ESCAPE '\'
+	             OR EXISTS (SELECT 1 FROM forum_replies r
+	                        WHERE r.thread_id = forum_threads.thread_id AND r.body LIKE ? ESCAPE '\'))`
+	args := []any{like, like, like}
 	if typ != "" {
 		q += ` AND type = ?`
 		args = append(args, typ)

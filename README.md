@@ -254,7 +254,7 @@ bin/tos-tool checkup rank --stage 黑暗吞噬的長夜  # 我的背包能組出
 bin/tos-tool checkup popular leaders           # 全體玩家常用隊長排行
 ```
 
-所有子命令支援 `--json`（適合程式或 LLM 消費）。資料庫路徑：`--db` > 環境變數 `TOS_DB` > `data/tos.db`。
+所有子命令支援 `--json`（適合程式或 LLM 消費；`forum search --json` 輸出 `{count, hits, expanded_card_ids?}` 物件、`forum backfill --json` 另含 `partial`／`aborted` 欄位）。資料庫路徑：`--db` > 環境變數 `TOS_DB` > `data/tos.db`。
 
 ### 解盾引擎
 
@@ -296,7 +296,7 @@ Agent 查到資料後，可直接把卡片、敵技或關卡渲染成可分享�
 
 - **入口**：桌面版 `forum.gamer.com.tw` 與 `api.gamer.com.tw` 的看板端點都取不到完整資料；本工具走**手機版** `m.gamer.com.tw` 的 AJAX 列表與 `C.php` 文章頁（伺服器端渲染 HTML），與極限通關彙整同一條路。
 - **爬取**：`forum crawl` 以關鍵字搜尋＋最新頁列表收集討論串，逐串抓第一樓（攻略、教學、整理文的知識多在一樓），預設 700ms 禮貌延遲；已收錄的串預設跳過（`--refresh` 重抓、更新 GP／回覆數與內文）。內文會轉純文字：保留段落換行，圖片以 `[圖片]` 標記、影片 `[影片]`。
-- **回文**：每串第一頁（20 樓）的回文一律收錄；**標題含「彙整」的討論串逐頁抓完**（`page=N` 分頁、上限 30 頁）。通關隊長彙整的紀錄在回文裡、以卡片編號記載（例如「11201/54/1 排行」），`forum backfill` 可為既有彙整串補抓、`forum thread <id> --fetch` 即時抓單一串（含全部回文）。
+- **回文**：每串第一頁（20 樓）的回文一律收錄；**標題含「彙整」的討論串逐頁抓完**（`page=N` 分頁、上限 30 頁）。通關隊長彙整的紀錄在回文裡、以卡片編號記載（例如「11201/54/1 排行」），`forum backfill` 可為既有彙整串補抓、`forum thread <id> --fetch` 即時抓單一串（含全部回文）。分頁中遇到維護頁、站方忽略 `page` 參數（回傳重複樓層）或解析不到回文時，該串標記為**部分抓取**：只更新、不刪除既有回文，`tos_forum_refresh` 與 `forum backfill` 會回報 `replies_partial`／`partial`。`tos_forum_get` 單串最多回傳 1000 則回文（`max_reply_chars` 控制總字數）。
 - **入庫**：`forum_threads`（標題、類型、子板、作者、時間、GP、回覆數、內文）＋ `forum_replies`（樓層、作者、時間、內文）＋ FTS5（與維基同一套 CJK 斷詞；每串一份文件＝標題＋第一樓＋回文）；`forum search` 先 AND 後 OR、再退 LIKE，命中在回文時附 `reply_floor`／`reply_snippet`，角色名會自動展開為卡片編號再檢索（`expanded_card_ids`）。
 - **術語表**：`community_terms` 由論壇文章整理出的黑話、簡稱、玩法與隊伍類型用語（詞義、分類、別名、出處）；`forum seed-terms --file <json>` 全量匯入，`term <關鍵字>` 查詢。
 - **給 Agent**：MCP 工具 `tos_forum_search`（文章檢索，回傳摘要片段；含回文命中與角色名展開）、`tos_forum_get`（第一樓全文＋`reply_posts` 回文，可截斷）、`tos_forum_refresh`（即時抓取，同步、可取消；`thread=<編號>` 抓單一串含全部回文）、`tos_terms`（術語表）。
@@ -383,6 +383,9 @@ cp -r skills/tos-strategy .claude/skills/
 # 1. 若來自單機版資料庫，先用 tos-seed 複製純遊戲／論壇表（排除個人健檢與舊租戶表）
 go build -o bin/tos-seed ./cmd/tos-seed
 bin/tos-seed --from data/tos.db --to /var/lib/tos-ai/tos.db
+# 目標的論壇資料較新時（例如遠端持續爬取）改用 --skip-forum：保留目標的
+# forum_threads／forum_replies／community_terms 與其 FTS 文件，只換其餘內容表
+bin/tos-seed --from data/tos.db --to /var/lib/tos-ai/tos.db --skip-forum
 
 # 2. 初始化第一位管理員並接手既有筆記（密碼由 stdin 讀取）
 printf 'YourStrongAdminPassword\n' | bin/tos-tool admin bootstrap --username admin --email admin@example.com --db /var/lib/tos-ai/tos.db

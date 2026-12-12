@@ -177,6 +177,10 @@ func cmdForumThread(args []string) error {
 			return err
 		}
 		th.Body = truncateRunesText(th.Body, *maxChars)
+		truncateReplyPosts(th, *maxReplyChars)
+		if th.RepliesPartial {
+			th.RepliesHint = strings.TrimSpace(th.RepliesHint + " 回文抓取中途失敗，只收錄部分回文；可稍後重試。")
+		}
 		if *jsonOut {
 			return printJSON(th)
 		}
@@ -197,6 +201,35 @@ func cmdForumThread(args []string) error {
 	}
 	printForumThread(th)
 	return nil
+}
+
+// truncateReplyPosts 依總字數上限截斷 th.ReplyPosts 並在截斷時補上提示
+// （--fetch 模式與 API 路徑的 max_reply_chars 行為一致）。
+func truncateReplyPosts(th *db.ForumThread, max int) {
+	if max <= 0 || len(th.ReplyPosts) == 0 {
+		return
+	}
+	total := len(th.ReplyPosts)
+	used := 0
+	kept := make([]db.ForumReply, 0, total)
+	cut := false
+	for _, r := range th.ReplyPosts {
+		rn := utf8.RuneCountInString(r.Body)
+		if used+rn > max {
+			if remain := max - used; remain >= 50 {
+				r.Body = truncateRunesText(r.Body, remain)
+				kept = append(kept, r)
+			}
+			cut = true
+			break
+		}
+		kept = append(kept, r)
+		used += rn
+	}
+	th.ReplyPosts = kept
+	if cut {
+		th.RepliesHint = strings.TrimSpace(th.RepliesHint + fmt.Sprintf(" 回文共 %d 則，已輸出前 %d 則（受 --max-reply-chars 字數上限）。", total, len(kept)))
+	}
 }
 
 // printForumThread 輸出單篇討論串（第一樓＋回文）。
@@ -295,10 +328,12 @@ func cmdForumBackfill(args []string) error {
 	progress := func(msg string) { fmt.Fprintln(os.Stderr, msg) }
 	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Minute)
 	defer cancel()
-	var done, replies, failed int
+	var done, replies, failed, partial int
 	var errs []string
+	aborted := ""
 	for i, th := range threads {
 		if ctx.Err() != nil {
+			aborted = "逾時（40 分鐘）"
 			break
 		}
 		thr, err := client.FetchThread(ctx, th.ThreadID, forum.ThreadOptions{AllReplies: true, MaxPages: *maxPages})
@@ -308,6 +343,7 @@ func cmdForumBackfill(args []string) error {
 				errs = append(errs, fmt.Sprintf("%d %s：%v", th.ThreadID, th.Title, err))
 			}
 			if errors.Is(err, forum.ErrThrottled) {
+				aborted = "巴哈限流"
 				break
 			}
 			continue
@@ -322,17 +358,31 @@ func cmdForumBackfill(args []string) error {
 		}
 		done++
 		replies += n
+		if !thr.Complete {
+			partial++
+		}
 		if (i+1)%20 == 0 {
 			progress(fmt.Sprintf("進度 %d/%d（回文 %d 則）…", i+1, len(threads), replies))
 		}
 	}
 	if *jsonOut {
-		return printJSON(map[string]any{
+		out := map[string]any{
 			"threads": len(threads), "done": done, "replies": replies,
-			"failed": failed, "errors": errs,
-		})
+			"partial": partial, "failed": failed, "errors": errs,
+		}
+		if aborted != "" {
+			out["aborted"] = aborted
+		}
+		return printJSON(out)
 	}
-	fmt.Printf("回文補抓完成：%d/%d 串、回文 %d 則、失敗 %d\n", done, len(threads), replies, failed)
+	msg := fmt.Sprintf("回文補抓完成：%d/%d 串、回文 %d 則、失敗 %d", done, len(threads), replies, failed)
+	if partial > 0 {
+		msg += fmt.Sprintf("、部分抓取 %d 串（分頁中斷，回文可能缺漏）", partial)
+	}
+	fmt.Println(msg)
+	if aborted != "" {
+		fmt.Printf("中止原因：%s（尚有 %d 串未處理）\n", aborted, len(threads)-done-failed)
+	}
 	for _, e := range errs {
 		fmt.Fprintln(os.Stderr, "  "+e)
 	}

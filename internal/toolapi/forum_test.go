@@ -1,6 +1,7 @@
 package toolapi
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -147,5 +148,111 @@ func TestForumSearchExpandsPartialCardName(t *testing.T) {
 	}
 	if len(hits) != 1 || hits[0].ThreadID != 701 || hits[0].ReplyFloor != 48 {
 		t.Fatalf("部分名稱展開後檢索 = %+v", hits)
+	}
+}
+
+func TestForumSearchDoesNotExpandGenericWords(t *testing.T) {
+	a := testAPI(t)
+	for _, c := range []struct {
+		id   int64
+		name string
+	}{
+		{30001, "地獄三頭犬"}, {30002, "地獄公爵 ‧ 巴尼爾"},
+	} {
+		if _, err := a.DB.SQL().Exec(`INSERT INTO cards(id, name) VALUES(?, ?)`, c.id, c.name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := a.DB.UpsertForumThread(&db.ForumThread{
+		ThreadID: 703, Title: "【攻略】地獄級攻略整理", Type: "攻略", Body: "地獄級關卡的通關心得。",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// 「地獄」是卡片名稱的前綴但只有 2 字：不可誤展開成地獄三頭犬等卡片。
+	_, expanded, err := a.ForumSearch("地獄 攻略", "", 5)
+	if err != nil {
+		t.Fatalf("ForumSearch: %v", err)
+	}
+	if len(expanded) != 0 {
+		t.Fatalf("泛用詞不應展開：%+v", expanded)
+	}
+}
+
+func TestForumSearchReservesSlotsForExpansion(t *testing.T) {
+	a := testAPI(t)
+	if _, err := a.DB.SQL().Exec(`INSERT INTO cards(id, name) VALUES(11201, '司波深雪')`); err != nil {
+		t.Fatal(err)
+	}
+	// 五篇第一樓提到「深雪」的文章把主結果塞滿。
+	for i := int64(1); i <= 5; i++ {
+		if err := a.DB.UpsertForumThread(&db.ForumThread{
+			ThreadID: 800 + i, Title: fmt.Sprintf("深雪攻略 %d", i), Type: "攻略",
+			Body: "司波深雪的配置心得。",
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// 只在回文寫編號的彙整串：主查詢不會命中，只能靠卡片編號展開找到。
+	if err := a.DB.UpsertForumThread(&db.ForumThread{
+		ThreadID: 900, Title: "【討論】十二月挑戰 通關隊長彙整", Type: "討論", Body: "收錄規則。",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.DB.UpsertForumReplies(900, []db.ForumReply{{Floor: 48, Body: "11201/54/1 排行"}}, true); err != nil {
+		t.Fatal(err)
+	}
+	hits, expanded, err := a.ForumSearch("深雪", "", 4)
+	if err != nil {
+		t.Fatalf("ForumSearch: %v", err)
+	}
+	if len(expanded) != 1 || expanded[0].ID != 11201 {
+		t.Fatalf("expanded = %+v", expanded)
+	}
+	found := false
+	for _, h := range hits {
+		if h.ThreadID == 900 && h.ReplyFloor == 48 {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("主結果飽和時展開結果被丟棄：%+v", hits)
+	}
+	if len(hits) != 4 {
+		t.Fatalf("hits = %d，預期 4（limit）", len(hits))
+	}
+}
+
+func TestForumThreadReplyLimitAndHint(t *testing.T) {
+	a := testAPI(t)
+	if err := a.DB.UpsertForumThread(&db.ForumThread{
+		ThreadID: 702, Title: "【討論】超大彙整串", Type: "討論", Replies: 310,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	replies := make([]db.ForumReply, 0, 310)
+	for i := 2; i <= 311; i++ {
+		replies = append(replies, db.ForumReply{Floor: i, Body: "11201/54/1 排行"})
+	}
+	if _, err := a.DB.UpsertForumReplies(702, replies, true); err != nil {
+		t.Fatal(err)
+	}
+	// 預設字數上限內：310 則全部回傳（不受舊有 300 則硬上限影響）、無提示。
+	th, err := a.ForumThread("702", 0, 0)
+	if err != nil {
+		t.Fatalf("ForumThread: %v", err)
+	}
+	if th.RepliesStored != 310 || len(th.ReplyPosts) != 310 {
+		t.Fatalf("回文未完整回傳：stored=%d posts=%d", th.RepliesStored, len(th.ReplyPosts))
+	}
+	if th.RepliesHint != "" {
+		t.Fatalf("未截斷時不應有提示：%q", th.RepliesHint)
+	}
+	// 字數上限截斷時提示需說明筆數與樓層序。
+	th2, err := a.ForumThread("702", 0, 1000)
+	if err != nil {
+		t.Fatalf("ForumThread(1000): %v", err)
+	}
+	if len(th2.ReplyPosts) >= 310 || th2.RepliesHint == "" {
+		t.Fatalf("字數上限截斷 = %d 則、hint=%q", len(th2.ReplyPosts), th2.RepliesHint)
 	}
 }

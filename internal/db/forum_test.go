@@ -250,25 +250,44 @@ func TestForumRepliesFlow(t *testing.T) {
 	if c, _ := d.ForumReplyCount(700); c != 1 {
 		t.Fatalf("完整抓取後回文數 = %d，預期 1", c)
 	}
+	// 完整抓取但解析不到任何回文（維護頁／版面改版）時不可清空既有資料。
+	if _, err := d.UpsertForumReplies(700, nil, true); err != nil {
+		t.Fatal(err)
+	}
+	if c, _ := d.ForumReplyCount(700); c != 1 {
+		t.Fatalf("空回文的完整抓取清掉了既有回文：%d", c)
+	}
 	// 重建後 FTS 同步：11201 不再命中。
 	if hits, err := d.SearchForum("11201", "", 10); err != nil || len(hits) != 0 {
 		t.Fatalf("移除回文後仍命中 11201：%+v, %v", hits, err)
 	}
 }
 
-func TestCardIDByName(t *testing.T) {
+func TestCardIDsByName(t *testing.T) {
 	d := openForumTestDB(t)
-	if _, err := d.SQL().Exec(`INSERT INTO cards(id, name) VALUES(11201, '深雪')`); err != nil {
-		t.Fatalf("預置卡片: %v", err)
+	for _, c := range []struct {
+		id   int64
+		name string
+	}{
+		{50052, "巡空號"}, {50053, "巡空號"}, {50056, "巡空號"},
+		{11201, "司波深雪"},
+	} {
+		if _, err := d.SQL().Exec(`INSERT INTO cards(id, name) VALUES(?, ?)`, c.id, c.name); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if id, ok := d.CardIDByName("深雪"); !ok || id != 11201 {
-		t.Fatalf("CardIDByName = %d, %v", id, ok)
+	// 同名多卡全部展開（不只最小編號）。
+	if ids := d.CardIDsByName("巡空號", 3); len(ids) != 3 || ids[0] != 50052 || ids[1] != 50053 || ids[2] != 50056 {
+		t.Fatalf("CardIDsByName(巡空號) = %v", ids)
 	}
-	if _, ok := d.CardIDByName("不存在"); ok {
-		t.Fatal("查無此卡應回 false")
+	if ids := d.CardIDsByName("司波深雪", 3); len(ids) != 1 || ids[0] != 11201 {
+		t.Fatalf("CardIDsByName(司波深雪) = %v", ids)
 	}
-	if _, ok := d.CardIDByName("  "); ok {
-		t.Fatal("空白名稱應回 false")
+	if ids := d.CardIDsByName("不存在", 3); ids != nil {
+		t.Fatalf("查無此卡應回 nil：%v", ids)
+	}
+	if ids := d.CardIDsByName("  ", 3); ids != nil {
+		t.Fatalf("空白名稱應回 nil：%v", ids)
 	}
 }
 
@@ -282,19 +301,36 @@ func TestCardIDsContaining(t *testing.T) {
 		{11211, "海邊追憶 ‧ 司波深雪"},
 		{20001, "火龍使"}, {20002, "水龍使"}, {20003, "木龍使"},
 		{20004, "光龍使"}, {20005, "暗龍使"}, {20006, "龍使王"},
+		{20007, "究極龍使"},
+		{30001, "地獄三頭犬"}, {30002, "地獄公爵 ‧ 巴尼爾"},
 	} {
 		if _, err := d.SQL().Exec(`INSERT INTO cards(id, name) VALUES(?, ?)`, c.id, c.name); err != nil {
 			t.Fatal(err)
 		}
 	}
+	// 後綴比對：「深雪」對到「司波深雪」「海邊追憶 ‧ 司波深雪」。
 	ids := d.CardIDsContaining("深雪", 5)
 	if len(ids) != 2 || ids[0] != 11201 || ids[1] != 11211 {
 		t.Fatalf("CardIDsContaining(深雪) = %v", ids)
 	}
+	// 單字查詢不展開。
 	if ids := d.CardIDsContaining("龍", 5); ids != nil {
 		t.Fatalf("單字查詢不應展開：%v", ids)
 	}
+	// 命中 6 張（後綴 5 張＋前綴「龍使王」不算、但「究極龍使」後綴命中）超過上限 → 不展開。
 	if ids := d.CardIDsContaining("龍使", 5); ids != nil {
-		t.Fatalf("命中 6 張超過上限應不展開：%v", ids)
+		t.Fatalf("命中超過上限應不展開：%v", ids)
+	}
+	// 泛用詞不誤展開：2 字前綴不算（「地獄」不應對到「地獄三頭犬」）。
+	if ids := d.CardIDsContaining("地獄", 5); ids != nil {
+		t.Fatalf("2 字前綴不應展開：%v", ids)
+	}
+	// 3 字前綴可展開。
+	if ids := d.CardIDsContaining("地獄三", 5); len(ids) != 1 || ids[0] != 30001 {
+		t.Fatalf("CardIDsContaining(地獄三) = %v", ids)
+	}
+	// 後綴（中間名）：巴尼爾。
+	if ids := d.CardIDsContaining("巴尼爾", 5); len(ids) != 1 || ids[0] != 30002 {
+		t.Fatalf("CardIDsContaining(巴尼爾) = %v", ids)
 	}
 }

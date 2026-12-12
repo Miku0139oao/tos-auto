@@ -38,6 +38,7 @@ func TestSeedCopiesContentOnly(t *testing.T) {
 		`INSERT INTO extreme_teams(leader_card_id) VALUES(1)`,
 		`INSERT INTO extreme_card_stats(sheet_id, gid, card_id) VALUES('sheet', 'gid', 1)`,
 		`INSERT INTO forum_threads(thread_id, title) VALUES(7, '文章')`,
+		`INSERT INTO forum_replies(thread_id, floor, body) VALUES(7, 48, '11201/54/1 排行')`,
 		`INSERT INTO community_terms(term) VALUES('拼圖盾')`,
 		`INSERT INTO team_skills(card_id, seq, description) VALUES(1, 1, '隊伍技')`,
 		`INSERT INTO fts(rowid, kind, ref_id, ref_key, name, tokens) VALUES(42, 'card', 1, '莫莉', '莫莉', '莫 莉')`,
@@ -80,7 +81,7 @@ func TestSeedCopiesContentOnly(t *testing.T) {
 		"cards": 1, "skills": 1, "stages": 1, "stage_waves": 1,
 		"tags": 1, "card_tags": 1, "skill_tags": 1, "aliases": 1,
 		"extreme_threads": 1, "extreme_tabs": 1, "extreme_teams": 1, "extreme_card_stats": 1,
-		"forum_threads": 1, "community_terms": 1, "team_skills": 1,
+		"forum_threads": 1, "forum_replies": 1, "community_terms": 1, "team_skills": 1,
 		"users": 0, "agent_notes": 0, "checkup_players": 0, "checkup_cards": 0,
 		"official_assets": 0, "official_tables": 0, "official_config": 0,
 	}
@@ -232,6 +233,7 @@ func TestSeedSkipForumPreservesTargetForum(t *testing.T) {
 	for _, stmt := range []string{
 		`INSERT INTO cards(id, name) VALUES(1, '莫莉')`,
 		`INSERT INTO forum_threads(thread_id, title) VALUES(7, '本機舊串')`,
+		`INSERT INTO forum_replies(thread_id, floor, body) VALUES(7, 2, '本機回文')`,
 		`INSERT INTO community_terms(term) VALUES('本機術語')`,
 		`INSERT INTO fts(rowid, kind, ref_id, ref_key, name, tokens) VALUES(42, 'card', 1, '莫莉', '莫莉', '莫 莉')`,
 		`INSERT INTO fts_rowids(kind, ref_id, fts_rowid) VALUES('card', 1, 42)`,
@@ -250,6 +252,7 @@ func TestSeedSkipForumPreservesTargetForum(t *testing.T) {
 	}
 	for _, stmt := range []string{
 		`INSERT INTO forum_threads(thread_id, title) VALUES(500, '遠端新串')`,
+		`INSERT INTO forum_replies(thread_id, floor, body) VALUES(500, 48, '11201/54/1 排行')`,
 		`INSERT INTO community_terms(term) VALUES('遠端術語')`,
 		`INSERT INTO fts(kind, ref_id, ref_key, name, tokens) VALUES('card', 9, '舊卡', '舊卡', '舊 卡')`,
 		`INSERT INTO fts_rowids(kind, ref_id, fts_rowid) SELECT 'card', 9, rowid FROM fts WHERE kind = 'card'`,
@@ -267,7 +270,7 @@ func TestSeedSkipForumPreservesTargetForum(t *testing.T) {
 		t.Fatalf("seed --skip-forum: %v", err)
 	}
 	for _, tr := range sum.Tables {
-		if tr.Name == "forum_threads" || tr.Name == "community_terms" || tr.Name == "fts_rowids" {
+		if tr.Name == "forum_threads" || tr.Name == "forum_replies" || tr.Name == "community_terms" || tr.Name == "fts_rowids" {
 			t.Fatalf("--skip-forum 不應複製 %s", tr.Name)
 		}
 	}
@@ -289,6 +292,14 @@ func TestSeedSkipForumPreservesTargetForum(t *testing.T) {
 	}
 	if err := q.SQL().QueryRow(`SELECT COUNT(*) FROM community_terms WHERE term = '遠端術語'`).Scan(&n); err != nil || n != 1 {
 		t.Fatalf("community_terms 遠端資料遺失：%d, %v", n, err)
+	}
+	// 回文同樣保留遠端（來源的回文不應進來）。
+	var body string
+	if err := q.SQL().QueryRow(`SELECT body FROM forum_replies WHERE thread_id = 500 AND floor = 48`).Scan(&body); err != nil || body != "11201/54/1 排行" {
+		t.Fatalf("遠端回文被動到：%q, %v", body, err)
+	}
+	if err := q.SQL().QueryRow(`SELECT COUNT(*) FROM forum_replies`).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("forum_replies 列數 = %d, %v（來源的回文不應進來）", n, err)
 	}
 
 	// fts：forum 文件仍是遠端的；card 文件已換成來源（舊卡 ref 9 消失）。

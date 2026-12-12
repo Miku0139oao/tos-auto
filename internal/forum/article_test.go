@@ -189,3 +189,66 @@ func TestParseRepliesSkipsDeletedFloor(t *testing.T) {
 		t.Fatalf("刪文佔位配對錯誤：%+v", rs)
 	}
 }
+
+// cbox_man 帶額外 class 時仍要解析出回文（與 cbox_txt 的容忍一致），
+// 否則整頁回文為空、complete 誤判為 true 會清掉既有資料。
+func TestParseRepliesClassVariant(t *testing.T) {
+	page := `<div class="cbox_man cbox_man--reply"><a href="/home/home.php?owner=z">z</a><span>2026-12-01 12:00:00</span><span class="cbox_man-floor">#7</span></div>` +
+		`<article class="cbox_txt" id="cf7">變體回文</article>`
+	rs := ParseReplies(page)
+	if len(rs) != 1 || rs[0].Floor != 7 || rs[0].Body != "變體回文" {
+		t.Fatalf("class 變體解析失敗：%+v", rs)
+	}
+}
+
+// page=2 回 200 但沒有文章（維護頁／防爬頁）時不可宣稱完整抓取。
+func TestFetchThreadIncompleteOnEmptyPage(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("page") == "2" {
+			fmt.Fprint(w, `<html><head><title>系統維護中</title></head><body>維護中</body></html>`)
+			return
+		}
+		fmt.Fprint(w, `<html><head><title>【討論】十二月挑戰 通關隊長彙整 @神魔之塔 哈啦板 - 巴哈姆特</title></head><body>`+
+			`<select onchange="changePage(this.value, 1);"><option value="1" selected>1 頁 / 2 頁</option><option value="2">2 頁 / 2 頁</option></select>`+
+			`<div class="cbox_man "><a href="/home/home.php?owner=op">op</a><span>2026-11-30 12:00:00</span><span class="cbox_man-floor">#1</span></div>`+
+			`<article class="cbox_txt" id="cf1">收錄規則。</article>`+
+			`<div class="cbox_man "><a href="/home/home.php?owner=a1">a1</a><span>2026-12-01 10:00:00</span><span class="cbox_man-floor">#2</span></div>`+
+			`<article class="cbox_txt" id="cf2">11201/54/1 排行</article></body></html>`)
+	}))
+	defer srv.Close()
+	c := &Client{HTTP: srv.Client(), Base: srv.URL, MinInterval: 0}
+	th, err := c.FetchThread(context.Background(), 732325, ThreadOptions{})
+	if err != nil {
+		t.Fatalf("FetchThread: %v", err)
+	}
+	if th.Complete {
+		t.Fatal("第 2 頁解析 0 則回文時 Complete 應為 false（否則 prune 會清掉既有回文）")
+	}
+	if len(th.Replies) != 1 || th.Replies[0].Floor != 2 {
+		t.Fatalf("第一頁回文 = %+v", th.Replies)
+	}
+}
+
+// 站方忽略 page 參數、每頁都回第一頁時（樓層全重複）也不可宣稱完整抓取。
+func TestFetchThreadIncompleteOnRepeatedPage(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `<html><head><title>【討論】十二月挑戰 通關隊長彙整 @神魔之塔 哈啦板 - 巴哈姆特</title></head><body>`+
+			`<select onchange="changePage(this.value, 1);"><option value="1" selected>1 頁 / 2 頁</option><option value="2">2 頁 / 2 頁</option></select>`+
+			`<div class="cbox_man "><a href="/home/home.php?owner=op">op</a><span>2026-11-30 12:00:00</span><span class="cbox_man-floor">#1</span></div>`+
+			`<article class="cbox_txt" id="cf1">收錄規則。</article>`+
+			`<div class="cbox_man "><a href="/home/home.php?owner=a1">a1</a><span>2026-12-01 10:00:00</span><span class="cbox_man-floor">#2</span></div>`+
+			`<article class="cbox_txt" id="cf2">11201/54/1 排行</article></body></html>`)
+	}))
+	defer srv.Close()
+	c := &Client{HTTP: srv.Client(), Base: srv.URL, MinInterval: 0}
+	th, err := c.FetchThread(context.Background(), 732325, ThreadOptions{})
+	if err != nil {
+		t.Fatalf("FetchThread: %v", err)
+	}
+	if th.Complete {
+		t.Fatal("page=2 回傳重複樓層時 Complete 應為 false")
+	}
+	if len(th.Replies) != 1 {
+		t.Fatalf("重複樓層應去重：%+v", th.Replies)
+	}
+}

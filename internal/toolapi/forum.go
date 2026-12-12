@@ -46,12 +46,8 @@ func (a *API) ForumSearch(query, typ string, limit int) ([]ForumHitView, []Forum
 		return nil, nil, err
 	}
 	expanded := a.expandCardNames(query)
-	for _, ex := range expanded {
-		more, err := a.DB.SearchForum(strconv.FormatInt(ex.ID, 10), typ, limit)
-		if err != nil {
-			return nil, nil, err
-		}
-		hits = mergeForumHits(hits, more, limit)
+	if len(expanded) > 0 {
+		hits = a.mergeExpandedHits(hits, expanded, typ, limit)
 	}
 	out := make([]ForumHitView, 0, len(hits))
 	for _, h := range hits {
@@ -80,9 +76,55 @@ func (a *API) ForumSearch(query, typ string, limit int) ([]ForumHitView, []Forum
 	return out, expanded, nil
 }
 
+// mergeExpandedHits 把卡片編號的檢索結果併入主結果（去重）。
+// 主結果已滿 limit 時為展開結果保留一小段名額（limit/4、最多 5 筆）：
+// 否則「主查詢命中很多文章、彙整串只在回文寫編號」時展開結果永遠被丟棄，
+// 深雪→11201 這類核心情境就看不到彙整串。
+func (a *API) mergeExpandedHits(hits []db.ForumHit, expanded []ForumCardExpansion, typ string, limit int) []db.ForumHit {
+	reserve := limit / 4
+	if reserve > 5 {
+		reserve = 5
+	}
+	if reserve <= 0 {
+		return hits
+	}
+	seen := make(map[int64]bool, len(hits))
+	for _, h := range hits {
+		seen[h.ThreadID] = true
+	}
+	var extra []db.ForumHit
+	for _, ex := range expanded {
+		if len(extra) >= reserve {
+			break
+		}
+		more, err := a.DB.SearchForum(strconv.FormatInt(ex.ID, 10), typ, limit)
+		if err != nil {
+			continue
+		}
+		for _, h := range more {
+			if seen[h.ThreadID] {
+				continue
+			}
+			seen[h.ThreadID] = true
+			extra = append(extra, h)
+			if len(extra) >= reserve {
+				break
+			}
+		}
+	}
+	if len(extra) == 0 {
+		return hits
+	}
+	if len(hits)+len(extra) > limit {
+		hits = hits[:limit-len(extra)]
+	}
+	return append(hits, extra...)
+}
+
 // expandCardNames 把查詢（整句與各詞）對應到卡片編號，最多展開 3 張。
-// 先比對完整名稱／別名；查無時退回「名稱包含」（例如「深雪」對到「司波深雪」），
-// 包含查詢命中超過 5 張視為過於寬鬆、不展開。
+// 先比對完整名稱／別名（同名多卡全數展開）；查無時退回受限的「名稱包含」
+// （查詢需為名稱後綴，或至少 3 字的名稱前綴，例如「深雪」對到「司波深雪」；
+// 「地獄」這類泛用詞不會誤展開成「地獄三頭犬」）。
 func (a *API) expandCardNames(query string) []ForumCardExpansion {
 	var out []ForumCardExpansion
 	seen := map[int64]bool{}
@@ -97,8 +139,10 @@ func (a *API) expandCardNames(query string) []ForumCardExpansion {
 		if len(out) >= 3 {
 			return
 		}
-		if id, ok := a.DB.CardIDByName(name); ok {
-			add(name, id)
+		if ids := a.DB.CardIDsByName(name, 3-len(out)); len(ids) > 0 {
+			for _, id := range ids {
+				add(name, id)
+			}
 			return
 		}
 		for _, id := range a.DB.CardIDsContaining(name, 5) {
@@ -116,22 +160,6 @@ func (a *API) expandCardNames(query string) []ForumCardExpansion {
 		}
 	}
 	return out
-}
-
-// mergeForumHits 把 more 中尚未出現的討論串接在 hits 之後（維持順序、去重、截斷）。
-func mergeForumHits(hits, more []db.ForumHit, limit int) []db.ForumHit {
-	seen := make(map[int64]bool, len(hits))
-	for _, h := range hits {
-		seen[h.ThreadID] = true
-	}
-	for _, h := range more {
-		if seen[h.ThreadID] || len(hits) >= limit {
-			continue
-		}
-		seen[h.ThreadID] = true
-		hits = append(hits, h)
-	}
-	return hits
 }
 
 var snARe = regexp.MustCompile(`snA=(\d+)`)
@@ -167,7 +195,7 @@ func (a *API) ForumThread(ident string, maxChars, maxReplyChars int) (*db.ForumT
 			return nil, err
 		}
 		if len(hits) == 0 {
-			return nil, fmt.Errorf("找不到與 %q 相關的討論串（可用 tos_forum_refresh 抓取板上新文章）", ident)
+			return nil, fmt.Errorf("找不到與 %q 相關的討論串（可用 tos_forum_refresh 抓取板上新文章；遠端站台為管理員權限）", ident)
 		}
 		t, err := a.DB.GetForumThread(hits[0].ThreadID)
 		if err != nil {
@@ -187,6 +215,7 @@ func (a *API) ForumThread(ident string, maxChars, maxReplyChars int) (*db.ForumT
 }
 
 // attachForumReplies 附上已收錄的回文（依樓層）；總字數超過 maxReplyChars 時截斷。
+// 讀取上限與 DB 一致（1000 則；單串最多約 600 樓），不會再有「調大參數也拿不到」的死角。
 func (a *API) attachForumReplies(th *db.ForumThread, maxReplyChars int) {
 	if maxReplyChars <= 0 {
 		maxReplyChars = 20000
@@ -197,32 +226,38 @@ func (a *API) attachForumReplies(th *db.ForumThread, maxReplyChars int) {
 	n, err := a.DB.ForumReplyCount(th.ThreadID)
 	if err != nil || n == 0 {
 		if th.Replies > 0 {
-			th.RepliesHint = "回文尚未收錄；可用 tos_forum_refresh（thread=<編號>）抓取。"
+			th.RepliesHint = "回文尚未收錄；可用 tos_forum_refresh（thread=<編號>；遠端站台為管理員權限）抓取。"
 		}
 		return
 	}
 	th.RepliesStored = n
-	replies, err := a.DB.ListForumReplies(th.ThreadID, 300)
+	replies, err := a.DB.ListForumReplies(th.ThreadID, 1000)
 	if err != nil {
 		return
 	}
+	const ellipsis = "……"
 	kept := make([]db.ForumReply, 0, len(replies))
 	used := 0
+	cut := false
 	for _, r := range replies {
 		rn := utf8.RuneCountInString(r.Body)
 		if used+rn > maxReplyChars {
-			if remain := maxReplyChars - used; remain >= 50 {
-				r.Body = truncateRunes(r.Body, remain, "……")
+			if remain := maxReplyChars - used - utf8.RuneCountInString(ellipsis); remain >= 50 {
+				r.Body = truncateRunes(r.Body, remain, ellipsis)
 				kept = append(kept, r)
 			}
+			cut = true
 			break
 		}
 		kept = append(kept, r)
 		used += rn
 	}
 	th.ReplyPosts = kept
-	if len(kept) < n {
-		th.RepliesHint = fmt.Sprintf("回文共 %d 則，已回傳 %d 則（可用 max_reply_chars 調整）。", n, len(kept))
+	switch {
+	case len(kept) < n:
+		th.RepliesHint = fmt.Sprintf("回文共 %d 則，已回傳前 %d 則（依樓層序；受 max_reply_chars 字數上限，可用 max_reply_chars 調整）。", n, len(kept))
+	case cut:
+		th.RepliesHint = fmt.Sprintf("回文共 %d 則，最後一則因 max_reply_chars 字數上限截斷（可用 max_reply_chars 調整）。", n)
 	}
 }
 

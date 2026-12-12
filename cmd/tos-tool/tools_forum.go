@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Miku0139oao/tos-auto/internal/db"
@@ -19,6 +20,10 @@ import (
 // newForumClient 可被測試替換，指向假的巴哈站台。
 var newForumClient = forum.NewClient
 
+// forumRefreshMu 讓 tos_forum_refresh 單飛：並行刷新會各自建 Client 與可寫連線，
+// 實際請求速率加倍且互相搶寫入，違背巴哈的禮貌延遲。
+var forumRefreshMu sync.Mutex
+
 // forumMCPTools 回傳巴哈社群知識相關的 MCP 工具。
 func forumMCPTools(api *toolapi.API) []mcp.Tool {
 	return []mcp.Tool{
@@ -29,7 +34,7 @@ func forumMCPTools(api *toolapi.API) []mcp.Tool {
 				"以及「通關隊長彙整」串的回文（回文以卡片編號記載通關紀錄，例如「11201/54/1 排行」）。" +
 				"查詢含角色名時會自動以對應卡片編號再檢索一次（expanded_card_ids 列出展開結果）；" +
 				"回傳標題、類型、作者、時間、GP、回覆數與摘要（命中在回文時附 reply_floor／reply_snippet）；需要全文時再用 tos_forum_get。" +
-				"板上新文章尚未收錄時，先用 tos_forum_refresh 抓取。",
+				"板上新文章尚未收錄時，先用 tos_forum_refresh 抓取（遠端站台為管理員權限）。",
 			InputSchema: obj(map[string]any{
 				"query": strProp("關鍵字（可多詞；先 AND 精確、無結果才 OR；角色名會自動展開為卡片編號）"),
 				"type":  strProp("只查某種文章類型（攻略／心得／密技／討論／情報…）"),
@@ -44,12 +49,12 @@ func forumMCPTools(api *toolapi.API) []mcp.Tool {
 			ReadOnly: true,
 			Description: "讀取一篇已收錄的巴哈討論串：第一樓全文＋已收錄回文（reply_posts，floor 為樓層）。" +
 				"「通關隊長彙整」串的通關紀錄在回文裡、以卡片編號記載（如「11201/54/1 排行」），reply_posts 會一併回傳；" +
-				"reply_posts 為空但 replies>0 時，用 tos_forum_refresh（thread=<編號>）補抓。" +
+				"reply_posts 為空但 replies>0 時，用 tos_forum_refresh（thread=<編號>）補抓（遠端站台為管理員權限）。" +
 				"以討論串編號、巴哈網址（snA=…）或標題關鍵字指定；內文過長會截斷（max_chars／max_reply_chars 可調）。",
 			InputSchema: obj(map[string]any{
 				"thread":          strProp("討論串編號、巴哈網址或標題關鍵字"),
 				"max_chars":       intProp("第一樓最多回傳幾個字（預設 6000，上限 20000）"),
-				"max_reply_chars": intProp("回文總字數上限（預設 20000，上限 60000）"),
+				"max_reply_chars": intProp("回文總字數上限（預設 20000，上限 60000；回文最多回傳 1000 則）"),
 			}, "thread"),
 			Handler: func(args map[string]any) (any, error) {
 				return mcpForumGet(api, args)
@@ -113,7 +118,7 @@ func mcpForumSearch(api *toolapi.API, args map[string]any) (any, error) {
 	}
 	if len(expanded) > 0 {
 		out["expanded_card_ids"] = expanded
-		out["note"] = "查詢含角色名，已同時以卡片編號檢索（通關隊長彙整的回文只寫編號，如「11201/54/1 排行」）。內文為摘要片段；全文（含回文）用 tos_forum_get（thread=編號）。"
+		out["note"] = "查詢含角色名，已同時以卡片編號檢索（通關隊長彙整的回文只寫編號，如「11201/54/1 排行」）；主結果已滿 limit 時展開結果可能僅部分併入。內文為摘要片段；全文（含回文）用 tos_forum_get（thread=編號）。"
 	}
 	return out, nil
 }
@@ -157,14 +162,20 @@ func parseForumThreadIdent(s string) (int64, bool) {
 }
 
 // forumThreadIDArg 解析 tos_forum_refresh 的 thread 參數（編號或網址）；未提供時 ok=false。
+// 有提供但型別不是字串／數字（例如 bool、object）時 bad=true——不可靜默當成
+// 「沒給 thread」而改跑最新頁全量 crawl。
 func forumThreadIDArg(args map[string]any) (id int64, ok bool, bad bool) {
-	s := strings.TrimSpace(argStr(args, "thread"))
-	if s == "" {
-		switch v := args["thread"].(type) {
+	var s string
+	if v, exists := args["thread"]; exists && v != nil {
+		switch t := v.(type) {
+		case string:
+			s = strings.TrimSpace(t)
 		case float64:
-			s = strconv.FormatInt(int64(v), 10)
+			s = strconv.FormatInt(int64(t), 10)
 		case int:
-			s = strconv.Itoa(v)
+			s = strconv.Itoa(t)
+		default:
+			return 0, false, true
 		}
 	}
 	if s == "" {
@@ -181,6 +192,8 @@ func mcpForumRefresh(parent context.Context, api *toolapi.API, args map[string]a
 	if bad {
 		return nil, fmt.Errorf("thread 需為討論串編號或巴哈網址（snA=…）")
 	}
+	forumRefreshMu.Lock()
+	defer forumRefreshMu.Unlock()
 	d, err := db.Open(api.DB.Path())
 	if err != nil {
 		return nil, fmt.Errorf("開啟資料庫（可寫）: %w", err)
@@ -194,9 +207,13 @@ func mcpForumRefresh(parent context.Context, api *toolapi.API, args map[string]a
 		if err != nil {
 			return nil, err
 		}
+		note := fmt.Sprintf("已刷新討論串（第一樓＋回文 %d 則）並更新本機資料庫；用 tos_forum_get 讀取。", th.RepliesStored)
+		if th.RepliesPartial {
+			note = fmt.Sprintf("已刷新討論串，但回文抓取中途失敗，只收錄部分回文（已存 %d 則，其餘樓層可能缺漏；可稍後再試）。用 tos_forum_get 讀取。", th.RepliesStored)
+		}
 		return map[string]any{
 			"thread": th,
-			"note":   "已刷新討論串（第一樓＋全部回文）並更新本機資料庫；用 tos_forum_get 讀取。",
+			"note":   note,
 		}, nil
 	}
 	latestPages := argInt(args, "latest_pages", 5)

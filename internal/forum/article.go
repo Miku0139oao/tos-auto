@@ -45,7 +45,10 @@ var (
 	// 手機版一頁 20 樓；頁碼選單為「N 頁 / M 頁」的 <option>。
 	// 解析時以 cbox_man 起點切塊、每塊只配自己的 article：刪文佔位（有 cbox_man
 	// 卻沒有 cbox_txt）不會把下一樓的內文誤配到前一樓。
-	postStartRe  = regexp.MustCompile(`<div class="cbox_man\s*">`)
+	// class 容忍額外變體（如 cbox_man foo），與 firstArtRe 對 cbox_txt 的容忍一致：
+	// 若只接受恰為 cbox_man，站方加 class 時 ParseArticle 仍成功而回文全空，
+	// complete=true 的 prune 會把既有回文清光。
+	postStartRe  = regexp.MustCompile(`<div class="cbox_man[^"]*">`)
 	floorRe      = regexp.MustCompile(`cbox_man-floor">#(\d+)`)
 	pageOptionRe = regexp.MustCompile(`<option value="\d+"[^>]*>\s*\d+\s*頁\s*/\s*(\d+)\s*頁`)
 
@@ -212,7 +215,9 @@ func (c *Client) FetchThread(ctx context.Context, id int64, opts ThreadOptions) 
 		maxPages = maxReplyPages
 	}
 	if !full || th.TotalPages <= 1 {
-		th.Complete = th.TotalPages <= 1
+		// 只有一頁（或無須逐頁）時視為完整；但整串解析不到任何回文時不能宣稱完整，
+		// 因為 complete=true 的 prune 會把先前收錄的回文清光（維護頁、版面改版）。
+		th.Complete = th.TotalPages <= 1 && len(th.Replies) > 0
 		return th, nil
 	}
 	pages := th.TotalPages
@@ -220,6 +225,14 @@ func (c *Client) FetchThread(ctx context.Context, id int64, opts ThreadOptions) 
 		pages = maxPages
 	}
 	th.Complete = pages >= th.TotalPages
+	if len(th.Replies) == 0 {
+		// 第一頁（第 2–20 樓）解析不到任何回文：頁面異常或版面改版，不可信任。
+		th.Complete = false
+	}
+	seen := make(map[int]bool, len(th.Replies))
+	for _, r := range th.Replies {
+		seen[r.Floor] = true
+	}
 	for p := 2; p <= pages; p++ {
 		u := fmt.Sprintf("%s/forum/C.php?bsn=%s&snA=%d&bpage=1&ltype=&page=%d", c.Base, BoardBSN, id, p)
 		page, err := c.get(ctx, u, c.listReferer())
@@ -230,9 +243,27 @@ func (c *Client) FetchThread(ctx context.Context, id int64, opts ThreadOptions) 
 			th.Complete = false
 			break
 		}
-		th.Replies = append(th.Replies, ParseReplies(string(page))...)
+		replies := ParseReplies(string(page))
+		fresh := 0
+		for _, r := range replies {
+			if !seen[r.Floor] {
+				fresh++
+			}
+		}
+		// 正常分頁每頁都應帶來新樓層；解析 0 則或全是重複樓層，代表站方回了
+		// 維護頁／防爬頁，或忽略 page 參數又回第一頁——這種頁面不能算完整抓取。
+		if fresh == 0 {
+			th.Complete = false
+		}
+		for _, r := range replies {
+			seen[r.Floor] = true
+		}
+		th.Replies = append(th.Replies, replies...)
 	}
 	th.Replies = dedupeReplies(th.Replies)
+	if len(th.Replies) == 0 {
+		th.Complete = false
+	}
 	return th, nil
 }
 
