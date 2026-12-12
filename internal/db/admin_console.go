@@ -159,6 +159,63 @@ func (d *DB) SetAdminNote(userID int64, note string) error {
 	return nil
 }
 
+// ───────────────────────── 用量歷史與重置（§5 詳情頁） ─────────────────────────
+
+// AdminUsageHistory 回傳使用者近 days 天（含 today、SGT 日曆日）的每日 MCP 呼叫，
+// 無呼叫日補零，最新日期在前；供 admin 詳情頁用量卡使用。查詢帶 day<=today 上界：
+// 時鐘倒退可能留下「未來日期」的列，不能讓它們佔用名額擠掉視窗最舊一天。
+func (d *DB) AdminUsageHistory(userID int64, today string, days int) ([]UsageDailyRow, error) {
+	if days <= 0 || days > 90 {
+		days = 14
+	}
+	end, err := time.Parse("2006-01-02", today)
+	if err != nil {
+		return nil, fmt.Errorf("db: 無效的日期 %q", today)
+	}
+	since := end.AddDate(0, 0, -(days - 1)).Format("2006-01-02")
+	rows, err := d.sql.Query(`SELECT day, mcp_calls FROM usage_daily
+		WHERE user_id = ? AND day >= ? AND day <= ? ORDER BY day DESC LIMIT ?`,
+		userID, since, today, days)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	byDay := make(map[string]int64, days)
+	for rows.Next() {
+		var day string
+		var calls int64
+		if err := rows.Scan(&day, &calls); err != nil {
+			return nil, err
+		}
+		byDay[day] = calls
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	out := make([]UsageDailyRow, 0, days)
+	for i := 0; i < days; i++ {
+		day := end.AddDate(0, 0, -i).Format("2006-01-02")
+		out = append(out, UsageDailyRow{Day: day, Calls: byDay[day]})
+	}
+	return out, nil
+}
+
+// ResetUsageToday 將使用者當日 MCP 用量歸零（admin 重置今日用量），回傳先前的
+// 呼叫數。只清 usage_daily 當日列，不影響稽核日誌、配額設定與其他日期；
+// 重置後才計數的請求自 1 重新累加。
+func (d *DB) ResetUsageToday(userID int64, day string) (int64, error) {
+	var was int64
+	err := d.Tx(func(tx *sql.Tx) error {
+		if err := tx.QueryRow(`SELECT mcp_calls FROM usage_daily WHERE user_id = ? AND day = ?`,
+			userID, day).Scan(&was); err != nil && err != sql.ErrNoRows {
+			return err
+		}
+		_, err := tx.Exec(`DELETE FROM usage_daily WHERE user_id = ? AND day = ?`, userID, day)
+		return err
+	})
+	return was, err
+}
+
 // ───────────────────────── 使用者概況／詳情（§5、§6.2） ─────────────────────────
 
 // AdminUserInfo 是 /admin/users 一列與 /admin/users/{id} 基本資料所需的欄位。
@@ -183,6 +240,7 @@ type AdminUserInfo struct {
 	CheckupBound   bool
 	CheckupSync    string
 	AdminNote      string
+	DiscordAvatar  string // Discord 頭像 hash（v20；顯示經 /admin/users/{id}/avatar 代理）
 }
 
 const adminUserCols = `
@@ -199,14 +257,16 @@ const adminUserCols = `
 	         COALESCE((SELECT s.ip FROM sessions s WHERE s.user_id = u.id AND s.ip != '' ORDER BY s.created_at DESC LIMIT 1), '')),
 	EXISTS(SELECT 1 FROM checkup_bindings cb WHERE cb.user_id = u.id),
 	COALESCE((SELECT cb.last_sync_at FROM checkup_bindings cb WHERE cb.user_id = u.id), ''),
-	COALESCE(u.admin_note, '')`
+	COALESCE(u.admin_note, ''),
+	COALESCE(u.discord_avatar, '')`
 
 func scanAdminUser(row interface{ Scan(...any) error }) (AdminUserInfo, error) {
 	var u AdminUserInfo
 	err := row.Scan(&u.ID, &u.Username, &u.Email, &u.Role, &u.Status,
 		&u.Plan, &u.QuotaOverride, &u.CreatedAt, &u.DiscordLinked,
 		&u.TodayCalls, &u.NoteCount, &u.ActiveTokens, &u.PasskeyCount,
-		&u.LastActivity, &u.LastIP, &u.CheckupBound, &u.CheckupSync, &u.AdminNote)
+		&u.LastActivity, &u.LastIP, &u.CheckupBound, &u.CheckupSync, &u.AdminNote,
+		&u.DiscordAvatar)
 	return u, err
 }
 

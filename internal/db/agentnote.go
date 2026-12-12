@@ -12,6 +12,7 @@ package db
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -30,15 +31,17 @@ type AgentNote struct {
 	Hits      int    `json:"hits,omitempty"`
 	CreatedAt string `json:"created_at,omitempty"`
 	UpdatedAt string `json:"updated_at,omitempty"`
+	// ProposedAt 非空＝已投稿共用層、等待管理員審核（schema v21）。
+	ProposedAt string `json:"proposed_at,omitempty"`
 }
 
-const agentNoteCols = `id, kind, key, text, source, status, ref, hits, created_at, updated_at`
+const agentNoteCols = `id, kind, key, text, source, status, ref, hits, created_at, updated_at, COALESCE(proposed_at, '')`
 
 func scanAgentNotes(rows *sql.Rows) ([]AgentNote, error) {
 	var out []AgentNote
 	for rows.Next() {
 		var n AgentNote
-		if err := rows.Scan(&n.ID, &n.Kind, &n.Key, &n.Text, &n.Source, &n.Status, &n.Ref, &n.Hits, &n.CreatedAt, &n.UpdatedAt); err != nil {
+		if err := rows.Scan(&n.ID, &n.Kind, &n.Key, &n.Text, &n.Source, &n.Status, &n.Ref, &n.Hits, &n.CreatedAt, &n.UpdatedAt, &n.ProposedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, n)
@@ -362,4 +365,171 @@ func (d *DB) NotesForExport(userID int64) ([]AgentNote, error) {
 	}
 	defer rows.Close()
 	return scanAgentNotes(rows)
+}
+
+// ───────────────────────── 共用知識層投稿（v21） ─────────────────────────
+//
+// 流程：使用者把私人筆記投稿（proposed_at 非空）→ 管理員於 /admin/notes 審核 →
+// 採納（AdoptProposal，沿用 promote 機制進共享層）或退回（RejectProposal，清標記）。
+// 採納後 origin_user_id 記錄原擁有者、promoted_at 記錄時間，可經 DemoteNote 還原。
+
+// NoteProposal 是一則待審核的共用層投稿。
+type NoteProposal struct {
+	ID         int    `json:"id"`
+	UserID     int64  `json:"user_id"`
+	Username   string `json:"username"`
+	Kind       string `json:"kind"`
+	Key        string `json:"key,omitempty"`
+	Text       string `json:"text"`
+	Source     string `json:"source,omitempty"`
+	Status     string `json:"status"`
+	CreatedAt  string `json:"created_at,omitempty"`
+	ProposedAt string `json:"proposed_at,omitempty"`
+}
+
+// AdoptedNote 是一則已採納進共享層（來自投稿或管理員 promote）的筆記，供審核頁還原。
+type AdoptedNote struct {
+	ID         int    `json:"id"`
+	OwnerID    int64  `json:"owner_id"`
+	Username   string `json:"username"`
+	Kind       string `json:"kind"`
+	Key        string `json:"key,omitempty"`
+	Text       string `json:"text"`
+	PromotedAt string `json:"promoted_at,omitempty"`
+}
+
+// ProposeNote 讓使用者把自己的私人筆記投稿到共用層審核佇列（重複投稿只更新時間）。
+func (d *DB) ProposeNote(userID int64, noteID int) error {
+	if userID <= 0 || noteID <= 0 {
+		return fmt.Errorf("找不到可投稿的筆記 #%d（僅能投稿自己的私人筆記）", noteID)
+	}
+	now := time.Now().Format("2006-01-02 15:04:05")
+	res, err := d.sql.Exec(`UPDATE agent_notes SET proposed_at = ?, updated_at = ?
+		WHERE id = ? AND user_id = ?`, now, now, noteID, userID)
+	if err != nil {
+		return err
+	}
+	if rows, _ := res.RowsAffected(); rows == 0 {
+		return fmt.Errorf("找不到可投稿的筆記 #%d（僅能投稿自己的私人筆記）", noteID)
+	}
+	return nil
+}
+
+// WithdrawProposal 撤回自己尚未被審核的投稿；筆記維持私人。
+func (d *DB) WithdrawProposal(userID int64, noteID int) error {
+	if userID <= 0 || noteID <= 0 {
+		return fmt.Errorf("找不到已投稿的筆記 #%d", noteID)
+	}
+	now := time.Now().Format("2006-01-02 15:04:05")
+	res, err := d.sql.Exec(`UPDATE agent_notes SET proposed_at = '', updated_at = ?
+		WHERE id = ? AND user_id = ? AND proposed_at <> ''`, now, noteID, userID)
+	if err != nil {
+		return err
+	}
+	if rows, _ := res.RowsAffected(); rows == 0 {
+		return fmt.Errorf("找不到已投稿的筆記 #%d", noteID)
+	}
+	return nil
+}
+
+// ListNoteProposals 列出待審核的投稿（先投稿者在前）。
+func (d *DB) ListNoteProposals(limit int) ([]NoteProposal, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 100
+	}
+	rows, err := d.sql.Query(`SELECT n.id, n.user_id, COALESCE(u.username, ''), n.kind, n.key, n.text,
+			n.source, n.status, n.created_at, n.proposed_at
+		FROM agent_notes n LEFT JOIN users u ON u.id = n.user_id
+		WHERE n.user_id > 0 AND n.proposed_at <> ''
+		ORDER BY n.proposed_at, n.id LIMIT ?`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []NoteProposal
+	for rows.Next() {
+		var p NoteProposal
+		if err := rows.Scan(&p.ID, &p.UserID, &p.Username, &p.Kind, &p.Key, &p.Text,
+			&p.Source, &p.Status, &p.CreatedAt, &p.ProposedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
+// ProposalsPending 回傳待審核投稿的數量（admin 導覽徽章用）。
+func (d *DB) ProposalsPending() (int64, error) {
+	var n int64
+	err := d.sql.QueryRow(`SELECT COUNT(*) FROM agent_notes WHERE user_id > 0 AND proposed_at <> ''`).Scan(&n)
+	return n, err
+}
+
+// AdoptProposal 由管理員採納一則投稿：搬進共享層（user_id=0），記錄 origin_user_id
+// 與 promoted_at，並清除 proposed_at。回傳原擁有者 ID（稽核用）。
+func (d *DB) AdoptProposal(noteID int) (int64, error) {
+	tx, err := d.sql.Begin()
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	var owner int64
+	err = tx.QueryRow(`SELECT user_id FROM agent_notes
+		WHERE id = ? AND user_id > 0 AND proposed_at <> ''`, noteID).Scan(&owner)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return 0, fmt.Errorf("找不到待審核的投稿 #%d", noteID)
+		}
+		return 0, err
+	}
+	now := time.Now().Format("2006-01-02 15:04:05")
+	if _, err := tx.Exec(`UPDATE agent_notes
+		SET origin_user_id = user_id, user_id = 0, promoted_at = ?, proposed_at = '', updated_at = ?
+		WHERE id = ?`, now, now, noteID); err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	return owner, nil
+}
+
+// RejectProposal 退回一則投稿：清除 proposed_at，筆記維持私人。
+func (d *DB) RejectProposal(noteID int) error {
+	now := time.Now().Format("2006-01-02 15:04:05")
+	res, err := d.sql.Exec(`UPDATE agent_notes SET proposed_at = '', updated_at = ?
+		WHERE id = ? AND user_id > 0 AND proposed_at <> ''`, now, noteID)
+	if err != nil {
+		return err
+	}
+	if rows, _ := res.RowsAffected(); rows == 0 {
+		return fmt.Errorf("找不到待審核的投稿 #%d", noteID)
+	}
+	return nil
+}
+
+// ListAdoptedNotes 列出已進共享層、來自使用者（origin_user_id 非空）的筆記，
+// 供 /admin/notes 檢視與還原。
+func (d *DB) ListAdoptedNotes(limit int) ([]AdoptedNote, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 100
+	}
+	rows, err := d.sql.Query(`SELECT n.id, COALESCE(n.origin_user_id, 0), COALESCE(u.username, ''),
+			n.kind, n.key, n.text, n.promoted_at
+		FROM agent_notes n LEFT JOIN users u ON u.id = n.origin_user_id
+		WHERE n.user_id = 0 AND n.origin_user_id IS NOT NULL
+		ORDER BY n.promoted_at DESC, n.id DESC LIMIT ?`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []AdoptedNote
+	for rows.Next() {
+		var a AdoptedNote
+		if err := rows.Scan(&a.ID, &a.OwnerID, &a.Username, &a.Kind, &a.Key, &a.Text, &a.PromotedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
 }

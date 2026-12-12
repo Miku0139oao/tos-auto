@@ -69,7 +69,7 @@ agy mcp add --type http -H "Authorization: Bearer YOUR_TOKEN" tos-copilot https:
 {"mcpServers":{"tos-copilot":{"type":"http","url":"https://tos-ai.app/mcp","headers":{"Authorization":"Bearer ${TOS_MCP_TOKEN}"}}}}
 ```
 
-### 遠端可用工具（一般使用者 18 個；管理員 23 個）
+### 遠端可用工具（一般使用者 19 個；管理員 24 個）
 
 | 工具 | 主要參數 | 用途 |
 |---|---|---|
@@ -81,9 +81,10 @@ agy mcp add --type http -H "Authorization: Bearer YOUR_TOKEN" tos-copilot https:
 | `tos_enemy_skills` | `query`、`family`、`limit` | 敵技檢索與家族成員 |
 | `tos_counters` | `enemy`、`limit` | 解盾對照（硬解標籤＋軟解策略） |
 | `tos_find_cards_by_tag` | `tag`、`limit` | 依功能標籤找卡 |
+| `tos_render_image` | `kind`、`key`、`force`、`png` | 卡片／敵技／關卡攻略圖卡（預設回 PNG，`png:false` 取 SVG） |
 | `tos_extreme_rank` | `stage`、`global`、`card`、`limit` | 極限通關隊長／成員排行 |
-| `tos_forum_search` | `query`、`type`、`limit` | 巴哈社群文章檢索 |
-| `tos_forum_get` | `thread`、`max_chars` | 討論串第一樓全文 |
+| `tos_forum_search` | `query`、`type`、`limit` | 巴哈社群文章檢索（含回文；角色名自動展開為卡片編號） |
+| `tos_forum_get` | `thread`、`max_chars`、`max_reply_chars` | 討論串第一樓全文＋已收錄回文（`reply_posts`） |
 | `tos_terms` | `query`、`category`、`limit` | 社群術語表 |
 | `tos_team_skill` | `card`、`query`、`limit` | 隊伍技原文與發動條件 |
 | `tos_remember` | `text`、`kind`、`key`、`source`、`status`、`ref`、`id` | 寫入個人筆記（管理員可 `shared=true` 發布到共用層） |
@@ -92,13 +93,13 @@ agy mcp add --type http -H "Authorization: Bearer YOUR_TOKEN" tos-copilot https:
 | `tos_checkup_rank` | `stage`、`uid`（同上）、`top` | 以已綁定背包做個人化極限通關組隊排行（可組出／缺卡最少） |
 | `tos_checkup_popular` | `action`、`leader_id`、`floor_id`、`limit` | 健檢中心全體統計（常見隊長／隊員／建議隊伍；免綁定） |
 
-管理員另有 5 個工具：`tos_extreme_refresh`（即時刷新極限通關彙整）、`tos_forum_refresh`（即時抓取社群文章）、`tos_db_stats`（資料量與新鮮度）、`tos_note_promote`／`tos_note_demote`（共用知識層管理）。
+管理員另有 5 個工具：`tos_extreme_refresh`（即時刷新極限通關彙整）、`tos_forum_refresh`（即時抓取社群文章；`thread` 可只刷新單一串並抓全部回文）、`tos_db_stats`（資料量與新鮮度）、`tos_note_promote`／`tos_note_demote`（共用知識層管理）。
 
 健檢工具（`tos_checkup_profile`／`tos_checkup_rank`）需先在帳號中心 [`/account/checkup`](https://tos-ai.app/account/checkup) 以 UID＋遊戲內活動驗證碼綁定（驗證碼只用一次、不落地、不寫日誌；token 以 AES-256-GCM 密文保存），且只能查自己的背包；未綁定時工具會回引導訊息。`tos_checkup_popular`（全體統計）免綁定。`/account/checkup/analysis` 另提供確定性「組隊分析」頁（逐波敵技、解盾對策、背包可出隊伍、巴哈 GP 前 5 劇本、可複製提示詞），內部查詢不計 MCP 每日配額。
 
-遠端刻意不提供、僅限本機版：`tos_render_image`（圖卡渲染，不耗用伺服器資源）。
+圖卡渲染本機與遠端都提供：`tos_render_image` 在伺服器以 `rsvg-convert`（備援 Inkscape／無頭瀏覽器）把 SVG 轉成 PNG，中文字型用 Noto Sans CJK；預設直接回 PNG（聊天與下載都方便），`png:false` 才取 SVG。
 
-多租戶隔離：私人筆記（`tos_remember`／`tos_recall`）依帳號完全隔離；共用知識層全體唯讀，僅管理員可發布（`shared=true` 或 `tos_note_promote`）。
+多租戶隔離：私人筆記（`tos_remember`／`tos_recall`）依帳號完全隔離；共用知識層全體可讀，一般使用者只能「投稿」、由管理員在 `/admin/notes` 採納後才進共用層（管理員也可用 `shared=true` 或 `tos_note_promote` 直接發布）。
 
 ### 配額與限制
 
@@ -141,7 +142,7 @@ curl -s https://tos-ai.app/mcp \
 - **登入方式**：Passkey（WebAuthn，可登錄多把）、Discord OAuth（可綁定／解除）、帳號密碼（Argon2id）；恢復碼可重設密碼並撤銷所有 token 與 session；改密碼會撤銷其他裝置的 session。
 - **工作階段與 Passkey**：`/account/sessions` 列出作用中登入（裝置解析、來源 IP、建立／最後活動時間、目前裝置徽章），可逐筆撤銷或「登出其他所有裝置」；同頁管理 Passkey。`/account/recovery` 顯示恢復碼剩餘組數、重新產生、複製全部與下載 `.txt`。
 - **Token 管理**：`/account/tokens` 建立（30／90／365 天或永久）、重新命名、撤銷，並顯示建立與最後使用時間。
-- **我的筆記**：`/account/notes` 檢視／搜尋／分類篩選／刪除 MCP 私人筆記（寫入只走 MCP；管理員可發布到共用層或還原）。
+- **我的筆記**：`/account/notes` 檢視／搜尋／分類篩選／刪除 MCP 私人筆記（寫入只走 MCP；每人上限 2,000 則／8 MiB）；可把筆記「投稿共用」，經管理員於 `/admin/notes` 採納後成為共享知識（可還原）；管理員另有直接發布／還原。
 - **使用日誌**：`/account/logs` 顯示近 30 日每日呼叫量、熱門工具 Top 5、成功率與平均延遲，以及登入、Passkey、Token、Discord、MCP 呼叫的活動日誌（顯示**來源 IP**、狀態與延遲；User-Agent 會寫入日誌資料並包含在匯出檔；保留近 30 天、每日自動修剪）。MCP 日誌只記工具名與參數摘要（白名單欄位），不記錄筆記內容。
 - **健檢中心**：`/account/checkup` 以 UID＋活動驗證碼綁定（覆蓋舊 token）；背包快照超過 12 小時會在開頁或呼叫工具時隨選更新，失效只標記不阻塞；同頁提供背包摘要。`/account/checkup/analysis` 為組隊分析分頁。解除綁定或刪帳會刪除加密 token，最後一個綁定移除時一併刪除該 UID 快照；匯出檔只含 UID 與時戳，管理員只看得到「已綁定＋最後同步時間」。
 - **管理員**：`/account/admin` 提供全站使用者摘要（今日呼叫、筆記數、有效 Token／Passkey、最後 IP、健檢綁定狀態）與可依使用者／類型篩選的稽核日誌；可停用／啟用帳號（需輸入使用者名稱確認）與撤銷某人全部 Token，操作寫入日誌。
@@ -151,7 +152,7 @@ curl -s https://tos-ai.app/mcp \
 
 | 模式 | 工具數 | 包含範圍 | 差異說明 |
 |---|---|---|---|
-| **託管遠端 MCP**（`tos-tool serve`） | 18 個（管理員 23 個） | 圖鑑／關卡／敵技／解盾／隊伍技／極限通關／論壇與術語／個人與共用筆記／健檢（需綁定） | 關閉圖卡渲染；健檢 profile／rank 需帳號中心綁定且僅限本人；極限／論壇即時刷新與共用筆記管理僅管理員可用 |
+| **託管遠端 MCP**（`tos-tool serve`） | 19 個（管理員 24 個） | 圖鑑／關卡／敵技／解盾／隊伍技／極限通關／論壇與術語／圖卡渲染／個人與共用筆記／健檢（需綁定） | 圖卡在伺服器端轉 PNG；健檢 profile／rank 需帳號中心綁定且僅限本人；極限／論壇即時刷新與共用筆記採納僅管理員可用；一般使用者投稿共用層經管理員審核 |
 | **本機 stdio／CLI**（`tos-tool mcp`） | 22 個 | 全部檢索與記憶＋`tos_render_image`（SVG/PNG）、`tos_extreme_refresh`、`tos_forum_refresh`、`tos_checkup_*`、`tos_db_stats` | 資料與健檢 token 全留本機，可離線查卡與產出圖卡 |
 
 ### 目錄結構
@@ -240,9 +241,10 @@ bin/tos-tool extreme reimport                  # 以既有資料重算關卡對�
 bin/tos-tool extreme rank --stage 為歌姬獻上喝采  # 極限通關隊長／成員排行（--global、--card N）
 bin/tos-tool forum crawl --keywords "術語,新手,組隊,轉珠,龍刻" --latest-pages 10  # 爬取巴哈社群文章
 bin/tos-tool forum search 界王拳              # 檢索社群文章（標題、內文摘要；--type 攻略）
-bin/tos-tool forum thread 697991              # 單篇討論串第一樓全文（編號／網址／標題關鍵字）
+bin/tos-tool forum thread 697991              # 單篇討論串（第一樓＋已收錄回文；--fetch 即時抓取含全部回文）
+bin/tos-tool forum backfill                   # 為已收錄的彙整串補抓回文（--filter、--limit、--max-pages）
 bin/tos-tool forum list --type 攻略           # 已收錄文章清單
-bin/tos-tool forum stats                      # 社群語料統計（篇數、字數、類型分布）
+bin/tos-tool forum stats                      # 社群語料統計（篇數、字數、回文數、類型分布）
 bin/tos-tool forum seed-terms --file terms.json  # 匯入社群術語表
 bin/tos-tool forum export --out data/forum-export # 匯出語料 Markdown 批次
 bin/tos-tool term 空轉                        # 查詢社群術語表（--category 轉珠）
@@ -293,10 +295,11 @@ Agent 查到資料後，可直接把卡片、敵技或關卡渲染成可分享�
 攻略資料庫之外，`tos-tool forum` 會把巴哈神魔板（`bsn=23805`）的**社群文章**收進本機，補上「玩家怎麼講、怎麼玩」：
 
 - **入口**：桌面版 `forum.gamer.com.tw` 與 `api.gamer.com.tw` 的看板端點都取不到完整資料；本工具走**手機版** `m.gamer.com.tw` 的 AJAX 列表與 `C.php` 文章頁（伺服器端渲染 HTML），與極限通關彙整同一條路。
-- **爬取**：`forum crawl` 以關鍵字搜尋＋最新頁列表收集討論串，逐串抓**第一樓**（攻略、教學、整理文的知識幾乎都在一樓），預設 700ms 禮貌延遲；已收錄的串預設跳過（`--refresh` 重抓、更新 GP／回覆數與內文）。內文會轉純文字：保留段落換行，圖片以 `[圖片]` 標記、影片 `[影片]`。
-- **入庫**：`forum_threads`（標題、類型、子板、作者、時間、GP、回覆數、內文）＋ FTS5（與維基同一套 CJK 斷詞）；`forum search` 先 AND 後 OR、再退 LIKE。
+- **爬取**：`forum crawl` 以關鍵字搜尋＋最新頁列表收集討論串，逐串抓第一樓（攻略、教學、整理文的知識多在一樓），預設 700ms 禮貌延遲；已收錄的串預設跳過（`--refresh` 重抓、更新 GP／回覆數與內文）。內文會轉純文字：保留段落換行，圖片以 `[圖片]` 標記、影片 `[影片]`。
+- **回文**：每串第一頁（20 樓）的回文一律收錄；**標題含「彙整」的討論串逐頁抓完**（`page=N` 分頁、上限 30 頁）。通關隊長彙整的紀錄在回文裡、以卡片編號記載（例如「11201/54/1 排行」），`forum backfill` 可為既有彙整串補抓、`forum thread <id> --fetch` 即時抓單一串（含全部回文）。
+- **入庫**：`forum_threads`（標題、類型、子板、作者、時間、GP、回覆數、內文）＋ `forum_replies`（樓層、作者、時間、內文）＋ FTS5（與維基同一套 CJK 斷詞；每串一份文件＝標題＋第一樓＋回文）；`forum search` 先 AND 後 OR、再退 LIKE，命中在回文時附 `reply_floor`／`reply_snippet`，角色名會自動展開為卡片編號再檢索（`expanded_card_ids`）。
 - **術語表**：`community_terms` 由論壇文章整理出的黑話、簡稱、玩法與隊伍類型用語（詞義、分類、別名、出處）；`forum seed-terms --file <json>` 全量匯入，`term <關鍵字>` 查詢。
-- **給 Agent**：MCP 工具 `tos_forum_search`（文章檢索，回傳摘要片段）、`tos_forum_get`（第一樓全文，可截斷）、`tos_forum_refresh`（即時抓取，同步、可取消）、`tos_terms`（術語表）。
+- **給 Agent**：MCP 工具 `tos_forum_search`（文章檢索，回傳摘要片段；含回文命中與角色名展開）、`tos_forum_get`（第一樓全文＋`reply_posts` 回文，可截斷）、`tos_forum_refresh`（即時抓取，同步、可取消；`thread=<編號>` 抓單一串含全部回文）、`tos_terms`（術語表）。
 - **新舊內容**：語料同時涵蓋 2013 年創板初期與 2026 年現行版本；整理檔（`skills/tos-strategy/references/community.md`）以近年發文與現行版本為準，過時術語會標注「歷史」。社群文章是玩家觀點：機制與數值仍以維基資料庫為準，引用時附上原串。
 
 ### 隊伍技（team_skills）
@@ -316,6 +319,8 @@ MCP 端的外部記憶：Agent 把學到的遊戲知識寫進本機 `agent_notes
 - **`tos_remember`**：寫入筆記（`kind` 分類：術語／機制／隊伍／關卡／更正／其他；`key` 為卡號／卡名／關卡／術語；`source` 出處）。使用者親自確認的事實設 `status=confirmed`，來源會自動標「使用者確認 YYYY-MM-DD」；其餘為 `unverified`。同 `kind+key+text` 去重更新，帶 `id` 可改既有筆記。
 - **`tos_recall`**：關鍵字檢索，`confirmed` 優先、再依被召回次數排序；每次召回累計 `hits`。
 - **自動附掛**：`tos_get_card` 會附上與該卡相關的筆記（`key` 為卡號／卡名，或 `ref` 含卡號）。
+- **配額**：每人 2,000 則、單則 4,000 字元、總量 8 MiB（私人筆記；共享層另計）。
+- **共用知識層（集大家之成）**：使用者在 `/account/notes` 把私人筆記「投稿共用」→ 管理員於 `/admin/notes` 採納／退回；採納後進共享層（原擁有者記錄為 `origin_user_id`，可還原）。共享層全體可讀，寫入僅經審核流程。
 - **邊界**：MCP 不會改變模型權重——這是「外部記憶＋檢索」式的學習；筆記是累積知識、非官方資料，與遊戲內文字衝突時以遊戲為準。行為偏好（怎麼工作）留在 harness 記憶，遊戲事實走這裡。
 
 
@@ -334,7 +339,7 @@ MCP 端的外部記憶：Agent 把學到的遊戲知識寫進本機 `agent_notes
 
 ## MCP 設定（給 Agent 使用）
 
-`tos-tool mcp` 以 stdio 提供 24 個工具：`tos_search`、`tos_get_card`（含隊伍技與相關筆記）、`tos_get_skill`、`tos_get_stage`、`tos_list_stages`、`tos_enemy_skills`、`tos_counters`、`tos_find_cards_by_tag`、`tos_db_stats`、`tos_render_image`（卡片／敵技／關卡圖卡；結果附 SVG 圖檔本體、`png:true` 同時附 PNG；`image_error` 說明未附圖原因；輸出目錄讀 `TOS_IMG_DIR`）、`tos_extreme_rank`（極限通關排行）、`tos_extreme_refresh`（即時抓取彙整串與試算表，`thread` 可只刷新單一串；呼叫期間其他工具仍可用、可取消，同時間僅允許一個刷新；keyword 模式可能數分鐘）、`tos_forum_search`（社群文章檢索，`type` 可篩文章類型）、`tos_forum_get`（討論串第一樓全文）、`tos_forum_refresh`（即時抓取板上文章，同步、可取消）、`tos_terms`（社群術語表：黑話／簡稱／玩法與隊伍類型用語）、`tos_team_skill`（隊伍技原文與發動條件；檢索會合併同內容技能並列 `also_on`）、`tos_remember`（寫入 Agent 筆記）、`tos_recall`（檢索 Agent 筆記）、`tos_checkup_profile`（背包快照）、`tos_checkup_rank`（背包 × 極限通關隊伍）、`tos_checkup_popular`（常用隊長／建議組合）。
+`tos-tool mcp` 以 stdio 提供 22 個工具：`tos_search`、`tos_get_card`（含隊伍技與相關筆記）、`tos_get_skill`、`tos_get_stage`、`tos_list_stages`、`tos_enemy_skills`、`tos_counters`、`tos_find_cards_by_tag`、`tos_db_stats`、`tos_render_image`（卡片／敵技／關卡圖卡；預設轉 PNG 並附圖檔本體、`png:false` 取 SVG；`image_error`／`png_error` 說明未附圖原因；輸出目錄讀 `TOS_IMG_DIR`）、`tos_extreme_rank`（極限通關排行）、`tos_extreme_refresh`（即時抓取彙整串與試算表，`thread` 可只刷新單一串；呼叫期間其他工具仍可用、可取消，同時間僅允許一個刷新；keyword 模式可能數分鐘）、`tos_forum_search`（社群文章檢索，`type` 可篩文章類型；角色名自動展開為卡片編號）、`tos_forum_get`（討論串第一樓＋已收錄回文 `reply_posts`）、`tos_forum_refresh`（即時抓取板上文章，同步、可取消；`thread` 抓單一串含全部回文）、`tos_terms`（社群術語表：黑話／簡稱／玩法與隊伍類型用語）、`tos_team_skill`（隊伍技原文與發動條件；檢索會合併同內容技能並列 `also_on`）、`tos_remember`（寫入 Agent 筆記）、`tos_recall`（檢索 Agent 筆記）、`tos_checkup_profile`（背包快照）、`tos_checkup_rank`（背包 × 極限通關隊伍）、`tos_checkup_popular`（常用隊長／建議組合）。
 
 Claude Code 專案範圍 `.mcp.json`（Windows 請用絕對路徑）：
 

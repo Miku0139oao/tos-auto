@@ -27,6 +27,19 @@ type ForumThread struct {
 	BodyLen   int    `json:"body_len"`
 	URL       string `json:"url"`
 	FetchedAt string `json:"fetched_at"`
+
+	// 以下欄位由查詢層（toolapi）視需要填入，不參與掃描。
+	ReplyPosts    []ForumReply `json:"reply_posts,omitempty"`    // 已收錄的回文（依樓層）
+	RepliesStored int          `json:"replies_stored,omitempty"` // 本機已收錄的回文數
+	RepliesHint   string       `json:"replies_hint,omitempty"`   // 回文缺漏或截斷時的提示
+}
+
+// ForumReply 是一則已收錄的回文（樓層 >= 2）。
+type ForumReply struct {
+	Floor    int    `json:"floor"`
+	Author   string `json:"author,omitempty"`
+	PostedAt string `json:"posted_at,omitempty"`
+	Body     string `json:"body"`
 }
 
 const forumThreadCols = `thread_id, title, type, subboard, author, posted_at, gp, replies, pinned, body, body_len, url, fetched_at`
@@ -95,15 +108,136 @@ func (d *DB) UpsertForumThread(t *ForumThread) error {
 		if err != nil {
 			return fmt.Errorf("寫入討論串 %d: %w", t.ThreadID, err)
 		}
-		// 以「實際存回資料庫的內容」重建 FTS：內文為空時 upsert 會保留舊內文，
-		// FTS 也必須用舊內文，否則舊內容會從索引消失。
-		var effTitle, effBody string
-		if err := tx.QueryRow(`SELECT title, body FROM forum_threads WHERE thread_id = ?`, t.ThreadID).
-			Scan(&effTitle, &effBody); err != nil {
-			return fmt.Errorf("讀回討論串 %d: %w", t.ThreadID, err)
-		}
-		return refreshFTS(tx, "forum", t.ThreadID, strconv.FormatInt(t.ThreadID, 10), effTitle+"\n"+effBody)
+		// FTS 以「實際存回資料庫的內容」重建（內文為空時 upsert 會保留舊內文），
+		// 並一併納入已收錄的回文。
+		return rebuildForumFTS(tx, t.ThreadID)
 	})
+}
+
+// UpsertForumReplies 寫入（或更新）一篇討論串的回文並重建其 FTS 文件。
+// complete 為 true 表示所有頁面都已抓取：本次沒出現的樓層（站方刪文）一併移除；
+// false（只抓了第一頁或中途失敗）只更新、不刪除，避免把先前抓到的回文清掉。
+func (d *DB) UpsertForumReplies(threadID int64, replies []ForumReply, complete bool) (int, error) {
+	if threadID <= 0 {
+		return 0, fmt.Errorf("討論串編號無效：%d", threadID)
+	}
+	stamp := nowStamp()
+	n := 0
+	floors := make([]int, 0, len(replies))
+	err := d.Tx(func(tx *sql.Tx) error {
+		for _, r := range replies {
+			if r.Floor <= 1 || strings.TrimSpace(r.Body) == "" {
+				continue
+			}
+			if _, err := tx.Exec(`INSERT INTO forum_replies(thread_id, floor, author, posted_at, body, body_len, fetched_at)
+				VALUES(?,?,?,?,?,?,?)
+				ON CONFLICT(thread_id, floor) DO UPDATE SET
+				  author     = excluded.author,
+				  posted_at  = excluded.posted_at,
+				  body       = excluded.body,
+				  body_len   = excluded.body_len,
+				  fetched_at = excluded.fetched_at`,
+				threadID, r.Floor, r.Author, r.PostedAt, r.Body, utf8.RuneCountInString(r.Body), stamp); err != nil {
+				return fmt.Errorf("寫入討論串 %d 回文 #%d: %w", threadID, r.Floor, err)
+			}
+			n++
+			floors = append(floors, r.Floor)
+		}
+		if complete {
+			if len(floors) == 0 {
+				if _, err := tx.Exec(`DELETE FROM forum_replies WHERE thread_id = ?`, threadID); err != nil {
+					return err
+				}
+			} else {
+				ph := strings.TrimSuffix(strings.Repeat("?,", len(floors)), ",")
+				args := make([]any, 0, len(floors)+1)
+				args = append(args, threadID)
+				for _, f := range floors {
+					args = append(args, f)
+				}
+				if _, err := tx.Exec(`DELETE FROM forum_replies WHERE thread_id = ? AND floor NOT IN (`+ph+`)`, args...); err != nil {
+					return err
+				}
+			}
+		}
+		return rebuildForumFTS(tx, threadID)
+	})
+	if err != nil {
+		return 0, err
+	}
+	return n, nil
+}
+
+// rebuildForumFTS 以標題＋第一樓＋全部回文重建討論串的 FTS 文件（kind='forum'）。
+// 回文以「#樓層 作者：內文」串接，讓以卡片編號記載的通關紀錄可被搜尋命中。
+func rebuildForumFTS(tx *sql.Tx, threadID int64) error {
+	var title, body string
+	if err := tx.QueryRow(`SELECT title, body FROM forum_threads WHERE thread_id = ?`, threadID).
+		Scan(&title, &body); err != nil {
+		return fmt.Errorf("讀回討論串 %d: %w", threadID, err)
+	}
+	var sb strings.Builder
+	sb.WriteString(title)
+	sb.WriteString("\n")
+	sb.WriteString(body)
+	rows, err := tx.Query(`SELECT floor, author, body FROM forum_replies WHERE thread_id = ? ORDER BY floor`, threadID)
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		var floor int
+		var author, text string
+		if err := rows.Scan(&floor, &author, &text); err != nil {
+			rows.Close()
+			return err
+		}
+		sb.WriteString("\n#")
+		sb.WriteString(strconv.Itoa(floor))
+		if author != "" {
+			sb.WriteString(" ")
+			sb.WriteString(author)
+		}
+		sb.WriteString("：")
+		sb.WriteString(text)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+	return refreshFTS(tx, "forum", threadID, strconv.FormatInt(threadID, 10), sb.String())
+}
+
+// ListForumReplies 讀取討論串的回文（依樓層遞增）；limit <= 0 時用預設 200、上限 1000。
+func (d *DB) ListForumReplies(threadID int64, limit int) ([]ForumReply, error) {
+	if limit <= 0 {
+		limit = 200
+	}
+	if limit > 1000 {
+		limit = 1000
+	}
+	rows, err := d.sql.Query(`SELECT floor, author, posted_at, body FROM forum_replies
+		WHERE thread_id = ? ORDER BY floor LIMIT ?`, threadID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []ForumReply
+	for rows.Next() {
+		var r ForumReply
+		if err := rows.Scan(&r.Floor, &r.Author, &r.PostedAt, &r.Body); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// ForumReplyCount 回傳討論串已收錄的回文數。
+func (d *DB) ForumReplyCount(threadID int64) (int, error) {
+	var n int
+	err := d.sql.QueryRow(`SELECT COUNT(*) FROM forum_replies WHERE thread_id = ?`, threadID).Scan(&n)
+	return n, err
 }
 
 type rowScanner interface {
@@ -145,6 +279,11 @@ type ForumHit struct {
 	Replies  int
 	Body     string
 	URL      string
+
+	// 命中位置在第一樓以外時，補上第一則命中的回文（供摘要使用）。
+	ReplyFloor  int
+	ReplyBody   string
+	ReplyNeedle string // 實際命中的查詢詞
 }
 
 const forumHitCols = `thread_id, title, type, subboard, author, posted_at, gp, replies, body, url`
@@ -164,6 +303,7 @@ func (d *DB) scanForumHits(rows *sql.Rows) ([]ForumHit, error) {
 }
 
 // SearchForum 全文檢索已收錄的文章（AND 精確優先，無結果退回 OR；再無才 LIKE）。
+// 索引涵蓋第一樓與回文；命中位置在回文時會補上該則回文供摘要。
 func (d *DB) SearchForum(query, typ string, limit int) ([]ForumHit, error) {
 	if limit <= 0 {
 		limit = 10
@@ -175,6 +315,16 @@ func (d *DB) SearchForum(query, typ string, limit int) ([]ForumHit, error) {
 	if query == "" {
 		return nil, fmt.Errorf("查詢字串不可為空")
 	}
+	hits, err := d.searchForumOnce(query, typ, limit)
+	if err != nil {
+		return nil, err
+	}
+	d.fillReplyMatches(hits, query)
+	return hits, nil
+}
+
+// searchForumOnce 執行單次檢索（不含回文命中補強）。
+func (d *DB) searchForumOnce(query, typ string, limit int) ([]ForumHit, error) {
 	andExpr, orExpr := parser.FTSQuery(query)
 	if andExpr == "" {
 		return d.likeForum(query, typ, limit)
@@ -194,6 +344,98 @@ func (d *DB) SearchForum(query, typ string, limit int) ([]ForumHit, error) {
 		return d.likeForum(query, typ, limit)
 	}
 	return hits, nil
+}
+
+// fillReplyMatches 為第一樓未命中的結果補上第一則命中的回文（樓層＋內文），
+// 讓以卡片編號記載的通關紀錄（如「11201/54/1 排行」）能出現在摘要裡。
+func (d *DB) fillReplyMatches(hits []ForumHit, query string) {
+	needles := strings.Fields(query)
+	if len(needles) == 0 {
+		needles = []string{query}
+	}
+	for i := range hits {
+		if containsAnyNeedle(hits[i].Body, needles) {
+			continue
+		}
+		for _, n := range needles {
+			if len([]rune(n)) < 2 {
+				continue
+			}
+			floor, body, ok := d.firstReplyLike(hits[i].ThreadID, n)
+			if ok {
+				hits[i].ReplyFloor = floor
+				hits[i].ReplyBody = body
+				hits[i].ReplyNeedle = n
+				break
+			}
+		}
+	}
+}
+
+func containsAnyNeedle(text string, needles []string) bool {
+	for _, n := range needles {
+		if n != "" && strings.Contains(text, n) {
+			return true
+		}
+	}
+	return false
+}
+
+// firstReplyLike 找出討論串中第一則內文包含 needle 的回文。
+func (d *DB) firstReplyLike(threadID int64, needle string) (int, string, bool) {
+	var floor int
+	var body string
+	err := d.sql.QueryRow(`SELECT floor, body FROM forum_replies
+		WHERE thread_id = ? AND body LIKE ? ESCAPE '\' ORDER BY floor LIMIT 1`,
+		threadID, likeContains(needle)).Scan(&floor, &body)
+	if err != nil {
+		return 0, "", false
+	}
+	return floor, body, true
+}
+
+// CardIDByName 以卡片名稱（或卡片別名）查編號；查無時回 0, false。
+// 通關隊長彙整的回文只寫卡片編號，搜尋角色名時要先展開成編號才對得上。
+func (d *DB) CardIDByName(name string) (int64, bool) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return 0, false
+	}
+	var id int64
+	if err := d.sql.QueryRow(`SELECT id FROM cards WHERE name = ? ORDER BY id LIMIT 1`, name).Scan(&id); err == nil && id > 0 {
+		return id, true
+	}
+	if err := d.sql.QueryRow(`SELECT ref_id FROM aliases WHERE kind = 'card' AND alias = ? AND ref_id > 0 LIMIT 1`, name).Scan(&id); err == nil && id > 0 {
+		return id, true
+	}
+	return 0, false
+}
+
+// CardIDsContaining 以「名稱包含」查卡片編號（例如「深雪」對到「司波深雪」）。
+// 只接受 2 字以上的查詢；命中超過 limit 張視為過於寬鬆（「神」「龍」之類），回 nil。
+func (d *DB) CardIDsContaining(name string, limit int) []int64 {
+	name = strings.TrimSpace(name)
+	if len([]rune(name)) < 2 || limit <= 0 {
+		return nil
+	}
+	rows, err := d.sql.Query(`SELECT id FROM cards WHERE name LIKE ? ESCAPE '\' ORDER BY id LIMIT ?`,
+		likeContains(name), limit+1)
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil
+		}
+		ids = append(ids, id)
+	}
+	if len(ids) > limit {
+		return nil
+	}
+	return ids
 }
 
 func (d *DB) ftsForum(match, typ string, limit int) ([]ForumHit, error) {
@@ -292,11 +534,42 @@ func (d *DB) ForumThreadsForExport(limit int) ([]ForumThread, error) {
 	return out, rows.Err()
 }
 
+// ForumThreadsMatchingTitle 列出標題含 filter 的已收錄討論串（新→舊），供回文回填。
+// filter 為空字串時列出全部；limit <= 0 時不限制。
+func (d *DB) ForumThreadsMatchingTitle(filter string, limit int) ([]ForumThread, error) {
+	q := `SELECT ` + forumThreadCols + ` FROM forum_threads`
+	args := []any{}
+	if filter != "" {
+		q += ` WHERE title LIKE ? ESCAPE '\'`
+		args = append(args, likeContains(filter))
+	}
+	q += ` ORDER BY thread_id DESC`
+	if limit > 0 {
+		q += ` LIMIT ?`
+		args = append(args, limit)
+	}
+	rows, err := d.sql.Query(q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []ForumThread
+	for rows.Next() {
+		t, err := scanForumThread(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *t)
+	}
+	return out, rows.Err()
+}
+
 // ForumStats 是論壇語料統計。
 type ForumStats struct {
 	Threads   int            `json:"threads"`
 	WithBody  int            `json:"with_body"`
 	BodyChars int            `json:"body_chars"`
+	Replies   int            `json:"replies"`
 	LastCrawl string         `json:"last_crawl,omitempty"`
 	ByType    map[string]int `json:"by_type,omitempty"`
 	Terms     int            `json:"terms"`
@@ -310,6 +583,7 @@ func (d *DB) ForumStats() (*ForumStats, error) {
 		COALESCE(SUM(body_len), 0) FROM forum_threads`).Scan(&s.Threads, &s.WithBody, &s.BodyChars); err != nil {
 		return nil, err
 	}
+	_ = d.sql.QueryRow(`SELECT COUNT(*) FROM forum_replies`).Scan(&s.Replies)
 	rows, err := d.sql.Query(`SELECT type, COUNT(*) FROM forum_threads GROUP BY type ORDER BY COUNT(*) DESC`)
 	if err != nil {
 		return nil, err

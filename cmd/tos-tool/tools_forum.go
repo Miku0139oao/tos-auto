@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -24,11 +25,13 @@ func forumMCPTools(api *toolapi.API) []mcp.Tool {
 		{
 			Name:     "tos_forum_search",
 			ReadOnly: true,
-			Description: "檢索本機收錄的巴哈神魔板社群文章：遊戲術語與黑話、轉珠與組隊技巧、玩法與隊伍類型、活動攻略心得。" +
-				"回傳標題、類型、作者、時間、GP、回覆數與內文摘要；需要全文時再用 tos_forum_get。" +
+			Description: "檢索本機收錄的巴哈神魔板社群文章：遊戲術語與黑話、轉珠與組隊技巧、玩法與隊伍類型、活動攻略心得、" +
+				"以及「通關隊長彙整」串的回文（回文以卡片編號記載通關紀錄，例如「11201/54/1 排行」）。" +
+				"查詢含角色名時會自動以對應卡片編號再檢索一次（expanded_card_ids 列出展開結果）；" +
+				"回傳標題、類型、作者、時間、GP、回覆數與摘要（命中在回文時附 reply_floor／reply_snippet）；需要全文時再用 tos_forum_get。" +
 				"板上新文章尚未收錄時，先用 tos_forum_refresh 抓取。",
 			InputSchema: obj(map[string]any{
-				"query": strProp("關鍵字（可多詞；先 AND 精確、無結果才 OR）"),
+				"query": strProp("關鍵字（可多詞；先 AND 精確、無結果才 OR；角色名會自動展開為卡片編號）"),
 				"type":  strProp("只查某種文章類型（攻略／心得／密技／討論／情報…）"),
 				"limit": intProp("回傳筆數（預設 10，上限 50）"),
 			}, "query"),
@@ -39,12 +42,14 @@ func forumMCPTools(api *toolapi.API) []mcp.Tool {
 		{
 			Name:     "tos_forum_get",
 			ReadOnly: true,
-			Description: "讀取一篇已收錄的巴哈討論串第一樓全文（攻略、教學、整理文）。" +
-				"以討論串編號、巴哈網址（snA=…）或標題關鍵字指定；內文過長會截斷（max_chars 可調）。" +
-				"尚未收錄時，先用 tos_forum_refresh 以關鍵字或最新頁抓取（刷新工具沒有單串模式）。",
+			Description: "讀取一篇已收錄的巴哈討論串：第一樓全文＋已收錄回文（reply_posts，floor 為樓層）。" +
+				"「通關隊長彙整」串的通關紀錄在回文裡、以卡片編號記載（如「11201/54/1 排行」），reply_posts 會一併回傳；" +
+				"reply_posts 為空但 replies>0 時，用 tos_forum_refresh（thread=<編號>）補抓。" +
+				"以討論串編號、巴哈網址（snA=…）或標題關鍵字指定；內文過長會截斷（max_chars／max_reply_chars 可調）。",
 			InputSchema: obj(map[string]any{
-				"thread":    strProp("討論串編號、巴哈網址或標題關鍵字"),
-				"max_chars": intProp("內文最多回傳幾個字（預設 6000，上限 20000）"),
+				"thread":          strProp("討論串編號、巴哈網址或標題關鍵字"),
+				"max_chars":       intProp("第一樓最多回傳幾個字（預設 6000，上限 20000）"),
+				"max_reply_chars": intProp("回文總字數上限（預設 20000，上限 60000）"),
 			}, "thread"),
 			Handler: func(args map[string]any) (any, error) {
 				return mcpForumGet(api, args)
@@ -53,9 +58,11 @@ func forumMCPTools(api *toolapi.API) []mcp.Tool {
 		{
 			Name: "tos_forum_refresh",
 			Description: "即時抓取巴哈神魔板文章並更新本機資料庫（網路請求、會節流，每串約 0.6 秒）。" +
-				"預設抓最新 5 頁列表的新文章；給 keywords 時加抓關鍵字搜尋結果（逗號分隔）。" +
+				"給 thread 時只刷新該串（第一樓＋全部回文，含彙整串每一頁）；" +
+				"否則預設抓最新 5 頁列表的新文章，給 keywords 時加抓關鍵字搜尋結果（逗號分隔）。" +
 				"完成後用 tos_forum_search／tos_forum_get 查詢；summary.errors 為個別失敗原因。",
 			InputSchema: obj(map[string]any{
+				"thread":       strProp("只刷新單一討論串（編號或巴哈網址；抓全部回文）"),
 				"keywords":     strProp("逗號分隔的搜尋關鍵字（可略）"),
 				"latest_pages": intProp("從看板最新文章往回翻幾頁（預設 5，上限 40）"),
 				"max_pages":    intProp("每個關鍵字最多翻幾頁搜尋結果（預設 3，上限 20）"),
@@ -95,15 +102,20 @@ func mcpForumSearch(api *toolapi.API, args map[string]any) (any, error) {
 	if limit > 50 {
 		limit = 50
 	}
-	hits, err := api.ForumSearch(query, strings.TrimSpace(argStr(args, "type")), limit)
+	hits, expanded, err := api.ForumSearch(query, strings.TrimSpace(argStr(args, "type")), limit)
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{
+	out := map[string]any{
 		"count": len(hits),
 		"hits":  hits,
-		"note":  "內文為摘要片段；全文用 tos_forum_get（thread=編號）。",
-	}, nil
+		"note":  "內文為摘要片段；全文（含回文）用 tos_forum_get（thread=編號）。",
+	}
+	if len(expanded) > 0 {
+		out["expanded_card_ids"] = expanded
+		out["note"] = "查詢含角色名，已同時以卡片編號檢索（通關隊長彙整的回文只寫編號，如「11201/54/1 排行」）。內文為摘要片段；全文（含回文）用 tos_forum_get（thread=編號）。"
+	}
+	return out, nil
 }
 
 func mcpForumGet(api *toolapi.API, args map[string]any) (any, error) {
@@ -120,14 +132,73 @@ func mcpForumGet(api *toolapi.API, args map[string]any) (any, error) {
 	if ident == "" {
 		return nil, fmt.Errorf("請提供討論串編號、網址或標題關鍵字")
 	}
-	th, err := api.ForumThread(ident, argInt(args, "max_chars", 6000))
+	th, err := api.ForumThread(ident, argInt(args, "max_chars", 6000), argInt(args, "max_reply_chars", 20000))
 	if err != nil {
 		return nil, err
 	}
 	return th, nil
 }
 
+// forumSnARe 從巴哈網址取討論串編號。
+var forumSnARe = regexp.MustCompile(`snA=(\d+)`)
+
+// parseForumThreadIdent 解析討論串編號或巴哈網址（snA=…）。
+func parseForumThreadIdent(s string) (int64, bool) {
+	s = strings.TrimSpace(s)
+	if n, err := strconv.ParseInt(s, 10, 64); err == nil && n > 0 {
+		return n, true
+	}
+	if m := forumSnARe.FindStringSubmatch(s); len(m) > 1 {
+		if n, _ := strconv.ParseInt(m[1], 10, 64); n > 0 {
+			return n, true
+		}
+	}
+	return 0, false
+}
+
+// forumThreadIDArg 解析 tos_forum_refresh 的 thread 參數（編號或網址）；未提供時 ok=false。
+func forumThreadIDArg(args map[string]any) (id int64, ok bool, bad bool) {
+	s := strings.TrimSpace(argStr(args, "thread"))
+	if s == "" {
+		switch v := args["thread"].(type) {
+		case float64:
+			s = strconv.FormatInt(int64(v), 10)
+		case int:
+			s = strconv.Itoa(v)
+		}
+	}
+	if s == "" {
+		return 0, false, false
+	}
+	if id, ok := parseForumThreadIdent(s); ok {
+		return id, true, false
+	}
+	return 0, false, true
+}
+
 func mcpForumRefresh(parent context.Context, api *toolapi.API, args map[string]any) (any, error) {
+	threadID, single, bad := forumThreadIDArg(args)
+	if bad {
+		return nil, fmt.Errorf("thread 需為討論串編號或巴哈網址（snA=…）")
+	}
+	d, err := db.Open(api.DB.Path())
+	if err != nil {
+		return nil, fmt.Errorf("開啟資料庫（可寫）: %w", err)
+	}
+	defer d.Close()
+	ctx, cancel := context.WithTimeout(parent, 10*time.Minute)
+	defer cancel()
+	im := &forum.Importer{DB: d, Client: newForumClient()}
+	if single {
+		th, err := im.ImportOne(ctx, threadID)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{
+			"thread": th,
+			"note":   "已刷新討論串（第一樓＋全部回文）並更新本機資料庫；用 tos_forum_get 讀取。",
+		}, nil
+	}
 	latestPages := argInt(args, "latest_pages", 5)
 	if latestPages < 0 {
 		latestPages = 0
@@ -153,14 +224,6 @@ func mcpForumRefresh(parent context.Context, api *toolapi.API, args map[string]a
 	if latestPages == 0 && len(keywords) == 0 {
 		latestPages = 5 // 全部省略時給一個合理的預設刷新範圍
 	}
-	d, err := db.Open(api.DB.Path())
-	if err != nil {
-		return nil, fmt.Errorf("開啟資料庫（可寫）: %w", err)
-	}
-	defer d.Close()
-	ctx, cancel := context.WithTimeout(parent, 10*time.Minute)
-	defer cancel()
-	im := &forum.Importer{DB: d, Client: newForumClient()}
 	sum, err := im.Crawl(ctx, forum.Options{
 		Keywords:           keywords,
 		MaxPagesPerKeyword: maxPages,

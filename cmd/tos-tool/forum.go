@@ -5,6 +5,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -16,10 +17,10 @@ import (
 	"github.com/Miku0139oao/tos-auto/internal/forum"
 )
 
-// cmdForum 處理「巴哈社群文章」：crawl|search|thread|list|stats|seed-terms|export。
+// cmdForum 處理「巴哈社群文章」：crawl|search|thread|list|stats|backfill|seed-terms|export。
 func cmdForum(args []string) error {
 	if len(args) == 0 {
-		return fmt.Errorf("用法：tos-tool forum crawl|search|thread|list|stats|seed-terms|export ...")
+		return fmt.Errorf("用法：tos-tool forum crawl|search|thread|list|stats|backfill|seed-terms|export ...")
 	}
 	sub, rest := args[0], args[1:]
 	switch sub {
@@ -33,12 +34,14 @@ func cmdForum(args []string) error {
 		return cmdForumList(rest)
 	case "stats":
 		return cmdForumStats(rest)
+	case "backfill":
+		return cmdForumBackfill(rest)
 	case "seed-terms":
 		return cmdForumSeedTerms(rest)
 	case "export":
 		return cmdForumExport(rest)
 	default:
-		return fmt.Errorf("未知 forum 子命令：%s（可用 crawl / search / thread / list / stats / seed-terms / export）", sub)
+		return fmt.Errorf("未知 forum 子命令：%s（可用 crawl / search / thread / list / stats / backfill / seed-terms / export）", sub)
 	}
 }
 
@@ -115,16 +118,28 @@ func cmdForumSearch(args []string) error {
 		return err
 	}
 	defer api.DB.Close()
-	hits, err := api.ForumSearch(q, *typ, *limit)
+	hits, expanded, err := api.ForumSearch(q, *typ, *limit)
 	if err != nil {
 		return err
 	}
 	if *jsonOut {
-		return printJSON(hits)
+		out := map[string]any{"count": len(hits), "hits": hits}
+		if len(expanded) > 0 {
+			out["expanded_card_ids"] = expanded
+		}
+		return printJSON(out)
 	}
 	for _, h := range hits {
 		fmt.Printf("[%s] %s（GP %d・回覆 %d・%s）\n  %s\n  %s\n",
 			dash(h.Type), h.Title, h.GP, h.Replies, dash(h.PostedAt), h.Snippet, h.URL)
+		if h.ReplyFloor > 0 {
+			fmt.Printf("  ↳ #%d：%s\n", h.ReplyFloor, h.ReplySnippet)
+		}
+	}
+	if len(expanded) > 0 {
+		for _, ex := range expanded {
+			fmt.Printf("（已將「%s」展開為卡片編號 %d 一併檢索）\n", ex.Name, ex.ID)
+		}
 	}
 	if len(hits) == 0 {
 		fmt.Println("查無結果（可用 tos-tool forum crawl 或 MCP tos_forum_refresh 抓取文章）")
@@ -134,29 +149,66 @@ func cmdForumSearch(args []string) error {
 
 func cmdForumThread(args []string) error {
 	fs, dbPath, jsonOut := newFlagSet("forum thread")
-	maxChars := fs.Int("max-chars", 8000, "內文最多輸出的字數")
+	maxChars := fs.Int("max-chars", 8000, "第一樓最多輸出的字數")
+	maxReplyChars := fs.Int("max-reply-chars", 20000, "回文總字數上限")
+	fetch := fs.Bool("fetch", false, "先從巴哈即時抓取（第一樓＋全部回文）再輸出")
 	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
 	ident := strings.Join(fs.Args(), " ")
 	if strings.TrimSpace(ident) == "" {
-		return fmt.Errorf("用法：tos-tool forum thread <編號|網址|標題關鍵字>")
+		return fmt.Errorf("用法：tos-tool forum thread <編號|網址|標題關鍵字> [--fetch]")
+	}
+	if *fetch {
+		id, ok := parseForumThreadIdent(ident)
+		if !ok {
+			return fmt.Errorf("--fetch 需要討論串編號或巴哈網址（snA=…），不能用標題關鍵字")
+		}
+		d, err := openAPIWrite(*dbPath)
+		if err != nil {
+			return err
+		}
+		defer d.Close()
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+		defer cancel()
+		im := &forum.Importer{DB: d, Client: forum.NewClient()}
+		th, err := im.ImportOne(ctx, id)
+		if err != nil {
+			return err
+		}
+		th.Body = truncateRunesText(th.Body, *maxChars)
+		if *jsonOut {
+			return printJSON(th)
+		}
+		printForumThread(th)
+		return nil
 	}
 	api, err := openAPI(*dbPath)
 	if err != nil {
 		return err
 	}
 	defer api.DB.Close()
-	th, err := api.ForumThread(ident, *maxChars)
+	th, err := api.ForumThread(ident, *maxChars, *maxReplyChars)
 	if err != nil {
 		return err
 	}
 	if *jsonOut {
 		return printJSON(th)
 	}
+	printForumThread(th)
+	return nil
+}
+
+// printForumThread 輸出單篇討論串（第一樓＋回文）。
+func printForumThread(th *db.ForumThread) {
 	fmt.Printf("%s\n%s｜%s｜GP %d・回覆 %d｜%s\n%s\n\n%s\n",
 		th.Title, dash(th.Type), dash(th.SubBoard), th.GP, th.Replies, dash(th.PostedAt), th.URL, th.Body)
-	return nil
+	for _, r := range th.ReplyPosts {
+		fmt.Printf("\n#%d %s（%s）\n%s", r.Floor, dash(r.Author), dash(r.PostedAt), r.Body)
+	}
+	if th.RepliesHint != "" {
+		fmt.Printf("\n%s\n", th.RepliesHint)
+	}
 }
 
 func cmdForumList(args []string) error {
@@ -208,10 +260,81 @@ func cmdForumStats(args []string) error {
 	if *jsonOut {
 		return printJSON(st)
 	}
-	fmt.Printf("社群文章 %d 篇（有內文 %d、共 %d 字）、術語 %d 筆、最近爬取 %s\n",
-		st.Threads, st.WithBody, st.BodyChars, st.Terms, dash(st.LastCrawl))
+	fmt.Printf("社群文章 %d 篇（有內文 %d、共 %d 字、回文 %d 則）、術語 %d 筆、最近爬取 %s\n",
+		st.Threads, st.WithBody, st.BodyChars, st.Replies, st.Terms, dash(st.LastCrawl))
 	for typ, n := range st.ByType {
 		fmt.Printf("  %s：%d\n", typ, n)
+	}
+	return nil
+}
+
+// cmdForumBackfill 為已收錄的討論串補抓回文（預設只補標題含「彙整」的串）。
+func cmdForumBackfill(args []string) error {
+	fs, dbPath, jsonOut := newFlagSet("forum backfill")
+	filter := fs.String("filter", "彙整", "只補標題含此字串的討論串（空字串＝全部）")
+	limit := fs.Int("limit", 300, "最多補幾串（0＝全部）")
+	maxPages := fs.Int("max-pages", 30, "每串最多抓幾頁回文")
+	delay := fs.Duration("delay", 700*time.Millisecond, "兩次請求的最小間隔（禮貌延遲）")
+	if err := parseFlags(fs, args); err != nil {
+		return err
+	}
+	d, err := openAPIWrite(*dbPath)
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	threads, err := d.ForumThreadsMatchingTitle(*filter, *limit)
+	if err != nil {
+		return err
+	}
+	if len(threads) == 0 {
+		return fmt.Errorf("沒有符合的已收錄討論串（先執行 forum crawl）")
+	}
+	client := forum.NewClient()
+	client.MinInterval = *delay
+	progress := func(msg string) { fmt.Fprintln(os.Stderr, msg) }
+	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Minute)
+	defer cancel()
+	var done, replies, failed int
+	var errs []string
+	for i, th := range threads {
+		if ctx.Err() != nil {
+			break
+		}
+		thr, err := client.FetchThread(ctx, th.ThreadID, forum.ThreadOptions{AllReplies: true, MaxPages: *maxPages})
+		if err != nil {
+			failed++
+			if len(errs) < 20 {
+				errs = append(errs, fmt.Sprintf("%d %s：%v", th.ThreadID, th.Title, err))
+			}
+			if errors.Is(err, forum.ErrThrottled) {
+				break
+			}
+			continue
+		}
+		n, err := d.UpsertForumReplies(th.ThreadID, forum.ToDBReplies(thr.Replies), thr.Complete)
+		if err != nil {
+			failed++
+			if len(errs) < 20 {
+				errs = append(errs, fmt.Sprintf("%d %s：寫入回文: %v", th.ThreadID, th.Title, err))
+			}
+			continue
+		}
+		done++
+		replies += n
+		if (i+1)%20 == 0 {
+			progress(fmt.Sprintf("進度 %d/%d（回文 %d 則）…", i+1, len(threads), replies))
+		}
+	}
+	if *jsonOut {
+		return printJSON(map[string]any{
+			"threads": len(threads), "done": done, "replies": replies,
+			"failed": failed, "errors": errs,
+		})
+	}
+	fmt.Printf("回文補抓完成：%d/%d 串、回文 %d 則、失敗 %d\n", done, len(threads), replies, failed)
+	for _, e := range errs {
+		fmt.Fprintln(os.Stderr, "  "+e)
 	}
 	return nil
 }

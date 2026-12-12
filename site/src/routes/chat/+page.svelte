@@ -205,6 +205,31 @@
     return `${base}${sep}next=${encodeURIComponent('/chat')}`;
   }
 
+  // iOS Safari 會忽略 data: URI 上的 download 屬性（點了沒反應）；改以 Blob
+  // object URL 觸發下載（Safari 13+ 支援）。非 data: 來源維持預設行為。
+  function downloadCard(event: MouseEvent, card: GeneratedCard) {
+    if (!card.src.startsWith('data:')) return;
+    event.preventDefault();
+    try {
+      const comma = card.src.indexOf(',');
+      const mime = /^data:([^;]+)/.exec(card.src.slice(0, comma))?.[1] || 'application/octet-stream';
+      const bin = atob(card.src.slice(comma + 1));
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
+      const url = URL.createObjectURL(new Blob([bytes], { type: mime }));
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = card.name || 'tos-card';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    } catch {
+      // 解析失敗時退回開新視窗（可長按儲存），不導離目前頁面。
+      window.open(card.src, '_blank');
+    }
+  }
+
   function describeError(code: string, fallback: string, retryAfter?: number): string {
     switch (code) {
       case 'login_required':
@@ -1556,6 +1581,7 @@
                               <a
                                 href={card.src}
                                 download={card.name}
+                                onclick={(e) => downloadCard(e, card)}
                                 class="inline-flex min-h-9 shrink-0 items-center gap-1 rounded-lg border border-border bg-background px-2.5 text-xs font-medium text-foreground transition-colors hover:border-primary/45 hover:text-[var(--primary-text)]"
                               >
                                 <Download class="size-3.5" />

@@ -32,7 +32,8 @@ type Limits struct {
 }
 
 // DefaultLimits 是 serve 模式的預設配額（design-spec §8）。
-var DefaultLimits = &Limits{MaxNotes: 1000, MaxNoteChars: 4000, MaxNoteBytes: 2 << 20}
+// 2026-12-12 放大：2,000 則／8 MiB（原 1,000／2 MiB），鼓勵使用者把攻略知識留在 Agent 記憶。
+var DefaultLimits = &Limits{MaxNotes: 2000, MaxNoteChars: 4000, MaxNoteBytes: 8 << 20}
 
 // ForUser 回傳以指定使用者身分運作的淺拷貝。
 // 每個請求都必須使用獨立實例，絕不可改動共用 API 的身分（會造成跨租戶資料外洩）。

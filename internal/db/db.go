@@ -77,6 +77,10 @@ var columnMigrations = []struct{ table, column, ddl string }{
 	{"users", "admin_note", "ALTER TABLE users ADD COLUMN admin_note TEXT NOT NULL DEFAULT ''"},
 	{"user_logs", "token_id", "ALTER TABLE user_logs ADD COLUMN token_id INTEGER NOT NULL DEFAULT 0"},
 	{"api_tokens", "last_ip", "ALTER TABLE api_tokens ADD COLUMN last_ip TEXT NOT NULL DEFAULT ''"},
+	// v20 Discord 頭像：登入／綁定時存 hash，顯示一律經伺服器代理（CSP 維持 img-src 'self'）。
+	{"users", "discord_avatar", "ALTER TABLE users ADD COLUMN discord_avatar TEXT NOT NULL DEFAULT ''"},
+	// v21 筆記投稿：使用者把自己的私人筆記標記為待審核，管理員採納後進共享層。
+	{"agent_notes", "proposed_at", "ALTER TABLE agent_notes ADD COLUMN proposed_at TEXT NOT NULL DEFAULT ''"},
 }
 
 // 目前 schema 版本；v3 新增 fts_rowids（FTS5 rowid 對照表），
@@ -102,7 +106,13 @@ var columnMigrations = []struct{ table, column, ddl string }{
 // ip_blocks／audit_digests／chat_feedback／chat_questions（定義於 schema.sql），
 // users 加 plan／daily_quota_override／admin_note、user_logs 加 token_id、api_tokens 加 last_ip
 // （實作於 columnMigrations），meta 種子 plan.free.daily=200、plan.pro.daily=3000、alert.enabled=1。
-const schemaVersion = 19
+// v20 users 加 discord_avatar（Discord 頭像 hash；登入／綁定時更新，顯示經 /account/avatar
+// 與 /admin/users/{id}/avatar 代理，瀏覽器不直連 Discord CDN）。
+// v21 agent_notes 加 proposed_at：使用者投稿共用知識層的待審核標記（管理員於 /admin/notes
+// 採納／退回；採納沿用 promote 機制，origin_user_id 記錄原擁有者、可還原）。
+// v22 新增 forum_replies（巴哈討論串回文）：彙整串全頁收錄、其餘收第一頁；
+// forum 的 FTS 文件擴充為標題＋第一樓＋回文（回文以卡片編號記載通關紀錄）。
+const schemaVersion = 22
 
 // migrate 將既有資料庫補上缺少的欄位與資料表內容（幂等）。
 func (d *DB) migrate() error {

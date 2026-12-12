@@ -19,6 +19,7 @@ import (
 
 	"github.com/Miku0139oao/tos-auto/internal/auth"
 	"github.com/Miku0139oao/tos-auto/internal/db"
+	"github.com/Miku0139oao/tos-auto/internal/toolapi"
 )
 
 const (
@@ -183,6 +184,11 @@ func (s *Server) populateAccountStats(u auth.User, d *pageData) {
 	d.NoteCount = count
 	d.NoteBytes = bytes
 	d.NoteBytesLabel = formatBytes(bytes)
+	if lim := toolapi.DefaultLimits; lim != nil {
+		d.NoteLimit = lim.MaxNotes
+		d.NoteByteLimit = lim.MaxNoteBytes
+		d.NoteByteLimitLabel = formatBytes(lim.MaxNoteBytes)
+	}
 	d.TokenCount = len(tokens)
 	d.ActiveTokens = active
 	d.Passkeys = buildPasskeyViews(passkeys)
@@ -199,6 +205,9 @@ func (s *Server) populateAccountStats(u auth.User, d *pageData) {
 	}
 	d.HasPassword = u.PasswordHash != ""
 	d.DiscordLinked = u.DiscordID != ""
+	if u.DiscordID != "" && u.DiscordAvatar != "" {
+		d.AvatarURL = "/account/avatar?v=" + avatarVersion(u.DiscordAvatar)
+	}
 	d.UserInitial = initialOf(u.Username)
 	d.CreatedDate = shortDate(u.CreatedAt)
 }
@@ -828,6 +837,10 @@ func (s *Server) handleNotes(w http.ResponseWriter, r *http.Request, u auth.User
 		d.Flash = "筆記已發布到共享知識層，所有使用者的 Agent 都能召回。"
 	case "demoted":
 		d.Flash = "筆記已還原為你的私人筆記。"
+	case "proposed":
+		d.Flash = "已投稿到共用知識層；管理員採納後，所有使用者的 Agent 都能召回這則筆記。"
+	case "withdrawn":
+		d.Flash = "已撤回投稿，筆記維持私人。"
 	}
 	switch r.URL.Query().Get("err") {
 	case "delete":
@@ -836,12 +849,16 @@ func (s *Server) handleNotes(w http.ResponseWriter, r *http.Request, u auth.User
 		d.Error = "無法發布該筆記（僅能發布自己的私人筆記）。"
 	case "demote":
 		d.Error = "無法還原該筆記（僅能還原由你發布的筆記）。"
+	case "propose":
+		d.Error = "無法投稿這則筆記（僅能投稿自己的私人筆記）。"
+	case "withdraw":
+		d.Error = "找不到已投稿的筆記，可能已被採納或退回。"
 	}
 	s.populateAccountStats(u, &d)
 	s.renderPage(w, r, http.StatusOK, tmplNotes, d)
 }
 
-// handleNotesPost 管理私人筆記：刪除，或（管理員）發布到共用層／還原。
+// handleNotesPost 管理私人筆記：刪除、投稿／撤回共用層，（管理員）發布到共用層／還原。
 func (s *Server) handleNotesPost(w http.ResponseWriter, r *http.Request, u auth.User, _ string) {
 	if !limitForm(w, r) || !s.checkCSRF(r) {
 		http.Error(w, "bad request", http.StatusBadRequest)
@@ -850,6 +867,24 @@ func (s *Server) handleNotesPost(w http.ResponseWriter, r *http.Request, u auth.
 	id, _ := strconv.Atoi(strings.TrimSpace(r.PostFormValue("id")))
 	action := r.PostFormValue("action")
 	switch action {
+	case "propose", "withdraw":
+		var err error
+		if action == "propose" {
+			err = s.db.ProposeNote(u.ID, id)
+		} else {
+			err = s.db.WithdrawProposal(u.ID, id)
+		}
+		if err != nil {
+			s.logf("%s 筆記失敗：%v", action, err)
+			http.Redirect(w, r, "/account/notes?err="+action, http.StatusSeeOther)
+			return
+		}
+		s.recordRequestLog(r, u.ID, "account", "note:"+action, "id="+strconv.Itoa(id), "ok", 0)
+		if action == "propose" {
+			http.Redirect(w, r, "/account/notes?ok=proposed", http.StatusSeeOther)
+		} else {
+			http.Redirect(w, r, "/account/notes?ok=withdrawn", http.StatusSeeOther)
+		}
 	case "promote", "demote":
 		if u.Role != "admin" {
 			s.renderPage(w, r, http.StatusForbidden, tmplMessage, pageData{Title: "權限不足", User: &u, Error: "此操作僅限伺服器管理員。"})
@@ -882,51 +917,6 @@ func (s *Server) handleNotesPost(w http.ResponseWriter, r *http.Request, u auth.
 		s.recordRequestLog(r, u.ID, "account", "note:delete", "id="+strconv.Itoa(id), "ok", 0)
 		http.Redirect(w, r, "/account/notes?ok=deleted", http.StatusSeeOther)
 	}
-}
-
-func (s *Server) handleAdminLogs(w http.ResponseWriter, r *http.Request, u auth.User, _ string) {
-	if u.Role != "admin" {
-		s.renderPage(w, r, http.StatusForbidden, tmplMessage, pageData{Title: "權限不足", User: &u, Error: "此頁面僅限伺服器管理員檢視。"})
-		return
-	}
-	s.usage.Flush()
-	kind := normalizeLogKind(r.URL.Query().Get("kind"))
-	filterUser, _ := strconv.ParseInt(strings.TrimSpace(r.URL.Query().Get("user")), 10, 64)
-	if filterUser < 0 {
-		filterUser = 0
-	}
-	day := s.now().In(sgt).Format("2006-01-02")
-	users, _ := s.db.AdminUserSummaries(day)
-	logs, _ := s.db.ListUserLogs(filterUser, kind, 150)
-	d := pageData{
-		Title:        "管理員全站日誌",
-		User:         &u,
-		Section:      "admin",
-		LogKind:      kind,
-		FilterUserID: filterUser,
-		AdminUsers:   buildAdminUserViews(users),
-		Logs:         buildLogViews(logs),
-	}
-	switch r.URL.Query().Get("ok") {
-	case "disable":
-		d.Flash = "帳號已停用，該使用者的 session 與 token 已全部失效。"
-	case "enable":
-		d.Flash = "帳號已重新啟用。"
-	case "revoke_tokens":
-		d.Flash = "已撤銷該使用者的全部 API Token。"
-	}
-	switch r.URL.Query().Get("err") {
-	case "confirm":
-		d.Error = "確認字串與使用者名稱不符，未執行任何操作。"
-	case "self":
-		d.Error = "不能停用自己的帳號。"
-	case "notfound":
-		d.Error = "找不到該使用者。"
-	case "internal":
-		d.Error = "操作失敗，請稍後再試。"
-	}
-	s.populateAccountStats(u, &d)
-	s.renderPage(w, r, http.StatusOK, tmplAdmin, d)
 }
 
 func normalizeLogKind(raw string) string {
@@ -1078,31 +1068,6 @@ func buildLogViews(list []db.UserLog) []logView {
 			StatusLabel: statusLabel,
 			StatusClass: statusClass,
 			Latency:     latency,
-		})
-	}
-	return out
-}
-
-func buildAdminUserViews(list []db.AdminUserSummary) []adminUserView {
-	out := make([]adminUserView, 0, len(list))
-	for _, u := range list {
-		last := "—"
-		if u.LastActivity != "" {
-			last = shortTimestamp(u.LastActivity)
-		}
-		out = append(out, adminUserView{
-			ID:           u.ID,
-			Username:     u.Username,
-			Role:         u.Role,
-			Status:       u.Status,
-			TodayCalls:   u.TodayCalls,
-			NoteCount:    u.NoteCount,
-			ActiveTokens: u.ActiveTokens,
-			PasskeyCount: u.PasskeyCount,
-			LastActivity: last,
-			LastIP:       u.LastIP,
-			CheckupBound: u.CheckupBound,
-			CheckupSync:  shortTimestamp(u.CheckupSync),
 		})
 	}
 	return out

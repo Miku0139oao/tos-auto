@@ -23,6 +23,9 @@ type Options struct {
 	MaxThreads int
 	// Refresh 為 true 時已收錄的討論串也重新抓取（更新 GP／回覆數／內文）。
 	Refresh bool
+	// AllReplies 為 true 時所有文章都抓全部頁面的回文（單串匯入與回填用）；
+	// false 時只解析第一頁，但標題含「彙整」的討論串一律抓完（通關紀錄在回文）。
+	AllReplies bool
 	// Progress 接收進度訊息（可為 nil）。
 	Progress func(string)
 }
@@ -34,6 +37,7 @@ type Summary struct {
 	Skipped     int      `json:"skipped_existing"`
 	Fetched     int      `json:"fetched"`
 	Stored      int      `json:"stored"`
+	Replies     int      `json:"replies"`
 	Failed      int      `json:"failed"`
 	Errors      []string `json:"errors,omitempty"`
 }
@@ -139,7 +143,7 @@ func (im *Importer) Crawl(ctx context.Context, opts Options) (*Summary, error) {
 		}
 		attempts++
 		sum.Attempted = attempts
-		art, err := im.Client.FetchArticle(ctx, ref.ID)
+		thr, err := im.Client.FetchThread(ctx, ref.ID, ThreadOptions{AllReplies: opts.AllReplies})
 		if err != nil {
 			sum.Failed++
 			sum.addError(fmt.Sprintf("%d %s：%v", ref.ID, ref.Title, err))
@@ -150,6 +154,7 @@ func (im *Importer) Crawl(ctx context.Context, opts Options) (*Summary, error) {
 			continue
 		}
 		sum.Fetched++
+		art := thr.Article
 		th := &db.ForumThread{
 			ThreadID: ref.ID,
 			Title:    art.Title,
@@ -171,6 +176,13 @@ func (im *Importer) Crawl(ctx context.Context, opts Options) (*Summary, error) {
 			sum.addError(fmt.Sprintf("%d %s：寫入資料庫: %v", ref.ID, ref.Title, err))
 			continue
 		}
+		if n, err := im.DB.UpsertForumReplies(ref.ID, ToDBReplies(thr.Replies), thr.Complete); err != nil {
+			sum.Failed++
+			sum.addError(fmt.Sprintf("%d %s：寫入回文: %v", ref.ID, ref.Title, err))
+			continue
+		} else {
+			sum.Replies += n
+		}
 		sum.Stored++
 		if attempts%20 == 0 {
 			im.progress(&opts, "已嘗試 %d 串（成功 %d、失敗 %d）…", attempts, sum.Fetched, sum.Failed)
@@ -179,16 +191,17 @@ func (im *Importer) Crawl(ctx context.Context, opts Options) (*Summary, error) {
 	if sum.Stored > 0 {
 		_ = im.DB.SetMeta("forum_last_crawl_at", time.Now().UTC().Format(time.RFC3339))
 	}
-	im.progress(&opts, "完成：嘗試 %d、新抓 %d、跳過既有 %d、失敗 %d", attempts, sum.Stored, sum.Skipped, sum.Failed)
+	im.progress(&opts, "完成：嘗試 %d、新抓 %d、跳過既有 %d、回文 %d 則、失敗 %d", attempts, sum.Stored, sum.Skipped, sum.Replies, sum.Failed)
 	return sum, nil
 }
 
-// ImportOne 抓取單一討論串並寫入資料庫（使用者貼上某串時用）。
+// ImportOne 抓取單一討論串（第一樓＋全部回文）並寫入資料庫（使用者貼上某串時用）。
 func (im *Importer) ImportOne(ctx context.Context, id int64) (*db.ForumThread, error) {
-	art, err := im.Client.FetchArticle(ctx, id)
+	thr, err := im.Client.FetchThread(ctx, id, ThreadOptions{AllReplies: true})
 	if err != nil {
 		return nil, err
 	}
+	art := thr.Article
 	th := &db.ForumThread{
 		ThreadID: id,
 		Title:    art.Title,
@@ -201,8 +214,15 @@ func (im *Importer) ImportOne(ctx context.Context, id int64) (*db.ForumThread, e
 	if err := im.DB.UpsertForumThread(th); err != nil {
 		return nil, err
 	}
+	if _, err := im.DB.UpsertForumReplies(id, ToDBReplies(thr.Replies), thr.Complete); err != nil {
+		return nil, err
+	}
 	_ = im.DB.SetMeta("forum_last_crawl_at", time.Now().UTC().Format(time.RFC3339))
 	if out, err := im.DB.GetForumThread(id); err == nil {
+		if replies, err := im.DB.ListForumReplies(id, 0); err == nil {
+			out.ReplyPosts = replies
+			out.RepliesStored = len(replies)
+		}
 		return out, nil
 	}
 	return th, nil
@@ -212,4 +232,13 @@ func (s *Summary) addError(msg string) {
 	if len(s.Errors) < 50 {
 		s.Errors = append(s.Errors, msg)
 	}
+}
+
+// ToDBReplies 把解析結果轉為資料庫列。
+func ToDBReplies(replies []Reply) []db.ForumReply {
+	out := make([]db.ForumReply, 0, len(replies))
+	for _, r := range replies {
+		out = append(out, db.ForumReply{Floor: r.Floor, Author: r.Author, PostedAt: r.PostedAt, Body: r.Body})
+	}
+	return out
 }

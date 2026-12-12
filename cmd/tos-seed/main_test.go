@@ -62,7 +62,7 @@ func TestSeedCopiesContentOnly(t *testing.T) {
 	old.Close()
 
 	toPath := filepath.Join(dir, "new.db")
-	sum, err := seed(context.Background(), oldPath, toPath)
+	sum, err := seed(context.Background(), oldPath, toPath, false)
 	if err != nil {
 		t.Fatalf("seed: %v", err)
 	}
@@ -116,12 +116,12 @@ func TestSeedCopiesContentOnly(t *testing.T) {
 	if !errors.Is(err, sql.ErrNoRows) {
 		t.Errorf("meta.scrape_full_at 不應被複製（err=%v, value=%q）", err, v)
 	}
-	if err := q.SQL().QueryRow(`SELECT value FROM meta WHERE key = 'schema_version'`).Scan(&v); err != nil || v != "19" {
-		t.Errorf("schema_version = %q（err=%v），want 19", v, err)
+	if err := q.SQL().QueryRow(`SELECT value FROM meta WHERE key = 'schema_version'`).Scan(&v); err != nil || v != "22" {
+		t.Errorf("schema_version = %q（err=%v），want 22", v, err)
 	}
 
 	// 重複執行 idempotent。
-	if _, err := seed(context.Background(), oldPath, toPath); err != nil {
+	if _, err := seed(context.Background(), oldPath, toPath, false); err != nil {
 		t.Fatalf("第二次 seed: %v", err)
 	}
 	var n int
@@ -130,7 +130,7 @@ func TestSeedCopiesContentOnly(t *testing.T) {
 	}
 
 	// 同檔來源＝目標必須被拒絕。
-	if _, err := seed(context.Background(), oldPath, oldPath); err == nil {
+	if _, err := seed(context.Background(), oldPath, oldPath, false); err == nil {
 		t.Error("from == to 未被拒絕")
 	}
 }
@@ -147,7 +147,7 @@ func TestSeedSameFileHardlink(t *testing.T) {
 	if err := os.Link(from, alias); err != nil {
 		t.Skipf("此檔案系統不支援硬連結: %v", err)
 	}
-	if _, err := seed(context.Background(), from, alias); err == nil {
+	if _, err := seed(context.Background(), from, alias, false); err == nil {
 		t.Fatal("硬連結指向同一檔案未被拒絕")
 	}
 }
@@ -167,7 +167,7 @@ func TestSeedTwoPhaseValidation(t *testing.T) {
 	s.Close()
 
 	to := filepath.Join(dir, "to.db")
-	if _, err := seed(context.Background(), src, to); err != nil {
+	if _, err := seed(context.Background(), src, to, false); err != nil {
 		t.Fatalf("第一次 seed: %v", err)
 	}
 	// 在目標留下標記列：若兩階段驗證失效，cards 會先被清空而留下半殘狀態。
@@ -192,7 +192,7 @@ func TestSeedTwoPhaseValidation(t *testing.T) {
 	}
 	b.Close()
 
-	_, err = seed(context.Background(), bad, to)
+	_, err = seed(context.Background(), bad, to, false)
 	if err == nil || !strings.Contains(err.Error(), "team_skills") {
 		t.Fatalf("缺欄來源應在複製前失敗（got %v）", err)
 	}
@@ -216,5 +216,108 @@ func copyFile(t *testing.T, from, to string) {
 	}
 	if err := os.WriteFile(to, data, 0o644); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestSeedSkipForumPreservesTargetForum 驗證 --skip-forum：目標的論壇表與 forum 的
+// FTS 文件（含 rowid 對應）原樣保留；非 forum 的 FTS 文件以來源替換、rowid 重新配號
+// 且 fts_rowids 對應一致。
+func TestSeedSkipForumPreservesTargetForum(t *testing.T) {
+	dir := t.TempDir()
+	oldPath := filepath.Join(dir, "old.db")
+	old, err := db.Open(oldPath)
+	if err != nil {
+		t.Fatalf("建立來源資料庫: %v", err)
+	}
+	for _, stmt := range []string{
+		`INSERT INTO cards(id, name) VALUES(1, '莫莉')`,
+		`INSERT INTO forum_threads(thread_id, title) VALUES(7, '本機舊串')`,
+		`INSERT INTO community_terms(term) VALUES('本機術語')`,
+		`INSERT INTO fts(rowid, kind, ref_id, ref_key, name, tokens) VALUES(42, 'card', 1, '莫莉', '莫莉', '莫 莉')`,
+		`INSERT INTO fts_rowids(kind, ref_id, fts_rowid) VALUES('card', 1, 42)`,
+		`INSERT INTO fts(kind, ref_id, ref_key, name, tokens) VALUES('forum', 7, '7', '本機舊串', '本 機 舊 串')`,
+	} {
+		if _, err := old.SQL().Exec(stmt); err != nil {
+			t.Fatalf("插入來源資料 %q: %v", stmt, err)
+		}
+	}
+	old.Close()
+
+	toPath := filepath.Join(dir, "new.db")
+	target, err := db.Open(toPath)
+	if err != nil {
+		t.Fatalf("建立目標資料庫: %v", err)
+	}
+	for _, stmt := range []string{
+		`INSERT INTO forum_threads(thread_id, title) VALUES(500, '遠端新串')`,
+		`INSERT INTO community_terms(term) VALUES('遠端術語')`,
+		`INSERT INTO fts(kind, ref_id, ref_key, name, tokens) VALUES('card', 9, '舊卡', '舊卡', '舊 卡')`,
+		`INSERT INTO fts_rowids(kind, ref_id, fts_rowid) SELECT 'card', 9, rowid FROM fts WHERE kind = 'card'`,
+		`INSERT INTO fts(kind, ref_id, ref_key, name, tokens) VALUES('forum', 500, '500', '遠端新串', '遠 端 新 串')`,
+		`INSERT INTO fts_rowids(kind, ref_id, fts_rowid) SELECT 'forum', 500, rowid FROM fts WHERE kind = 'forum'`,
+	} {
+		if _, err := target.SQL().Exec(stmt); err != nil {
+			t.Fatalf("插入目標資料 %q: %v", stmt, err)
+		}
+	}
+	target.Close()
+
+	sum, err := seed(context.Background(), oldPath, toPath, true)
+	if err != nil {
+		t.Fatalf("seed --skip-forum: %v", err)
+	}
+	for _, tr := range sum.Tables {
+		if tr.Name == "forum_threads" || tr.Name == "community_terms" || tr.Name == "fts_rowids" {
+			t.Fatalf("--skip-forum 不應複製 %s", tr.Name)
+		}
+	}
+
+	q, err := db.OpenQuery(toPath)
+	if err != nil {
+		t.Fatalf("開啟目標: %v", err)
+	}
+	defer q.Close()
+
+	// 目標的論壇文章與術語原樣保留（來源的不會進來）。
+	var title string
+	if err := q.SQL().QueryRow(`SELECT title FROM forum_threads WHERE thread_id = 500`).Scan(&title); err != nil || title != "遠端新串" {
+		t.Fatalf("遠端論壇文章被動到：%q, %v", title, err)
+	}
+	var n int
+	if err := q.SQL().QueryRow(`SELECT COUNT(*) FROM forum_threads`).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("forum_threads 列數 = %d, %v（來源的論壇文章不應進來）", n, err)
+	}
+	if err := q.SQL().QueryRow(`SELECT COUNT(*) FROM community_terms WHERE term = '遠端術語'`).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("community_terms 遠端資料遺失：%d, %v", n, err)
+	}
+
+	// fts：forum 文件仍是遠端的；card 文件已換成來源（舊卡 ref 9 消失）。
+	var refID int64
+	if err := q.SQL().QueryRow(`SELECT ref_id FROM fts WHERE kind = 'forum'`).Scan(&refID); err != nil || refID != 500 {
+		t.Fatalf("forum FTS 文件被動到：ref_id=%d, %v", refID, err)
+	}
+	if err := q.SQL().QueryRow(`SELECT ref_id FROM fts WHERE kind = 'card'`).Scan(&refID); err != nil || refID != 1 {
+		t.Fatalf("card FTS 文件未替換：ref_id=%d, %v", refID, err)
+	}
+	if err := q.SQL().QueryRow(`SELECT COUNT(*) FROM fts WHERE kind = 'card' AND ref_id = 9`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("舊 card FTS 文件仍在：%d, %v", n, err)
+	}
+
+	// fts_rowids：card 對應指向實際 rowid；forum 對應維持遠端原值。
+	var mapped, actual int64
+	if err := q.SQL().QueryRow(`SELECT fts_rowid FROM fts_rowids WHERE kind = 'card' AND ref_id = 1`).Scan(&mapped); err != nil {
+		t.Fatalf("查詢 card fts_rowids: %v", err)
+	}
+	if err := q.SQL().QueryRow(`SELECT rowid FROM fts WHERE kind = 'card' AND ref_id = 1`).Scan(&actual); err != nil {
+		t.Fatalf("查詢 card fts rowid: %v", err)
+	}
+	if mapped != actual {
+		t.Fatalf("card fts_rowids 對應不一致：mapped=%d actual=%d", mapped, actual)
+	}
+	if err := q.SQL().QueryRow(`SELECT fts_rowid FROM fts_rowids WHERE kind = 'forum' AND ref_id = 500`).Scan(&mapped); err != nil {
+		t.Fatalf("查詢 forum fts_rowids: %v", err)
+	}
+	if err := q.SQL().QueryRow(`SELECT rowid FROM fts WHERE kind = 'forum' AND ref_id = 500`).Scan(&actual); err != nil || mapped != actual {
+		t.Fatalf("forum fts_rowids 對應不一致：mapped=%d actual=%d err=%v", mapped, actual, err)
 	}
 }

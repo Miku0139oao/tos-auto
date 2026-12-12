@@ -1,12 +1,14 @@
-// 巴哈手機版文章頁（C.php）：解析標題、作者、發文時間、GP 與第一樓內文。
+// 巴哈手機版文章頁（C.php）：解析標題、作者、發文時間、GP、第一樓內文與回文。
 package forum
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"html"
 	"net/url"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 )
@@ -22,6 +24,15 @@ type Article struct {
 	Images   int    `json:"images"`
 }
 
+// Reply 是一則回文（樓層 >= 2）。
+type Reply struct {
+	Floor    int    `json:"floor"`
+	Author   string `json:"author,omitempty"`
+	PostedAt string `json:"posted_at,omitempty"`
+	Body     string `json:"body"`
+	Images   int    `json:"images,omitempty"`
+}
+
 var (
 	titleTagRe = regexp.MustCompile(`(?s)<title>(.*?)</title>`)
 	// 第一樓的 class 可能是「cbox_txt」或「cbox_txt editor1」等變體，取包含 cbox_txt 者。
@@ -29,6 +40,14 @@ var (
 	ownerRe    = regexp.MustCompile(`home\.php\?owner=([^"&]+)`)
 	postedAtRe = regexp.MustCompile(`\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}`)
 	gpCountRe  = regexp.MustCompile(`gp-count"[^>]*>(\d+)`)
+
+	// 每層樓＝cbox_man（作者／時間／樓層）＋其後的 cbox_txt article（內文）。
+	// 手機版一頁 20 樓；頁碼選單為「N 頁 / M 頁」的 <option>。
+	// 解析時以 cbox_man 起點切塊、每塊只配自己的 article：刪文佔位（有 cbox_man
+	// 卻沒有 cbox_txt）不會把下一樓的內文誤配到前一樓。
+	postStartRe  = regexp.MustCompile(`<div class="cbox_man\s*">`)
+	floorRe      = regexp.MustCompile(`cbox_man-floor">#(\d+)`)
+	pageOptionRe = regexp.MustCompile(`<option value="\d+"[^>]*>\s*\d+\s*頁\s*/\s*(\d+)\s*頁`)
 
 	imgTagRe   = regexp.MustCompile(`(?is)<img[^>]*>`)
 	videoTagRe = regexp.MustCompile(`(?is)<(?:iframe|video)[^>]*>`)
@@ -51,7 +70,7 @@ func (c *Client) FetchArticle(ctx context.Context, id int64) (*Article, error) {
 }
 
 // ParseArticle 解析討論串 HTML（獨立成函式方便以固定樣本測試）。
-// 只取第一樓：攻略、教學、彙整類文章的知識幾乎都在一樓，回覆另行處理。
+// 只取第一樓；回文由 ParseReplies 解析（通關隊長彙整類文章的通關紀錄在回文裡）。
 func ParseArticle(id int64, page string) (*Article, error) {
 	a := &Article{ID: id}
 	if m := titleTagRe.FindStringSubmatch(page); len(m) > 1 {
@@ -91,6 +110,150 @@ func ParseArticle(id int64, page string) (*Article, error) {
 	}
 	return a, nil
 }
+
+// ParseReplies 解析一頁文章頁中的回文（略過第一樓）。每頁最多 20 樓。
+func ParseReplies(page string) []Reply {
+	locs := postStartRe.FindAllStringIndex(page, -1)
+	var out []Reply
+	for i, loc := range locs {
+		end := len(page)
+		if i+1 < len(locs) {
+			end = locs[i+1][0]
+		}
+		block := page[loc[0]:end]
+		fm := floorRe.FindStringSubmatch(block)
+		if len(fm) < 2 {
+			continue
+		}
+		floor, _ := strconv.Atoi(fm[1])
+		if floor <= 1 {
+			continue
+		}
+		// 只配這一塊自己的內文；刪文佔位（沒有 cbox_txt）直接略過。
+		am := firstArtRe.FindStringSubmatchIndex(block)
+		if len(am) < 4 {
+			continue
+		}
+		header := block[:am[0]]
+		r := Reply{Floor: floor}
+		if m := ownerRe.FindStringSubmatch(header); len(m) > 1 {
+			name := m[1]
+			if dec, err := url.QueryUnescape(name); err == nil {
+				name = dec
+			}
+			r.Author = name
+		}
+		if t := postedAtRe.FindString(header); t != "" {
+			r.PostedAt = t
+		}
+		r.Body, r.Images = htmlToText(block[am[2]:am[3]])
+		if strings.TrimSpace(r.Body) == "" {
+			continue
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
+// parseTotalPages 從頁碼選單（「1 頁 / 4 頁」）取總頁數；沒有選單代表只有一頁。
+func parseTotalPages(page string) int {
+	total := 1
+	for _, m := range pageOptionRe.FindAllStringSubmatch(page, -1) {
+		if n, err := strconv.Atoi(m[1]); err == nil && n > total {
+			total = n
+		}
+	}
+	return total
+}
+
+// ThreadOptions 控制回文抓取範圍。
+type ThreadOptions struct {
+	// AllReplies 為 true 時抓取所有頁面的回文；false 時只解析第一頁（前 20 樓），
+	// 但標題含「彙整」的討論串一律視為 AllReplies——通關隊長彙整的知識在回文裡，
+	// 且回文以卡片編號記載（例如「11201/54/1 排行」），不抓就查不到。
+	AllReplies bool
+	// MaxPages 是回文頁數上限（<=0 時用 maxReplyPages）。
+	MaxPages int
+}
+
+// Thread 是一篇討論串的第一樓與（可取得的）回文。
+type Thread struct {
+	Article    *Article
+	Replies    []Reply
+	TotalPages int
+	// Complete 為 true 表示所有頁面的回文都已抓取（未因上限或錯誤中斷）。
+	Complete bool
+}
+
+// maxReplyPages 是單一串最多抓幾頁回文（每頁 20 樓；30 頁＝600 樓）。
+const maxReplyPages = 30
+
+// FetchThread 抓取一篇討論串：第一樓＋回文。標題含「彙整」或 opts.AllReplies
+// 為 true 時逐頁抓完回文；其餘只解析第一頁（零額外請求）。
+func (c *Client) FetchThread(ctx context.Context, id int64, opts ThreadOptions) (*Thread, error) {
+	if id <= 0 {
+		return nil, fmt.Errorf("討論串編號無效：%d", id)
+	}
+	u := fmt.Sprintf("%s/forum/C.php?bsn=%s&snA=%d&bpage=1&ltype=", c.Base, BoardBSN, id)
+	body, err := c.get(ctx, u, c.listReferer())
+	if err != nil {
+		return nil, err
+	}
+	art, err := ParseArticle(id, string(body))
+	if err != nil {
+		return nil, err
+	}
+	th := &Thread{Article: art, TotalPages: parseTotalPages(string(body))}
+	th.Replies = append(th.Replies, ParseReplies(string(body))...)
+
+	full := opts.AllReplies || strings.Contains(art.Title, "彙整")
+	maxPages := opts.MaxPages
+	if maxPages <= 0 {
+		maxPages = maxReplyPages
+	}
+	if !full || th.TotalPages <= 1 {
+		th.Complete = th.TotalPages <= 1
+		return th, nil
+	}
+	pages := th.TotalPages
+	if pages > maxPages {
+		pages = maxPages
+	}
+	th.Complete = pages >= th.TotalPages
+	for p := 2; p <= pages; p++ {
+		u := fmt.Sprintf("%s/forum/C.php?bsn=%s&snA=%d&bpage=1&ltype=&page=%d", c.Base, BoardBSN, id, p)
+		page, err := c.get(ctx, u, c.listReferer())
+		if err != nil {
+			if errors.Is(err, ErrThrottled) {
+				return nil, err // 限流要中止整批，不要換下一串繼續打
+			}
+			th.Complete = false
+			break
+		}
+		th.Replies = append(th.Replies, ParseReplies(string(page))...)
+	}
+	th.Replies = dedupeReplies(th.Replies)
+	return th, nil
+}
+
+// dedupeReplies 依樓層去重（頁面重疊或站方分頁異常時保留第一筆），並依樓層排序。
+func dedupeReplies(replies []Reply) []Reply {
+	if len(replies) < 2 {
+		return replies
+	}
+	seen := make(map[int]bool, len(replies))
+	out := replies[:0]
+	for _, r := range replies {
+		if seen[r.Floor] {
+			continue
+		}
+		seen[r.Floor] = true
+		out = append(out, r)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Floor < out[j].Floor })
+	return out
+}
+
 
 // htmlToText 把 HTML 內文轉為純文字：保留段落換行，圖片與影片以標記表示，
 // 連續圖片壓縮為一個標記（原圖數量計入 images）。

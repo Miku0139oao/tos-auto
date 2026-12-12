@@ -36,8 +36,9 @@ type discordUser struct {
 	GlobalName   string `json:"global_name"`
 	Email        string `json:"email"`
 	Verified     bool   `json:"verified"`
-	GuildChecked bool   `json:"-"` // 是否已檢查公會成員資格（僅在設定 DiscordGuildID 時）
-	InGuild      bool   `json:"-"` // 是否位於允許的公會
+	Avatar       string `json:"avatar"` // 頭像 hash；無自訂頭像時 Discord 回 null（掃成 ""）
+	GuildChecked bool   `json:"-"`      // 是否已檢查公會成員資格（僅在設定 DiscordGuildID 時）
+	InGuild      bool   `json:"-"`      // 是否位於允許的公會
 	// GuildCheckFailed：公會成員查詢失敗（Discord API 異常）。既有帳號仍可登入，
 	// 但不得據此自動建立新帳號。
 	GuildCheckFailed bool `json:"-"`
@@ -254,6 +255,7 @@ func (s *Server) discordLogin(w http.ResponseWriter, r *http.Request, du discord
 			s.renderPage(w, r, http.StatusForbidden, tmplMessage, pageData{Title: "無法登入", Error: "此帳號已停用，請聯絡管理員。"})
 			return
 		}
+		s.rememberDiscordAvatar(u.ID, du.Avatar)
 		s.loginAndRedirect(w, r, u)
 		return
 	}
@@ -284,6 +286,7 @@ func (s *Server) discordLogin(w http.ResponseWriter, r *http.Request, du discord
 			s.renderPage(w, r, http.StatusInternalServerError, tmplMessage, pageData{Title: "登入失敗", Error: "綁定 Discord 時發生錯誤。"})
 			return
 		}
+		s.rememberDiscordAvatar(byEmail.ID, du.Avatar)
 		s.loginAndRedirect(w, r, byEmail)
 		return
 	}
@@ -365,6 +368,7 @@ func (s *Server) discordAutoCreate(w http.ResponseWriter, r *http.Request, du di
 		}
 	}
 	if err == nil && userID > 0 {
+		s.rememberDiscordAvatar(userID, du.Avatar)
 		s.finishSignup(w, r, userID, ip, "register:discord:auto")
 		return
 	}
@@ -375,6 +379,7 @@ func (s *Server) discordAutoCreate(w http.ResponseWriter, r *http.Request, du di
 			s.renderPage(w, r, http.StatusForbidden, tmplMessage, pageData{Title: "無法登入", Error: "此帳號已停用，請聯絡管理員。"})
 			return
 		}
+		s.rememberDiscordAvatar(u.ID, du.Avatar)
 		s.loginAndRedirect(w, r, u)
 		return
 	}
@@ -463,6 +468,7 @@ func (s *Server) discordRegister(w http.ResponseWriter, r *http.Request, du disc
 		s.renderPage(w, r, http.StatusBadRequest, tmplMessage, pageData{Title: "Discord 註冊失敗", Error: msg})
 		return
 	}
+	s.rememberDiscordAvatar(userID, du.Avatar)
 	s.finishSignup(w, r, userID, s.clientIP(r), "")
 }
 
@@ -562,6 +568,7 @@ func (s *Server) discordBind(w http.ResponseWriter, r *http.Request, du discordU
 		s.renderPage(w, r, http.StatusConflict, tmplMessage, pageData{Title: "綁定失敗", User: &u, Error: "此 Discord 帳號可能已綁定其他使用者。"})
 		return
 	}
+	s.rememberDiscordAvatar(u.ID, du.Avatar)
 	s.recordRequestLog(r, u.ID, "account", "discord:bind", "Discord ID "+du.ID, "ok", 0)
 	s.renderPage(w, r, http.StatusOK, tmplMessage, pageData{Title: "已綁定 Discord", User: &u, Message: "之後可以直接用 Discord 登入這個帳號。"})
 }

@@ -168,8 +168,8 @@ func TestOfficialSchemaVersion(t *testing.T) {
 	if err := d.SQL().QueryRow(`SELECT value FROM meta WHERE key = 'schema_version'`).Scan(&v); err != nil {
 		t.Fatal(err)
 	}
-	if v != strconv.Itoa(schemaVersion) || v != "19" {
-		t.Fatalf("schema_version = %q，want 19", v)
+	if v != strconv.Itoa(schemaVersion) || v != "22" {
+		t.Fatalf("schema_version = %q，want 22", v)
 	}
 	// official_tables 必須有 state／index_rows 欄位（空表／排除／missing 可見性）。
 	for _, col := range []string{"kind", "state", "index_rows"} {
@@ -203,7 +203,7 @@ func TestMigrateOldDBToOfficialSchema(t *testing.T) {
 	}
 	defer d2.Close()
 	var v string
-	if err := d2.SQL().QueryRow(`SELECT value FROM meta WHERE key = 'schema_version'`).Scan(&v); err != nil || v != "19" {
+	if err := d2.SQL().QueryRow(`SELECT value FROM meta WHERE key = 'schema_version'`).Scan(&v); err != nil || v != "22" {
 		t.Fatalf("升級後 schema_version = %q（err=%v）", v, err)
 	}
 	for _, table := range []string{"official_config", "official_tables", "official_assets", "official_diff_runs", "official_diffs"} {
@@ -257,7 +257,7 @@ func TestMigrateOfficialTablesAddsStateColumns(t *testing.T) {
 		t.Fatalf("遷移後 monsters = %+v，want state=ok index_rows=-1 rows=2", tbl)
 	}
 	var v string
-	if err := d2.SQL().QueryRow(`SELECT value FROM meta WHERE key='schema_version'`).Scan(&v); err != nil || v != "19" {
+	if err := d2.SQL().QueryRow(`SELECT value FROM meta WHERE key='schema_version'`).Scan(&v); err != nil || v != "22" {
 		t.Fatalf("schema_version = %q（err=%v）", v, err)
 	}
 }

@@ -187,7 +187,7 @@ func (s *Server) handleCheckupAnalysis(w http.ResponseWriter, r *http.Request, u
 			}
 
 			// (c) 巴哈攻略劇本：本機語料，GP 最高前 5
-			if hits, err := api.ForumSearch(sv.Stage.Name, "", 30); err == nil {
+			if hits, _, err := api.ForumSearch(sv.Stage.Name, "", 30); err == nil {
 				sort.SliceStable(hits, func(i, j int) bool { return hits[i].GP > hits[j].GP })
 				if len(hits) > 5 {
 					hits = hits[:5]

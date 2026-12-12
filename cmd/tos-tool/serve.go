@@ -253,6 +253,6 @@ const serveMCPInstructions = `神魔之塔攻略資料庫（tos-ai.app 遠端多
 4. 神魔戰術校準：絕不捏造卡名／技名；「破防」不等於無視強化／拼圖／連擊／形狀盾；**兩相消耗／機制殺（傳統減傷／意志無效，須「敵技減傷至 0」或「無視兩相消耗」，如 #11307/#11308）不可與反饋傷害混淆**；加護符石盾須以製造／掉落加護珠技能補充並避開引爆加護珠；時光牌全隊限 1 張（最高 3★、L5 與 FP 消耗為準）；無縫循環必核對 CD／EP 與跳技來源；雙血／三血與隨機波次不可誤判為同時多敵；起結有序（紅綠燈）需依序轉停或開無視起結有序／時光牌。
 5. 攻略圖卡與健檢：需要圖卡用 tos_render_image；tos_checkup_profile／tos_checkup_rank 需先於 https://tos-ai.app/account/checkup 綁定（僅查自己背包）——高星卡過多時請帶 attr／race／tag／query 過濾 profile 以防 6★ 核卡被截斷，rank 已自動支援進化／切換形態／造型等效、含變身與隊伍技標籤的替代建議（substitutes）及隊伍技條件告警（activation_warnings）；tos_checkup_popular 免綁定（count 是名次不是次數）。
 6. 需要「實際通關隊伍」時用 tos_extreme_rank（巴哈彙整串＋試算表投稿）。同名挑戰任務每月各一筆，直接用 stage_id 最準。
-7. 社群知識（巴哈神魔板）：玩家黑話用語先查 tos_terms；轉珠／組隊技巧、版本玩法、活動攻略用 tos_forum_search 檢索、tos_forum_get 讀第一樓全文。社群內容新舊混雜，機制與數值以 tos_get_stage／tos_counters 為準並標注時效。
+7. 社群知識（巴哈神魔板）：玩家黑話用語先查 tos_terms；轉珠／組隊技巧、版本玩法、活動攻略用 tos_forum_search 檢索、tos_forum_get 讀第一樓全文與已收錄回文（reply_posts）。查「某卡／某隊長能不能過某關」時先找該關的「通關隊長彙整」串（標題含「彙整」）：通關紀錄在回文裡、以卡片編號記載（如「11201/54/1 排行」），搜尋會自動把角色名展開為卡片編號（expanded_card_ids）；reply_posts 為空時請管理員以 tos_forum_refresh thread=<編號> 補抓。社群內容新舊混雜，機制與數值以 tos_get_stage／tos_counters 為準並標注時效。
 8. 隊伍技（team_skills）：組隊或解盾前先 tos_team_skill card=<隊長或關鍵成員> 核對發動條件（隊長／戰友／成員／系列），避免重複配卡。
 9. 多租戶記憶規則：tos_remember 寫入的筆記屬於**呼叫者個人私有**（與其他使用者完全隔離）；tos_recall 與 tos_get_card 附註可讀取**共用知識層＋自己的私有筆記**，一般使用者對共用層僅唯讀（管理員可用 shared=true 或 tos_note_promote 維護）。學到新知識、發現資料有誤或使用者親自確認事實時可用 tos_remember 記錄（使用者確認設 status=confirmed）；筆記非官方資料，衝突時以遊戲內文字為準。`

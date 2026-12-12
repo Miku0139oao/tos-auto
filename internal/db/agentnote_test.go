@@ -108,3 +108,132 @@ func TestIncrementAgentNoteHits(t *testing.T) {
 		t.Fatalf("空清單應 no-op：%v", err)
 	}
 }
+
+// TestNoteProposalFlow 驗證投稿共用層（v21）：投稿／撤回限本人、管理員採納進共享層
+// 並記錄原擁有者、可還原；退回與跨使用者操作被拒。
+func TestNoteProposalFlow(t *testing.T) {
+	d := testDB(t)
+	for _, u := range []struct {
+		id   int
+		name string
+	}{{7, "alice"}, {8, "bob"}} {
+		if _, err := d.SQL().Exec(`INSERT INTO users(id, username, email, created_at, updated_at)
+			VALUES(?, ?, ?, '2026-12-12 00:00:00', '2026-12-12 00:00:00')`,
+			u.id, u.name, u.name+"@example.com"); err != nil {
+			t.Fatalf("建立使用者 %s: %v", u.name, err)
+		}
+	}
+	mine, err := d.SaveAgentNoteFor(7, AgentNote{Kind: "機制", Key: "拼圖盾", Text: "指定形狀盾的俗稱", Status: "confirmed"})
+	if err != nil {
+		t.Fatalf("建立 alice 筆記: %v", err)
+	}
+	other, err := d.SaveAgentNoteFor(8, AgentNote{Kind: "機制", Text: "bob 的私人筆記"})
+	if err != nil {
+		t.Fatalf("建立 bob 筆記: %v", err)
+	}
+	shared, err := d.SaveAgentNote(AgentNote{Text: "原生共用筆記"})
+	if err != nil {
+		t.Fatalf("建立共用筆記: %v", err)
+	}
+
+	// 只能投稿自己的私人筆記；共享層不可投稿。
+	if err := d.ProposeNote(7, other); err == nil {
+		t.Fatal("投稿別人的筆記應失敗")
+	}
+	if err := d.ProposeNote(7, shared); err == nil {
+		t.Fatal("投稿共享層筆記應失敗")
+	}
+	if err := d.ProposeNote(7, mine); err != nil {
+		t.Fatalf("投稿自己的筆記: %v", err)
+	}
+	list, err := d.ListNoteProposals(10)
+	if err != nil || len(list) != 1 {
+		t.Fatalf("ListNoteProposals: %v %+v", err, list)
+	}
+	if p := list[0]; p.ID != mine || p.UserID != 7 || p.Username != "alice" || p.ProposedAt == "" {
+		t.Fatalf("投稿內容不符：%+v", p)
+	}
+	if n, err := d.ProposalsPending(); err != nil || n != 1 {
+		t.Fatalf("ProposalsPending = %d, %v", n, err)
+	}
+
+	// 撤回：只能撤回自己的，撤回後不再出現在待審核。
+	if err := d.WithdrawProposal(8, mine); err == nil {
+		t.Fatal("撤回別人的投稿應失敗")
+	}
+	if err := d.WithdrawProposal(7, mine); err != nil {
+		t.Fatalf("撤回投稿: %v", err)
+	}
+	if list, _ := d.ListNoteProposals(10); len(list) != 0 {
+		t.Fatalf("撤回後仍有投稿：%+v", list)
+	}
+
+	// 採納：非待審核不可採納；成功後搬進共享層並記錄原擁有者。
+	if err := d.ProposeNote(7, mine); err != nil {
+		t.Fatalf("重新投稿: %v", err)
+	}
+	if _, err := d.AdoptProposal(other); err == nil {
+		t.Fatal("採納未投稿的筆記應失敗")
+	}
+	owner, err := d.AdoptProposal(mine)
+	if err != nil || owner != 7 {
+		t.Fatalf("AdoptProposal: owner=%d err=%v", owner, err)
+	}
+	if list, _ := d.ListNoteProposals(10); len(list) != 0 {
+		t.Fatalf("採納後仍有待審核：%+v", list)
+	}
+	adopted, err := d.ListAdoptedNotes(10)
+	if err != nil || len(adopted) != 1 {
+		t.Fatalf("ListAdoptedNotes: %v %+v", err, adopted)
+	}
+	if a := adopted[0]; a.ID != mine || a.OwnerID != 7 || a.Username != "alice" || a.PromotedAt == "" {
+		t.Fatalf("已採納內容不符：%+v", a)
+	}
+	if cnt, _, _ := d.NoteUsageFor(7); cnt != 0 {
+		t.Fatalf("採納後 alice 私人筆記應為 0，得 %d", cnt)
+	}
+
+	// 還原：回到原擁有者的私人筆記，且不再是「來自使用者」的共用筆記。
+	if err := d.DemoteNote(mine); err != nil {
+		t.Fatalf("DemoteNote: %v", err)
+	}
+	if cnt, _, _ := d.NoteUsageFor(7); cnt != 1 {
+		t.Fatalf("還原後 alice 私人筆記應為 1，得 %d", cnt)
+	}
+	if adopted, _ := d.ListAdoptedNotes(10); len(adopted) != 0 {
+		t.Fatalf("還原後不應列在已採納：%+v", adopted)
+	}
+
+	// 退回：清標記，筆記維持私人；重複退回回錯。
+	if err := d.ProposeNote(8, other); err != nil {
+		t.Fatalf("bob 投稿: %v", err)
+	}
+	if err := d.RejectProposal(other); err != nil {
+		t.Fatalf("RejectProposal: %v", err)
+	}
+	if err := d.RejectProposal(other); err == nil {
+		t.Fatal("重複退回應失敗")
+	}
+	if cnt, _, _ := d.NoteUsageFor(8); cnt != 1 {
+		t.Fatalf("退回後 bob 私人筆記應為 1，得 %d", cnt)
+	}
+}
+
+// TestProposedAtInQueries 確認 proposed_at 會隨一般筆記查詢回傳（撤回/審核狀態顯示用）。
+func TestProposedAtInQueries(t *testing.T) {
+	d := testDB(t)
+	id, err := d.SaveAgentNoteFor(9, AgentNote{Kind: "術語", Text: "測試投稿狀態"})
+	if err != nil {
+		t.Fatalf("SaveAgentNoteFor: %v", err)
+	}
+	if err := d.ProposeNote(9, id); err != nil {
+		t.Fatalf("ProposeNote: %v", err)
+	}
+	notes, err := d.ListAgentNotesFor(9, "", "", 10, 0)
+	if err != nil || len(notes) != 1 {
+		t.Fatalf("ListAgentNotesFor: %v %+v", err, notes)
+	}
+	if notes[0].ProposedAt == "" {
+		t.Fatal("查詢結果應帶 proposed_at")
+	}
+}

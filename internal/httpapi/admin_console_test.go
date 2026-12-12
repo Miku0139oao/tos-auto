@@ -698,3 +698,147 @@ func TestAdminPlanDefaultsPost(t *testing.T) {
 		t.Fatalf("稽核 detail = %q", logs[0].Detail)
 	}
 }
+
+// 用量卡與今日重置：詳情頁須顯示近 14 天長條與 data-confirm 重置鈕；
+// POST reset_usage 清當日 usage_daily、保留其他日期，並寫 admin 稽核（was=N）。
+func TestAdminUsageViewAndReset(t *testing.T) {
+	e := newTestEnv(t, nil)
+	admin := mustUser(t, e.auth, "rootadmin", "admin")
+	victim := mustUser(t, e.auth, "usagevictim", "user")
+	loginAs(t, e, admin)
+
+	day := e.srv.now().In(sgt).Format("2006-01-02")
+	prev := e.srv.now().In(sgt).AddDate(0, 0, -1).Format("2006-01-02")
+	for i := 0; i < 7; i++ {
+		if err := e.db.BumpUsageDaily(victim.ID, day); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := 0; i < 3; i++ {
+		if err := e.db.BumpUsageDaily(victim.ID, prev); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	body := bodyOf(t, e.get(t, userPath(victim.ID)))
+	if !strings.Contains(body, "用量（近 14 天") || !strings.Contains(body, "今日 7 / 200") {
+		t.Fatalf("詳情頁缺用量卡：%s", trunc(body, 800))
+	}
+	if !strings.Contains(body, "重置今日用量") || !strings.Contains(body, "data-confirm=") {
+		t.Fatalf("重置按鈕缺 data-confirm（CSP 下 inline confirm 不會執行）：%s", trunc(body, 800))
+	}
+
+	csrf := e.csrf(t)
+	resp := e.postForm(t, userPath(victim.ID), url.Values{"action": {"reset_usage"}, "csrf": {csrf}})
+	body = bodyOf(t, resp)
+	if resp.StatusCode != http.StatusOK || !strings.Contains(body, "已重置該使用者的今日 MCP 用量") {
+		t.Fatalf("重置 = %d：%s", resp.StatusCode, trunc(body, 400))
+	}
+	if n, _ := e.db.UsageDailyCount(victim.ID, day); n != 0 {
+		t.Fatalf("重置後今日用量 = %d，want 0", n)
+	}
+	if n, _ := e.db.UsageDailyCount(victim.ID, prev); n != 3 {
+		t.Fatalf("昨日用量被波及：%d，want 3", n)
+	}
+
+	// 稽核 usage:reset 帶 was=7（重置前的呼叫數），且不影響配額設定。
+	e.srv.usage.Flush()
+	logs, err := e.db.ListUserLogsFiltered(admin.ID, "admin", "usage:reset", "", "", time.Time{}, time.Time{}, 0, 50)
+	if err != nil || len(logs) == 0 {
+		t.Fatalf("缺少 usage:reset 稽核（err=%v）", err)
+	}
+	if !strings.Contains(logs[0].Detail, "was=7") || !strings.Contains(logs[0].Detail, "day="+day) {
+		t.Fatalf("稽核 detail = %q", logs[0].Detail)
+	}
+}
+
+// 重置必須同步 Usage 記憶體計數：被配額擋下（429）的使用者，重置後下一個請求要立刻放行；
+// 稽核 was 應為重置前落盤的呼叫數。
+func TestAdminResetUsageUnblocksMemoryQuota(t *testing.T) {
+	e := newTestEnv(t, nil)
+	admin := mustUser(t, e.auth, "rootadmin", "admin")
+	victim := mustUser(t, e.auth, "blockedvictim", "user")
+	loginAs(t, e, admin)
+
+	const limit = 3
+	for i := 0; i < limit; i++ {
+		if !e.srv.usage.Allow(victim.ID, limit, "", 0) {
+			t.Fatalf("第 %d 次 Allow 應放行", i+1)
+		}
+	}
+	if e.srv.usage.Allow(victim.ID, limit, "", 0) {
+		t.Fatal("達到上限後仍放行")
+	}
+
+	_ = bodyOf(t, e.get(t, userPath(victim.ID))) // 取得 CSRF cookie
+	csrf := e.csrf(t)
+	resp := e.postForm(t, userPath(victim.ID), url.Values{"action": {"reset_usage"}, "csrf": {csrf}})
+	body := bodyOf(t, resp)
+	if resp.StatusCode != http.StatusOK || !strings.Contains(body, "已重置該使用者的今日 MCP 用量") {
+		t.Fatalf("重置 = %d：%s", resp.StatusCode, trunc(body, 400))
+	}
+
+	// 記憶體配額必須已歸零：下一個 Allow 立即放行（修 bug 前這裡會 false）。
+	if !e.srv.usage.Allow(victim.ID, limit, "", 0) {
+		t.Fatal("重置後仍被記憶體配額擋下（Usage.ResetToday 未清快取）")
+	}
+	e.srv.usage.Flush()
+	day := e.srv.now().In(sgt).Format("2006-01-02")
+	if n, _ := e.db.UsageDailyCount(victim.ID, day); n != 1 {
+		t.Fatalf("重置後 DB 今日 = %d，want 1（重置後的那次呼叫）", n)
+	}
+	if got := e.srv.usage.TodayCount(victim.ID); got != 1 {
+		t.Fatalf("重置後 TodayCount = %d，want 1", got)
+	}
+
+	// 稽核 was=3（重置前落盤值），day 為 SGT 當日。
+	logs, err := e.db.ListUserLogsFiltered(admin.ID, "admin", "usage:reset", "", "", time.Time{}, time.Time{}, 0, 50)
+	if err != nil || len(logs) == 0 {
+		t.Fatalf("缺少 usage:reset 稽核（err=%v）", err)
+	}
+	if !strings.Contains(logs[0].Detail, "was=3") || !strings.Contains(logs[0].Detail, "day="+day) {
+		t.Fatalf("稽核 detail = %q", logs[0].Detail)
+	}
+}
+
+// 用量卡標籤邏輯：-1 無限制、0（meta 缺鍵）顯示 —、剩餘不足 10% 轉 warn、歸零轉 err。
+func TestBuildAdminUsageLabels(t *testing.T) {
+	cases := []struct {
+		name         string
+		quota        int64
+		today        int64
+		wantToday    string
+		wantRemain   string
+		wantLow      bool
+		wantZero     bool
+		wantTodayPct int
+	}{
+		{"無限制", -1, 11, "今日 11 / 無限制", "無限制", false, false, 100},
+		{"meta 缺鍵", 0, 11, "今日 11 / —", "—", false, false, 100},
+		{"正常", 200, 11, "今日 11 / 200", "剩餘 189", false, false, 5},
+		{"剩餘一成轉 warn", 100, 95, "今日 95 / 100", "剩餘 5", true, false, 95},
+		{"歸零轉 err", 11, 11, "今日 11 / 11", "剩餘 0", false, true, 100},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			usage := []db.UsageDailyRow{
+				{Day: "2026-12-12", Calls: c.today},
+				{Day: "2026-12-11", Calls: 7},
+			}
+			v := &adminUserDetailView{}
+			buildAdminUsage(v, db.AdminUserInfo{EffectiveQuota: c.quota, TodayCalls: c.today}, usage, "2026-12-12")
+			if v.TodayLabel != c.wantToday || v.RemainingLabel != c.wantRemain {
+				t.Fatalf("labels = %q / %q，want %q / %q", v.TodayLabel, v.RemainingLabel, c.wantToday, c.wantRemain)
+			}
+			if v.RemainingLow != c.wantLow || v.RemainingZero != c.wantZero {
+				t.Fatalf("flags low/zero = %v/%v，want %v/%v", v.RemainingLow, v.RemainingZero, c.wantLow, c.wantZero)
+			}
+			if len(v.Usage) != 2 || !v.Usage[0].IsToday || v.Usage[0].Calls != c.today {
+				t.Fatalf("Usage = %+v", v.Usage)
+			}
+			if v.Usage[0].Pct != c.wantTodayPct {
+				t.Fatalf("今日長條 Pct = %d，want %d", v.Usage[0].Pct, c.wantTodayPct)
+			}
+		})
+	}
+}

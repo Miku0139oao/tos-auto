@@ -60,13 +60,15 @@ func (s *Server) handleAdminIndex(w http.ResponseWriter, r *http.Request) {
 // ───────────────────────── 視圖（樣板資料） ─────────────────────────
 
 type adminConsoleView struct {
-	Page     string // overview | users | detail | audit
-	Overview *adminOverviewView
-	Users    []adminUserRowView
-	Detail   *adminUserDetailView
-	Audit    *adminAuditView
-	PlanFree int64
-	PlanPro  int64
+	Page      string // overview | users | detail | audit | notes
+	Overview  *adminOverviewView
+	Users     []adminUserRowView
+	Detail    *adminUserDetailView
+	Audit     *adminAuditView
+	PlanFree  int64
+	PlanPro   int64
+	Proposals []adminProposalView
+	Adopted   []adminAdoptedView
 }
 
 type adminOverviewView struct {
@@ -94,6 +96,7 @@ type adminUserRowView struct {
 	CheckupBound  bool
 	CheckupSync   string
 	CreatedDate   string
+	AvatarURL     string
 }
 
 type adminTokenView struct {
@@ -120,6 +123,14 @@ type adminCheckupView struct {
 	Copies     int64
 }
 
+type adminUsageDayView struct {
+	Day     string // YYYY-MM-DD
+	Label   string // MM-DD（顯示用）
+	Calls   int64
+	Pct     int // 長條寬度（相對期間內最高用量或有效配額）
+	IsToday bool
+}
+
 type adminUserDetailView struct {
 	User           adminUserRowView
 	AdminNote      string
@@ -129,6 +140,68 @@ type adminUserDetailView struct {
 	Passkeys       []passkeyView
 	Checkup        *adminCheckupView
 	Logs           []logView
+	// 用量卡（近 N 天 + 今日／配額／剩餘 + 重置）
+	Usage          []adminUsageDayView
+	UsageDays      int
+	UsageTotal     int64
+	TodayLabel     string
+	RemainingLabel string
+	RemainingLow   bool
+	RemainingZero  bool
+}
+
+// adminProposalView 是待審核投稿的一列（使用者投稿共用層）。
+type adminProposalView struct {
+	ID            int
+	Username      string
+	Kind          string
+	Key           string
+	Text          string
+	Source        string
+	Chars         int
+	ProposedLabel string
+	Status        string
+}
+
+// adminAdoptedView 是已進共享層、可還原的一列。
+type adminAdoptedView struct {
+	ID            int
+	Username      string
+	Kind          string
+	Key           string
+	Text          string
+	PromotedLabel string
+}
+
+func buildAdminProposalViews(list []db.NoteProposal) []adminProposalView {
+	out := make([]adminProposalView, 0, len(list))
+	for _, p := range list {
+		name := p.Username
+		if name == "" {
+			name = "#" + strconv.FormatInt(p.UserID, 10)
+		}
+		out = append(out, adminProposalView{
+			ID: p.ID, Username: name, Kind: p.Kind, Key: p.Key, Text: p.Text,
+			Source: p.Source, Chars: utf8.RuneCountInString(p.Text),
+			ProposedLabel: shortTimestamp(p.ProposedAt), Status: p.Status,
+		})
+	}
+	return out
+}
+
+func buildAdminAdoptedViews(list []db.AdoptedNote) []adminAdoptedView {
+	out := make([]adminAdoptedView, 0, len(list))
+	for _, a := range list {
+		name := a.Username
+		if name == "" {
+			name = "#" + strconv.FormatInt(a.OwnerID, 10)
+		}
+		out = append(out, adminAdoptedView{
+			ID: a.ID, Username: name, Kind: a.Kind, Key: a.Key, Text: a.Text,
+			PromotedLabel: shortTimestamp(a.PromotedAt),
+		})
+	}
+	return out
 }
 
 type adminAuditView struct {
@@ -181,6 +254,10 @@ func buildAdminUserRow(u db.AdminUserInfo) adminUserRowView {
 	if strings.TrimSpace(u.CheckupSync) != "" {
 		sync = shortTimestamp(u.CheckupSync)
 	}
+	avatar := ""
+	if u.DiscordAvatar != "" {
+		avatar = "/admin/users/" + strconv.FormatInt(u.ID, 10) + "/avatar?v=" + avatarVersion(u.DiscordAvatar)
+	}
 	return adminUserRowView{
 		ID:            u.ID,
 		Username:      u.Username,
@@ -200,6 +277,7 @@ func buildAdminUserRow(u db.AdminUserInfo) adminUserRowView {
 		CheckupBound:  u.CheckupBound,
 		CheckupSync:   sync,
 		CreatedDate:   shortDate(u.CreatedAt),
+		AvatarURL:     avatar,
 	}
 }
 
@@ -240,7 +318,7 @@ func expiryAfter(ts string, now time.Time) bool {
 	return err == nil && t.After(now)
 }
 
-func buildAdminDetail(detail *db.AdminUserDetail) *adminUserDetailView {
+func buildAdminDetail(detail *db.AdminUserDetail, usage []db.UsageDailyRow, today string) *adminUserDetailView {
 	view := &adminUserDetailView{
 		User:           buildAdminUserRow(detail.Info),
 		AdminNote:      detail.Info.AdminNote,
@@ -249,6 +327,7 @@ func buildAdminDetail(detail *db.AdminUserDetail) *adminUserDetailView {
 		Tokens:         buildAdminTokenViews(detail.Tokens),
 		Logs:           buildLogViews(detail.Logs),
 	}
+	buildAdminUsage(view, detail.Info, usage, today)
 	for _, p := range detail.Passkeys {
 		last := shortDate(p.LastUsedAt)
 		if last == "" {
@@ -279,6 +358,68 @@ func buildAdminDetail(detail *db.AdminUserDetail) *adminUserDetailView {
 		}
 	}
 	return view
+}
+
+// buildAdminUsage 由近 N 日用量組出詳情頁用量卡：今日／配額／剩餘與逐日長條。
+// 長條以「有效配額或期間內最高用量」為滿格；無限制使用者則以期間最高為滿格。
+func buildAdminUsage(view *adminUserDetailView, info db.AdminUserInfo, usage []db.UsageDailyRow, today string) {
+	quotaText := "—"
+	switch q := info.EffectiveQuota; {
+	case q < 0:
+		quotaText = "無限制"
+	case q > 0:
+		quotaText = strconv.FormatInt(q, 10)
+	}
+	view.TodayLabel = fmt.Sprintf("今日 %d / %s", info.TodayCalls, quotaText)
+	switch q := info.EffectiveQuota; {
+	case q < 0:
+		view.RemainingLabel = "無限制"
+	case q <= 0:
+		view.RemainingLabel = "—"
+	default:
+		remaining := q - info.TodayCalls
+		if remaining <= 0 {
+			remaining = 0
+			view.RemainingZero = true
+		} else if remaining*10 <= q {
+			view.RemainingLow = true
+		}
+		view.RemainingLabel = fmt.Sprintf("剩餘 %d", remaining)
+	}
+	view.UsageDays = len(usage)
+	if view.UsageDays == 0 {
+		// 歷史查詢失敗或窗口為空時的降級：維持 14 天標題，不顯示「近 0 天」。
+		view.UsageDays = 14
+		return
+	}
+	var maxCalls int64
+	for _, d := range usage {
+		view.UsageTotal += d.Calls
+		if d.Calls > maxCalls {
+			maxCalls = d.Calls
+		}
+	}
+	scale := maxCalls
+	if info.EffectiveQuota > scale {
+		scale = info.EffectiveQuota
+	}
+	if scale <= 0 {
+		scale = 1
+	}
+	view.Usage = make([]adminUsageDayView, 0, len(usage))
+	for _, d := range usage {
+		pct := int(d.Calls * 100 / scale)
+		if d.Calls > 0 && pct == 0 {
+			pct = 1
+		}
+		label := d.Day
+		if len(label) == 10 {
+			label = label[5:]
+		}
+		view.Usage = append(view.Usage, adminUsageDayView{
+			Day: d.Day, Label: label, Calls: d.Calls, Pct: pct, IsToday: d.Day == today,
+		})
+	}
 }
 
 // ───────────────────────── GET /admin/overview ─────────────────────────
@@ -345,6 +486,14 @@ func adminFlash(r *http.Request) (flash, errMsg string) {
 		flash = "已撤銷該使用者的全部 API Token。"
 	case "logout":
 		flash = "已強制登出該使用者的所有工作階段。"
+	case "reset_usage":
+		flash = "已重置該使用者的今日 MCP 用量；下一個 MCP 請求自 1 重新計數。"
+	case "adopt":
+		flash = "已採納投稿，筆記進入共用知識層；所有使用者的 Agent 都能召回。"
+	case "reject":
+		flash = "已退回投稿，筆記維持該使用者的私人筆記。"
+	case "demote":
+		flash = "已將筆記還原給原作者，不再屬於共用知識層。"
 	}
 	switch r.URL.Query().Get("err") {
 	case "self":
@@ -361,6 +510,8 @@ func adminFlash(r *http.Request) (flash, errMsg string) {
 		errMsg = "找不到該 Token（可能已撤銷或屬於其他使用者）。"
 	case "internal":
 		errMsg = "操作失敗，請稍後再試。"
+	case "note":
+		errMsg = "找不到該投稿或筆記，可能已被其他管理員處理。"
 	}
 	return flash, errMsg
 }
@@ -411,9 +562,17 @@ func (s *Server) handleAdminUserDetail(w http.ResponseWriter, r *http.Request, u
 		})
 		return
 	}
+	history, herr := s.db.AdminUsageHistory(id, day, 14)
+	if herr != nil {
+		s.logf("用量歷史查詢失敗 user=%d：%v", id, herr)
+	} else if len(history) > 0 {
+		// 用量卡與 badges 共用同一份數字：history[0] 是今日、於 Flush 之後讀取，
+		// 比稍早那次 adminUserCols 查詢更新，避免同一張卡兩個數字打架。
+		detail.Info.TodayCalls = history[0].Calls
+	}
 	d := pageData{
 		Title: "@" + detail.Info.Username, User: &u, Section: "admin-users", IsAdmin: true,
-		Admin: &adminConsoleView{Page: "detail", Detail: buildAdminDetail(detail)},
+		Admin: &adminConsoleView{Page: "detail", Detail: buildAdminDetail(detail, history, day)},
 	}
 	d.Flash, d.Error = adminFlash(r)
 	s.populateAccountStats(u, &d)
@@ -540,11 +699,94 @@ func (s *Server) handleAdminUserPost(w http.ResponseWriter, r *http.Request, u a
 		audit("note:set", fmt.Sprintf("%s len=%d", handle, len([]rune(strings.TrimSpace(note)))))
 		http.Redirect(w, r, back+"?ok=note", http.StatusSeeOther)
 
+	case "reset_usage":
+		// 必須經 Usage.ResetToday：先 Flush 佇列、再刪 DB 列並清記憶體計數；
+		// 只刪 DB 的話，配額強制（讀記憶體）會讓被擋的使用者重置後照樣 429。
+		day := s.now().In(sgt).Format("2006-01-02")
+		was, err := s.usage.ResetToday(target.ID)
+		if err != nil {
+			s.logf("重置今日用量失敗：%v", err)
+			redirectErr("internal")
+			return
+		}
+		audit("usage:reset", fmt.Sprintf("%s day=%s was=%d", handle, day, was))
+		http.Redirect(w, r, back+"?ok=reset_usage", http.StatusSeeOther)
+
 	default:
 		s.renderPage(w, r, http.StatusBadRequest, tmplMessage, pageData{
 			Title: "未知操作", User: &u, IsAdmin: true,
 			Message: "無法辨識的表單動作。",
 		})
+	}
+}
+
+// ───────────────────────── GET /admin/notes ─────────────────────────
+
+// handleAdminNotes 審核使用者投稿到共用知識層的筆記。
+func (s *Server) handleAdminNotes(w http.ResponseWriter, r *http.Request, u auth.User, _ string) {
+	props, err := s.db.ListNoteProposals(100)
+	if err != nil {
+		s.logf("投稿清單查詢失敗：%v", err)
+	}
+	adopted, err := s.db.ListAdoptedNotes(30)
+	if err != nil {
+		s.logf("已採納筆記查詢失敗：%v", err)
+	}
+	d := pageData{
+		Title: "共用筆記審核", User: &u, Section: "admin-notes", IsAdmin: true,
+		Admin: &adminConsoleView{
+			Page:      "notes",
+			Proposals: buildAdminProposalViews(props),
+			Adopted:   buildAdminAdoptedViews(adopted),
+		},
+	}
+	d.Flash, d.Error = adminFlash(r)
+	s.populateAccountStats(u, &d)
+	s.renderPage(w, r, http.StatusOK, tmplAdminNotes, d)
+}
+
+// handleAdminNotePost 採納／退回投稿，或還原已進共享層的筆記。
+func (s *Server) handleAdminNotePost(w http.ResponseWriter, r *http.Request, u auth.User, _ string) {
+	id, err := strconv.Atoi(strings.TrimSpace(r.PathValue("id")))
+	if err != nil || id <= 0 {
+		http.NotFound(w, r)
+		return
+	}
+	if !limitForm(w, r) || !s.checkCSRF(r) {
+		http.Error(w, "bad request", http.StatusForbidden)
+		return
+	}
+	audit := func(action, detail string) {
+		s.recordRequestLog(r, u.ID, "admin", action, detail, "ok", 0)
+	}
+	switch r.PostFormValue("action") {
+	case "adopt":
+		owner, err := s.db.AdoptProposal(id)
+		if err != nil {
+			s.logf("採納投稿失敗：%v", err)
+			http.Redirect(w, r, "/admin/notes?err=note", http.StatusSeeOther)
+			return
+		}
+		audit("note:adopt", fmt.Sprintf("#%d owner=%d", id, owner))
+		http.Redirect(w, r, "/admin/notes?ok=adopt", http.StatusSeeOther)
+	case "reject":
+		if err := s.db.RejectProposal(id); err != nil {
+			s.logf("退回投稿失敗：%v", err)
+			http.Redirect(w, r, "/admin/notes?err=note", http.StatusSeeOther)
+			return
+		}
+		audit("note:reject", "#"+strconv.Itoa(id))
+		http.Redirect(w, r, "/admin/notes?ok=reject", http.StatusSeeOther)
+	case "demote":
+		if err := s.db.DemoteNote(id); err != nil {
+			s.logf("還原共用筆記失敗：%v", err)
+			http.Redirect(w, r, "/admin/notes?err=note", http.StatusSeeOther)
+			return
+		}
+		audit("note:demote", "#"+strconv.Itoa(id))
+		http.Redirect(w, r, "/admin/notes?ok=demote", http.StatusSeeOther)
+	default:
+		http.Redirect(w, r, "/admin/notes", http.StatusSeeOther)
 	}
 }
 

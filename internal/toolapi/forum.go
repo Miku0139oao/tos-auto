@@ -22,18 +22,40 @@ type ForumHitView struct {
 	GP       int    `json:"gp"`
 	Replies  int    `json:"replies"`
 	Snippet  string `json:"snippet"`
-	URL      string `json:"url"`
+	// 命中位置在回文時，附上該則回文的摘要與樓層。
+	ReplySnippet string `json:"reply_snippet,omitempty"`
+	ReplyFloor   int    `json:"reply_floor,omitempty"`
+	URL          string `json:"url"`
+}
+
+// ForumCardExpansion 記錄查詢中的角色名被展開成的卡片編號。
+type ForumCardExpansion struct {
+	Name string `json:"name"`
+	ID   int64  `json:"id"`
 }
 
 // ForumSearch 檢索本機已收錄的巴哈社群文章。
-func (a *API) ForumSearch(query, typ string, limit int) ([]ForumHitView, error) {
+// 查詢若含角色名（整句或任一個以空白分隔的詞），會自動以對應的卡片編號再檢索一次：
+// 通關隊長彙整的回文只寫卡片編號（例如「11201/54/1 排行」），用角色名搜不到。
+func (a *API) ForumSearch(query, typ string, limit int) ([]ForumHitView, []ForumCardExpansion, error) {
+	if limit <= 0 {
+		limit = 10
+	}
 	hits, err := a.DB.SearchForum(query, typ, limit)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
+	}
+	expanded := a.expandCardNames(query)
+	for _, ex := range expanded {
+		more, err := a.DB.SearchForum(strconv.FormatInt(ex.ID, 10), typ, limit)
+		if err != nil {
+			return nil, nil, err
+		}
+		hits = mergeForumHits(hits, more, limit)
 	}
 	out := make([]ForumHitView, 0, len(hits))
 	for _, h := range hits {
-		out = append(out, ForumHitView{
+		v := ForumHitView{
 			ThreadID: h.ThreadID,
 			Title:    h.Title,
 			Type:     h.Type,
@@ -44,16 +66,79 @@ func (a *API) ForumSearch(query, typ string, limit int) ([]ForumHitView, error) 
 			Replies:  h.Replies,
 			Snippet:  forumSnippet(h.Body, query, 160),
 			URL:      h.URL,
-		})
+		}
+		if h.ReplyFloor > 0 {
+			needle := h.ReplyNeedle
+			if needle == "" {
+				needle = query
+			}
+			v.ReplyFloor = h.ReplyFloor
+			v.ReplySnippet = forumSnippet(h.ReplyBody, needle, 200)
+		}
+		out = append(out, v)
 	}
-	return out, nil
+	return out, expanded, nil
+}
+
+// expandCardNames 把查詢（整句與各詞）對應到卡片編號，最多展開 3 張。
+// 先比對完整名稱／別名；查無時退回「名稱包含」（例如「深雪」對到「司波深雪」），
+// 包含查詢命中超過 5 張視為過於寬鬆、不展開。
+func (a *API) expandCardNames(query string) []ForumCardExpansion {
+	var out []ForumCardExpansion
+	seen := map[int64]bool{}
+	add := func(name string, id int64) {
+		if seen[id] {
+			return
+		}
+		seen[id] = true
+		out = append(out, ForumCardExpansion{Name: name, ID: id})
+	}
+	try := func(name string) {
+		if len(out) >= 3 {
+			return
+		}
+		if id, ok := a.DB.CardIDByName(name); ok {
+			add(name, id)
+			return
+		}
+		for _, id := range a.DB.CardIDsContaining(name, 5) {
+			if len(out) >= 3 {
+				return
+			}
+			add(name, id)
+		}
+	}
+	q := strings.TrimSpace(query)
+	try(q)
+	for _, tok := range strings.Fields(q) {
+		if tok != q {
+			try(tok)
+		}
+	}
+	return out
+}
+
+// mergeForumHits 把 more 中尚未出現的討論串接在 hits 之後（維持順序、去重、截斷）。
+func mergeForumHits(hits, more []db.ForumHit, limit int) []db.ForumHit {
+	seen := make(map[int64]bool, len(hits))
+	for _, h := range hits {
+		seen[h.ThreadID] = true
+	}
+	for _, h := range more {
+		if seen[h.ThreadID] || len(hits) >= limit {
+			continue
+		}
+		seen[h.ThreadID] = true
+		hits = append(hits, h)
+	}
+	return hits
 }
 
 var snARe = regexp.MustCompile(`snA=(\d+)`)
 
-// ForumThread 依編號、巴哈網址（snA=…）或標題關鍵字取一篇完整文章。
-// maxChars > 0 時內文截斷至該字數（附截斷提示）。
-func (a *API) ForumThread(ident string, maxChars int) (*db.ForumThread, error) {
+// ForumThread 依編號、巴哈網址（snA=…）或標題關鍵字取一篇完整文章（第一樓＋已收錄回文）。
+// maxChars > 0 時內文截斷至該字數；maxReplyChars > 0 時回文總字數截斷至該值（附截斷提示）。
+func (a *API) ForumThread(ident string, maxChars, maxReplyChars int) (*db.ForumThread, error) {
 	ident = strings.TrimSpace(ident)
 	if ident == "" {
 		return nil, fmt.Errorf("請提供討論串編號、網址或標題關鍵字")
@@ -97,7 +182,48 @@ func (a *API) ForumThread(ident string, maxChars int) (*db.ForumThread, error) {
 		maxChars = 20000
 	}
 	th.Body = truncateRunes(th.Body, maxChars, "\n……（內文過長已截斷，完整內容見 url）")
+	a.attachForumReplies(th, maxReplyChars)
 	return th, nil
+}
+
+// attachForumReplies 附上已收錄的回文（依樓層）；總字數超過 maxReplyChars 時截斷。
+func (a *API) attachForumReplies(th *db.ForumThread, maxReplyChars int) {
+	if maxReplyChars <= 0 {
+		maxReplyChars = 20000
+	}
+	if maxReplyChars > 60000 {
+		maxReplyChars = 60000
+	}
+	n, err := a.DB.ForumReplyCount(th.ThreadID)
+	if err != nil || n == 0 {
+		if th.Replies > 0 {
+			th.RepliesHint = "回文尚未收錄；可用 tos_forum_refresh（thread=<編號>）抓取。"
+		}
+		return
+	}
+	th.RepliesStored = n
+	replies, err := a.DB.ListForumReplies(th.ThreadID, 300)
+	if err != nil {
+		return
+	}
+	kept := make([]db.ForumReply, 0, len(replies))
+	used := 0
+	for _, r := range replies {
+		rn := utf8.RuneCountInString(r.Body)
+		if used+rn > maxReplyChars {
+			if remain := maxReplyChars - used; remain >= 50 {
+				r.Body = truncateRunes(r.Body, remain, "……")
+				kept = append(kept, r)
+			}
+			break
+		}
+		kept = append(kept, r)
+		used += rn
+	}
+	th.ReplyPosts = kept
+	if len(kept) < n {
+		th.RepliesHint = fmt.Sprintf("回文共 %d 則，已回傳 %d 則（可用 max_reply_chars 調整）。", n, len(kept))
+	}
 }
 
 // Terms 檢索社群術語表。

@@ -2,6 +2,7 @@ package db
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -196,5 +197,104 @@ func TestCommunityTerms(t *testing.T) {
 	st, err := d.ForumStats()
 	if err != nil || st.Terms != 1 {
 		t.Fatalf("stats.Terms = %+v, %v", st, err)
+	}
+}
+
+func TestForumRepliesFlow(t *testing.T) {
+	d := openForumTestDB(t)
+	if err := d.UpsertForumThread(&ForumThread{
+		ThreadID: 700, Title: "【討論】十二月挑戰 LV.10 通關隊長彙整", Type: "討論",
+		Body: "彙整串收錄規則：所有通關記錄一律 0 石論。",
+	}); err != nil {
+		t.Fatalf("UpsertForumThread: %v", err)
+	}
+	n, err := d.UpsertForumReplies(700, []ForumReply{
+		{Floor: 48, Author: "Azisses123", PostedAt: "2026-12-04 13:46:20", Body: "11201/54/1 排行"},
+		{Floor: 49, Author: "a467980903", Body: "代發10048 1 60"},
+	}, true)
+	if err != nil || n != 2 {
+		t.Fatalf("UpsertForumReplies = %d, %v", n, err)
+	}
+	if c, err := d.ForumReplyCount(700); err != nil || c != 2 {
+		t.Fatalf("ForumReplyCount = %d, %v", c, err)
+	}
+	rs, err := d.ListForumReplies(700, 0)
+	if err != nil || len(rs) != 2 || rs[0].Floor != 48 || rs[1].Floor != 49 {
+		t.Fatalf("ListForumReplies = %+v, %v", rs, err)
+	}
+
+	// FTS 涵蓋回文：以卡片編號命中討論串，並補上命中的回文。
+	hits, err := d.SearchForum("11201", "", 10)
+	if err != nil || len(hits) != 1 || hits[0].ThreadID != 700 {
+		t.Fatalf("以回文編號檢索 = %+v, %v", hits, err)
+	}
+	if hits[0].ReplyFloor != 48 || !strings.Contains(hits[0].ReplyBody, "11201") {
+		t.Fatalf("回文命中資訊 = %+v", hits[0])
+	}
+	// 第一樓命中時不標回文。
+	hits, err = d.SearchForum("收錄規則", "", 10)
+	if err != nil || len(hits) != 1 || hits[0].ReplyFloor != 0 {
+		t.Fatalf("第一樓命中 = %+v, %v", hits, err)
+	}
+
+	// 不完整抓取只更新、不刪除；完整抓取才清掉消失的樓層。
+	if _, err := d.UpsertForumReplies(700, []ForumReply{{Floor: 50, Body: "新樓"}}, false); err != nil {
+		t.Fatal(err)
+	}
+	if c, _ := d.ForumReplyCount(700); c != 3 {
+		t.Fatalf("不完整抓取後回文數 = %d，預期 3", c)
+	}
+	if _, err := d.UpsertForumReplies(700, []ForumReply{{Floor: 50, Body: "新樓"}}, true); err != nil {
+		t.Fatal(err)
+	}
+	if c, _ := d.ForumReplyCount(700); c != 1 {
+		t.Fatalf("完整抓取後回文數 = %d，預期 1", c)
+	}
+	// 重建後 FTS 同步：11201 不再命中。
+	if hits, err := d.SearchForum("11201", "", 10); err != nil || len(hits) != 0 {
+		t.Fatalf("移除回文後仍命中 11201：%+v, %v", hits, err)
+	}
+}
+
+func TestCardIDByName(t *testing.T) {
+	d := openForumTestDB(t)
+	if _, err := d.SQL().Exec(`INSERT INTO cards(id, name) VALUES(11201, '深雪')`); err != nil {
+		t.Fatalf("預置卡片: %v", err)
+	}
+	if id, ok := d.CardIDByName("深雪"); !ok || id != 11201 {
+		t.Fatalf("CardIDByName = %d, %v", id, ok)
+	}
+	if _, ok := d.CardIDByName("不存在"); ok {
+		t.Fatal("查無此卡應回 false")
+	}
+	if _, ok := d.CardIDByName("  "); ok {
+		t.Fatal("空白名稱應回 false")
+	}
+}
+
+func TestCardIDsContaining(t *testing.T) {
+	d := openForumTestDB(t)
+	for _, c := range []struct {
+		id   int64
+		name string
+	}{
+		{11201, "司波深雪"},
+		{11211, "海邊追憶 ‧ 司波深雪"},
+		{20001, "火龍使"}, {20002, "水龍使"}, {20003, "木龍使"},
+		{20004, "光龍使"}, {20005, "暗龍使"}, {20006, "龍使王"},
+	} {
+		if _, err := d.SQL().Exec(`INSERT INTO cards(id, name) VALUES(?, ?)`, c.id, c.name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ids := d.CardIDsContaining("深雪", 5)
+	if len(ids) != 2 || ids[0] != 11201 || ids[1] != 11211 {
+		t.Fatalf("CardIDsContaining(深雪) = %v", ids)
+	}
+	if ids := d.CardIDsContaining("龍", 5); ids != nil {
+		t.Fatalf("單字查詢不應展開：%v", ids)
+	}
+	if ids := d.CardIDsContaining("龍使", 5); ids != nil {
+		t.Fatalf("命中 6 張超過上限應不展開：%v", ids)
 	}
 }

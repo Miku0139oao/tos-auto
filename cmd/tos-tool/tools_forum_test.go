@@ -45,12 +45,12 @@ func TestForumMCPToolsShape(t *testing.T) {
 			t.Fatalf("tos_forum_search 缺少參數 %q", key)
 		}
 	}
-	for _, key := range []string{"thread", "max_chars"} {
+	for _, key := range []string{"thread", "max_chars", "max_reply_chars"} {
 		if _, ok := props("tos_forum_get")[key]; !ok {
 			t.Fatalf("tos_forum_get 缺少參數 %q", key)
 		}
 	}
-	for _, key := range []string{"keywords", "latest_pages", "max_pages", "max_threads"} {
+	for _, key := range []string{"thread", "keywords", "latest_pages", "max_pages", "max_threads"} {
 		if _, ok := props("tos_forum_refresh")[key]; !ok {
 			t.Fatalf("tos_forum_refresh 缺少參數 %q", key)
 		}
@@ -187,5 +187,45 @@ func TestForumRefreshUsesAPIDBPath(t *testing.T) {
 	api, path := testQueryAPI(t)
 	if filepath.Clean(api.DB.Path()) != filepath.Clean(path) {
 		t.Fatalf("API DB 路徑 = %q，預期 %q", api.DB.Path(), path)
+	}
+}
+
+func TestMCPForumRefreshSingleThread(t *testing.T) {
+	api, _ := testQueryAPI(t)
+	article := `<html><head><title>【討論】十二月挑戰 LV.10 通關隊長彙整 @神魔之塔 哈啦板 - 巴哈姆特</title></head><body>` +
+		`<div class="cbox_man "><a href="/home/home.php?owner=op">op</a><span>2026-11-30 12:00:00</span><span class="cbox_man-floor">#1</span></div>` +
+		`<article class="cbox_txt" id="cf1">彙整串收錄規則。</article>` +
+		`<div class="cbox_man "><a href="/home/home.php?owner=a1">a1</a><span>2026-12-04 13:46:20</span><span class="cbox_man-floor">#48</span></div>` +
+		`<article class="cbox_txt" id="cf48">11201/54/1 排行</article></body></html>`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, article)
+	}))
+	defer srv.Close()
+	old := newForumClient
+	newForumClient = func() *forum.Client {
+		return &forum.Client{HTTP: srv.Client(), Base: srv.URL, MinInterval: 0}
+	}
+	t.Cleanup(func() { newForumClient = old })
+
+	tools := forumMCPTools(api)
+	refresh := findForumTool(tools, "tos_forum_refresh")
+	if _, err := refresh.ContextHandler(context.Background(), map[string]any{"thread": "abc"}); err == nil {
+		t.Fatal("無效的 thread 應回錯誤")
+	}
+	out, err := refresh.ContextHandler(context.Background(), map[string]any{"thread": float64(911)})
+	if err != nil {
+		t.Fatalf("單串刷新: %v", err)
+	}
+	th, ok := out.(map[string]any)["thread"].(*db.ForumThread)
+	if !ok || th.ThreadID != 911 || len(th.ReplyPosts) != 1 || th.ReplyPosts[0].Floor != 48 {
+		t.Fatalf("單串刷新結果 = %+v", out)
+	}
+	// 已寫入資料庫，唯讀連線可讀。
+	got, err := api.DB.GetForumThread(911)
+	if err != nil || got.Title != "【討論】十二月挑戰 LV.10 通關隊長彙整" {
+		t.Fatalf("刷新後讀取 = %+v, %v", got, err)
+	}
+	if c, err := api.DB.ForumReplyCount(911); err != nil || c != 1 {
+		t.Fatalf("回文數 = %d, %v", c, err)
 	}
 }

@@ -252,7 +252,8 @@ CREATE INDEX IF NOT EXISTS idx_extreme_stats_stage ON extreme_card_stats(stage_i
 -- ───────────────────────── 巴哈社群知識（論壇文章） ─────────────────────────
 -- 資料源：巴哈姆特神魔之塔哈啦板（bsn=23805）手機版列表與文章頁（第一樓）。
 -- 供 Agent 檢索社群術語、遊戲技巧、玩法與隊伍類型；全文檢索以 FTS kind='forum'。
--- body 為第一樓純文字（圖片以 [圖片] 標記），body_len 為字元數。
+-- body 為第一樓純文字（圖片以 [圖片] 標記），body_len 為字元數；
+-- 回文另存 forum_replies（見下），FTS 文件為標題＋第一樓＋回文。
 
 CREATE TABLE IF NOT EXISTS forum_threads (
   thread_id  INTEGER PRIMARY KEY,            -- 巴哈 snA
@@ -271,6 +272,20 @@ CREATE TABLE IF NOT EXISTS forum_threads (
 );
 CREATE INDEX IF NOT EXISTS idx_forum_threads_type   ON forum_threads(type);
 CREATE INDEX IF NOT EXISTS idx_forum_threads_posted ON forum_threads(posted_at);
+
+-- 討論串回文（樓層 >= 2）。標題含「彙整」的討論串全頁收錄（每頁 20 樓），
+-- 其餘只收第一頁；通關隊長彙整的通關紀錄在回文裡，且以卡片編號記載
+-- （例如「11201/54/1 排行」），搜尋時與第一樓合併成同一份 FTS 文件。
+CREATE TABLE IF NOT EXISTS forum_replies (
+  thread_id  INTEGER NOT NULL,             -- 巴哈 snA（forum_threads.thread_id）
+  floor      INTEGER NOT NULL,             -- 樓層（第一樓為 1，回文從 2 起）
+  author     TEXT    NOT NULL DEFAULT '',
+  posted_at  TEXT    NOT NULL DEFAULT '',
+  body       TEXT    NOT NULL DEFAULT '',
+  body_len   INTEGER NOT NULL DEFAULT 0,
+  fetched_at TEXT    NOT NULL DEFAULT '',
+  PRIMARY KEY (thread_id, floor)
+);
 
 -- 社群術語表：由論壇文章整理出的黑話、簡稱、玩法與隊伍類型用語。
 -- 以策展種子（JSON）全量匯入；aliases 為 JSON 字串陣列。
@@ -372,6 +387,7 @@ CREATE TABLE IF NOT EXISTS agent_notes (
   user_id    INTEGER NOT NULL DEFAULT 0,
   origin_user_id INTEGER,
   promoted_at TEXT NOT NULL DEFAULT '',
+  proposed_at TEXT NOT NULL DEFAULT '',       -- v21：使用者投稿共用層的時間（非空＝待審核）
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );

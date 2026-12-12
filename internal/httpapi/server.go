@@ -122,6 +122,9 @@ type Server struct {
 	guildMu    sync.Mutex
 	guildCache map[string]guildCacheEntry
 
+	avatarMu    sync.Mutex
+	avatarCache map[string]avatarEntry
+
 	checkupMu sync.Mutex
 
 	popularMu  sync.Mutex
@@ -196,6 +199,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /account/recovery", s.requireSession(s.handleRecovery))
 	mux.HandleFunc("POST /account/recovery", s.requireSession(s.handleRecoveryPost))
 	mux.HandleFunc("GET /account/logs", s.requireSession(s.handleLogs))
+	mux.HandleFunc("GET /account/avatar", s.requireSession(s.handleAccountAvatar))
 	// 舊管理頁→ Admin Console（設計規範 §5：301）。POST /account/admin 保留給
 	// 尚未遷移的舊表單（新 UI 一律走 /admin/users/{id}）。
 	mux.HandleFunc("GET /account/admin", s.handleAccountAdminLegacy)
@@ -223,7 +227,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /admin/users", s.requireAdmin(s.handleAdminUsers))
 	mux.HandleFunc("POST /admin/plans", s.requireAdmin(s.handleAdminPlansPost))
 	mux.HandleFunc("GET /admin/users/{id}", s.requireAdmin(s.handleAdminUserDetail))
+	mux.HandleFunc("GET /admin/users/{id}/avatar", s.requireAdmin(s.handleAdminUserAvatar))
 	mux.HandleFunc("POST /admin/users/{id}", s.requireAdmin(s.handleAdminUserPost))
+	mux.HandleFunc("GET /admin/notes", s.requireAdmin(s.handleAdminNotes))
+	mux.HandleFunc("POST /admin/notes/{id}", s.requireAdmin(s.handleAdminNotePost))
 	mux.HandleFunc("GET /admin/audit", s.requireAdmin(s.handleAdminAudit))
 	mux.HandleFunc("GET /admin/audit/export.csv", s.requireAdmin(s.handleAdminAuditExport))
 

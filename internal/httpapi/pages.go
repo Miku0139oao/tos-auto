@@ -131,21 +131,6 @@ type sessionView struct {
 	Current   bool
 }
 
-type adminUserView struct {
-	ID           int64
-	Username     string
-	Role         string
-	Status       string
-	TodayCalls   int64
-	NoteCount    int64
-	ActiveTokens int
-	PasskeyCount int
-	LastActivity string
-	LastIP       string
-	CheckupBound bool
-	CheckupSync  string
-}
-
 // pageData 是所有頁面共用的樣板資料。
 type pageData struct {
 	Title               string
@@ -164,6 +149,7 @@ type pageData struct {
 	Invite              string
 	InviteOnly          bool
 	Username            string
+	AvatarURL           string
 	Token               string
 	TokenName           string
 	Tokens              []tokenView
@@ -209,7 +195,6 @@ type pageData struct {
 	SvcStages           int64
 	SvcWaves            int64
 	SvcDBSize           string
-	AdminUsers          []adminUserView
 	Codes               []string
 	BaseURL             string
 	Message             string
@@ -217,6 +202,9 @@ type pageData struct {
 	NoteCount           int64
 	NoteBytes           int64
 	NoteBytesLabel      string
+	NoteLimit           int64
+	NoteByteLimit       int64
+	NoteByteLimitLabel  string
 	TokenCount          int
 	ActiveTokens        int
 	TodayCalls          int64
@@ -511,33 +499,63 @@ const accountScript = `(function(){
           });
       });
     }
-  });
 
-  document.querySelectorAll('#codes-download').forEach(function(btn){
-    btn.addEventListener('click', function(){
-      var raw = document.getElementById('recovery-codes-raw');
-      if (!raw) return;
-      var blob = new Blob([raw.textContent], {type: 'text/plain;charset=utf-8'});
-      var a = document.createElement('a');
-      a.href = URL.createObjectURL(blob);
-      a.download = 'tos-ai-recovery-codes.txt';
-      document.body.appendChild(a);
-      a.click();
-      setTimeout(function(){ URL.revokeObjectURL(a.href); a.remove(); }, 0);
+    function findConfirmEl(node, selector) {
+      var el = node;
+      while (el && el.nodeType === 1) {
+        if (el.matches && el.matches(selector)) return el;
+        el = el.parentElement;
+      }
+      return null;
+    }
+
+    document.addEventListener('click', function(e){
+      var btn = findConfirmEl(e.target, 'button[data-confirm],input[type="submit"][data-confirm],a[data-confirm]');
+      if (!btn) return;
+      var msg = btn.getAttribute('data-confirm');
+      if (msg && !window.confirm(msg)) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
     });
-  });
 
-  try {
-    if (localStorage.getItem('tosai.onboardHidden') === '1') {
+    document.addEventListener('submit', function(e){
+      var form = e.target;
+      if (!form || !form.getAttribute) return;
+      var sub = e.submitter;
+      if (sub && sub.getAttribute && sub.getAttribute('data-confirm')) return;
+      var msg = form.getAttribute('data-confirm');
+      if (msg && !window.confirm(msg)) {
+        e.preventDefault();
+      }
+    });
+
+    document.querySelectorAll('#codes-download').forEach(function(btn){
+      btn.addEventListener('click', function(){
+        var raw = document.getElementById('recovery-codes-raw');
+        if (!raw) return;
+        var blob = new Blob([raw.textContent], {type: 'text/plain;charset=utf-8'});
+        var a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = 'tos-ai-recovery-codes.txt';
+        document.body.appendChild(a);
+        a.click();
+        setTimeout(function(){ URL.revokeObjectURL(a.href); a.remove(); }, 0);
+      });
+    });
+
+    try {
+      if (localStorage.getItem('tosai.onboardHidden') === '1') {
+        var ob = document.getElementById('onboarding');
+        if (ob) ob.hidden = true;
+      }
+    } catch (e) {}
+    var obDismiss = document.getElementById('onboard-dismiss');
+    if (obDismiss) obDismiss.addEventListener('click', function(){
       var ob = document.getElementById('onboarding');
       if (ob) ob.hidden = true;
-    }
-  } catch (e) {}
-  var obDismiss = document.getElementById('onboard-dismiss');
-  if (obDismiss) obDismiss.addEventListener('click', function(){
-    var ob = document.getElementById('onboarding');
-    if (ob) ob.hidden = true;
-    try { localStorage.setItem('tosai.onboardHidden', '1'); } catch (e) {}
+      try { localStorage.setItem('tosai.onboardHidden', '1'); } catch (e) {}
+    });
   });
 })();`
 
@@ -809,6 +827,9 @@ h1.card-title{font-size:1.14rem;font-weight:650}
 /* Identity Rail */
 .id-top{display:flex;align-items:center;gap:.72rem}
 .avatar{display:grid;place-items:center;width:40px;height:40px;border-radius:10px;background:var(--acc-tint);border:1px solid color-mix(in srgb,var(--acc) 35%,transparent);color:var(--acc-text);font-weight:700;font-size:1rem;flex-shrink:0}
+img.avatar{object-fit:cover}
+.avatar-sm{width:28px;height:28px;border-radius:8px}
+.avatar-xs{width:20px;height:20px;border-radius:6px}
 .id-name{margin:0;font-size:.98rem;font-weight:600;line-height:1.25;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .id-mail{margin:.1rem 0 0;font-size:.78rem;color:var(--mut);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .badges{display:flex;flex-wrap:wrap;gap:.38rem;margin-top:.68rem}
@@ -999,7 +1020,7 @@ const appShellStart = `<div class="shell">
   <div class="card rail-card">
   <div class="rail-sec rail-id">
     <div class="id-top">
-      <div class="avatar" aria-hidden="true">{{.UserInitial}}</div>
+      {{if .AvatarURL}}<img class="avatar" src="{{.AvatarURL}}" alt="" width="40" height="40">{{else}}<div class="avatar" aria-hidden="true">{{.UserInitial}}</div>{{end}}
       <div style="min-width:0">
         <p class="id-name">@{{.User.Username}}</p>
         <p class="id-mail">{{.User.Email}}</p>
@@ -1026,16 +1047,16 @@ const appShellStart = `<div class="shell">
       <div class="quota-row">
         <div class="quota-hd">
           <span class="quota-lbl">{{icon "database"}}<span>私人筆記</span></span>
-          <span class="quota-val mono tnum">{{fmtInt .NoteCount}} / 1,000<span class="pct">{{pct .NoteCount 1000}}%</span></span>
+          <span class="quota-val mono tnum">{{fmtInt .NoteCount}} / {{fmtInt .NoteLimit}}<span class="pct">{{pct .NoteCount .NoteLimit}}%</span></span>
         </div>
-        <progress class="meter {{meterClass .NoteCount 1000}}" value="{{clampMax .NoteCount 1000}}" max="1000" aria-label="私人筆記則數配額"></progress>
+        <progress class="meter {{meterClass .NoteCount .NoteLimit}}" value="{{clampMax .NoteCount .NoteLimit}}" max="{{.NoteLimit}}" aria-label="私人筆記則數配額"></progress>
       </div>
       <div class="quota-row">
         <div class="quota-hd">
           <span class="quota-lbl">{{icon "database"}}<span>筆記容量</span></span>
-          <span class="quota-val mono tnum">{{.NoteBytesLabel}} / 2 MiB<span class="pct">{{pct .NoteBytes 2097152}}%</span></span>
+          <span class="quota-val mono tnum">{{.NoteBytesLabel}} / {{.NoteByteLimitLabel}}<span class="pct">{{pct .NoteBytes .NoteByteLimit}}%</span></span>
         </div>
-        <progress class="meter {{meterClass .NoteBytes 2097152}}" value="{{clampMax .NoteBytes 2097152}}" max="2097152" aria-label="私人筆記容量配額"></progress>
+        <progress class="meter {{meterClass .NoteBytes .NoteByteLimit}}" value="{{clampMax .NoteBytes .NoteByteLimit}}" max="{{.NoteByteLimit}}" aria-label="私人筆記容量配額"></progress>
       </div>
     </div>
     <div class="rail-kpis">
@@ -1072,7 +1093,10 @@ const appShellStart = `<div class="shell">
     <div class="rail-group">
       <span class="rail-label">管理</span>
       {{if .IsAdmin}}
-        <a class="rail-link{{if eq .Section "admin"}} is-active{{end}}" href="/account/admin"{{if eq .Section "admin"}} aria-current="page"{{end}}>{{icon "shieldCheck"}}<span>全站使用日誌</span></a>
+        <a class="rail-link{{if eq .Section "admin-overview"}} is-active{{end}}" href="/admin/overview"{{if eq .Section "admin-overview"}} aria-current="page"{{end}}>{{icon "shieldCheck"}}<span>總覽</span></a>
+        <a class="rail-link{{if eq .Section "admin-users"}} is-active{{end}}" href="/admin/users"{{if eq .Section "admin-users"}} aria-current="page"{{end}}>{{icon "user"}}<span>使用者</span></a>
+        <a class="rail-link{{if eq .Section "admin-notes"}} is-active{{end}}" href="/admin/notes"{{if eq .Section "admin-notes"}} aria-current="page"{{end}}>{{icon "note"}}<span>共用筆記</span></a>
+        <a class="rail-link{{if eq .Section "admin-audit"}} is-active{{end}}" href="/admin/audit"{{if eq .Section "admin-audit"}} aria-current="page"{{end}}>{{icon "activity"}}<span>稽核日誌</span></a>
       {{end}}
       <a class="rail-link is-danger{{if eq .Section "delete"}} is-active{{end}}" href="/account/delete"{{if eq .Section "delete"}} aria-current="page"{{end}}>{{icon "trash"}}<span>刪除帳號</span></a>
     </div>
@@ -1427,7 +1451,7 @@ bearer_token_env_var = "TOS_MCP_TOKEN"</pre>
         <input type="hidden" name="action" value="sync">
         <button class="btn ghost sm" type="submit">立即更新</button>
       </form>
-      <form method="post" action="/account/checkup" onsubmit="return confirm('解除綁定後伺服器會刪除加密 token；若沒有其他帳號綁定同一 UID，背包快照也會一併刪除。')">
+      <form method="post" action="/account/checkup" data-confirm="解除綁定後伺服器會刪除加密 token；若沒有其他帳號綁定同一 UID，背包快照也會一併刪除。">
         <input type="hidden" name="csrf" value="{{.CSRF}}">
         <input type="hidden" name="action" value="unbind">
         <button class="btn danger sm" type="submit">解除綁定</button>
@@ -2008,7 +2032,7 @@ bearer_token_env_var = "TOS_MCP_TOKEN"</pre>
     <h1 class="card-title">{{icon "note"}}<span>我的筆記</span></h1>
     <span class="badge tnum">私人筆記 {{.NoteCount}} 則 · {{.NoteBytesLabel}}</span>
   </div>
-  <p class="card-sub">你透過 MCP（<span class="mono">remember</span> 工具）存入的私人筆記；Agent 之後可用 <span class="mono">recall</span> 召回。寫入只走 MCP，網頁僅供檢視與刪除。</p>
+  <p class="card-sub">你透過 MCP（<span class="mono">remember</span> 工具）存入的私人筆記；Agent 之後可用 <span class="mono">recall</span> 召回。寫入只走 MCP；網頁可檢視、投稿共用或刪除——投稿經管理員採納後，會成為所有使用者的共享知識。</p>
   <form class="note-search" method="get" action="/account/notes">
     {{if .NoteKind}}<input type="hidden" name="kind" value="{{.NoteKind}}">{{end}}
     <input class="ctrl mono" type="search" name="q" value="{{.NoteQuery}}" placeholder="搜尋內容、key、來源或參照…" aria-label="搜尋筆記">
@@ -2039,15 +2063,31 @@ bearer_token_env_var = "TOS_MCP_TOKEN"</pre>
             <span class="small mut tnum">{{runes .Text}} 字</span>
             {{if .Source}}<span class="small mut">{{.Source}}</span>{{end}}
             {{if .Ref}}<span class="mono small mut">{{.Ref}}</span>{{end}}
+            {{if .ProposedAt}}
+              <span class="badge acc">投稿待審核</span>
+              <form method="post" action="/account/notes">
+                <input type="hidden" name="csrf" value="{{$.CSRF}}">
+                <input type="hidden" name="action" value="withdraw">
+                <input type="hidden" name="id" value="{{.ID}}">
+                <button class="btn ghost sm" type="submit">撤回投稿</button>
+              </form>
+            {{else}}
+              <form method="post" action="/account/notes">
+                <input type="hidden" name="csrf" value="{{$.CSRF}}">
+                <input type="hidden" name="action" value="propose">
+                <input type="hidden" name="id" value="{{.ID}}">
+                <button class="btn ghost sm" type="submit">投稿共用</button>
+              </form>
+            {{end}}
             {{if $.IsAdmin}}
-              <form method="post" action="/account/notes" onsubmit="return confirm('發布到共用層後，所有使用者的 Agent 都看得到這則筆記。')">
+              <form method="post" action="/account/notes" data-confirm="發布到共用層後，所有使用者的 Agent 都看得到這則筆記。">
                 <input type="hidden" name="csrf" value="{{$.CSRF}}">
                 <input type="hidden" name="action" value="promote">
                 <input type="hidden" name="id" value="{{.ID}}">
                 <button class="btn ghost sm" type="submit">發布到共用層</button>
               </form>
             {{end}}
-            <form method="post" action="/account/notes" onsubmit="return confirm('刪除這則筆記？Agent 之後將無法召回它。')">
+            <form method="post" action="/account/notes" data-confirm="刪除這則筆記？Agent 之後將無法召回它。">
               <input type="hidden" name="csrf" value="{{$.CSRF}}">
               <input type="hidden" name="action" value="delete">
               <input type="hidden" name="id" value="{{.ID}}">
@@ -2088,7 +2128,7 @@ bearer_token_env_var = "TOS_MCP_TOKEN"</pre>
         <p class="note-text clamp3">{{.Text}}</p>
         <div class="note-ft">
           <span class="small mut tnum">{{runes .Text}} 字</span>
-          <form method="post" action="/account/notes" onsubmit="return confirm('還原後這則筆記只屬於你，其他使用者的 Agent 將無法召回。')">
+          <form method="post" action="/account/notes" data-confirm="還原後這則筆記只屬於你，其他使用者的 Agent 將無法召回。">
             <input type="hidden" name="csrf" value="{{$.CSRF}}">
             <input type="hidden" name="action" value="demote">
             <input type="hidden" name="id" value="{{.ID}}">
@@ -2100,100 +2140,6 @@ bearer_token_env_var = "TOS_MCP_TOKEN"</pre>
   </div>
 </div>
 {{end}}`)
-
-	tmplAdmin = mustAppPage(`
-<div class="card">
-  <div class="card-hd">
-    <h1 class="card-title">{{icon "shieldCheck"}}<span>全站帳號概況（管理員）</span></h1>
-    <span class="badge tnum">共 {{len .AdminUsers}} 位使用者</span>
-  </div>
-  <p class="card-sub">檢視每位使用者的今日 MCP 用量、私人筆記數、有效 Token／Passkey 與最近來源 IP；點選帳號可篩選下方日誌。</p>
-  <div class="table-wrap">
-    <table class="tbl tbl-dense">
-      <thead>
-        <tr><th>帳號</th><th>角色</th><th>狀態</th><th>今日呼叫</th><th>私人筆記</th><th>Token</th><th>Passkey</th><th>最近活動</th><th>最近來源 IP</th><th>健檢</th><th>操作</th></tr>
-      </thead>
-      <tbody>
-        {{range .AdminUsers}}
-          <tr>
-            <td><a href="/account/admin?user={{.ID}}{{if ne $.LogKind "all"}}&kind={{$.LogKind}}{{end}}" style="color:var(--acc-text);font-weight:600">@{{.Username}}</a></td>
-            <td>{{if eq .Role "admin"}}<span class="badge acc">admin</span>{{else}}<span class="badge">user</span>{{end}}</td>
-            <td>{{if eq .Status "active"}}<span class="badge ok">啟用</span>{{else}}<span class="badge err">停用</span>{{end}}</td>
-            <td class="mono tnum">{{fmtInt .TodayCalls}}</td>
-            <td class="mono tnum">{{fmtInt .NoteCount}}</td>
-            <td class="mono tnum">{{.ActiveTokens}}</td>
-            <td class="mono tnum">{{.PasskeyCount}}</td>
-            <td class="mono tnum mut">{{.LastActivity}}</td>
-            <td class="mono">{{if .LastIP}}{{.LastIP}}{{else}}—{{end}}</td>
-            <td class="small">{{if .CheckupBound}}<span class="badge ok">已綁定</span>{{if .CheckupSync}}<div class="mono tnum mut" style="font-size:.72rem">{{.CheckupSync}}</div>{{end}}{{else}}<span class="mut">—</span>{{end}}</td>
-            <td>
-              <details class="admin-ops">
-                <summary class="btn ghost sm" style="min-height:28px;padding:.2rem .55rem;font-size:.75rem">管理</summary>
-                <form method="post" action="/account/admin">
-                  <input type="hidden" name="csrf" value="{{$.CSRF}}">
-                  <input type="hidden" name="action" value="{{if eq .Status "active"}}disable{{else}}enable{{end}}">
-                  <input type="hidden" name="user_id" value="{{.ID}}">
-                  <input class="ctrl tok-rename" type="text" name="confirm" placeholder="@{{.Username}}" aria-label="輸入使用者名稱確認" required>
-                  <button class="btn {{if eq .Status "active"}}danger{{else}}ghost{{end}} sm" type="submit">{{if eq .Status "active"}}停用{{else}}啟用{{end}}</button>
-                </form>
-                <form method="post" action="/account/admin">
-                  <input type="hidden" name="csrf" value="{{$.CSRF}}">
-                  <input type="hidden" name="action" value="revoke_tokens">
-                  <input type="hidden" name="user_id" value="{{.ID}}">
-                  <input class="ctrl tok-rename" type="text" name="confirm" placeholder="@{{.Username}}" aria-label="輸入使用者名稱確認" required>
-                  <button class="btn ghost sm" type="submit">撤銷全部 Token</button>
-                </form>
-              </details>
-            </td>
-          </tr>
-        {{end}}
-      </tbody>
-    </table>
-  </div>
-</div>
-
-<div class="card">
-  <div class="card-hd">
-    <h2 class="card-title">{{icon "activity"}}<span>全站活動與 IP 稽核日誌</span></h2>
-    <span class="badge tnum">最新 {{len .Logs}} 筆</span>
-  </div>
-  <div class="pills" role="navigation" aria-label="篩選全站日誌">
-    <a class="pill{{if eq .LogKind "all"}} is-active{{end}}" href="/account/admin{{if gt .FilterUserID 0}}?user={{.FilterUserID}}{{end}}">全部</a>
-    <a class="pill{{if eq .LogKind "mcp"}} is-active{{end}}" href="/account/admin?kind=mcp{{if gt .FilterUserID 0}}&user={{.FilterUserID}}{{end}}">MCP</a>
-    <a class="pill{{if eq .LogKind "auth"}} is-active{{end}}" href="/account/admin?kind=auth{{if gt .FilterUserID 0}}&user={{.FilterUserID}}{{end}}">登入／註冊</a>
-    <a class="pill{{if eq .LogKind "passkey"}} is-active{{end}}" href="/account/admin?kind=passkey{{if gt .FilterUserID 0}}&user={{.FilterUserID}}{{end}}">Passkey</a>
-    <a class="pill{{if eq .LogKind "token"}} is-active{{end}}" href="/account/admin?kind=token{{if gt .FilterUserID 0}}&user={{.FilterUserID}}{{end}}">Token</a>
-    <a class="pill{{if eq .LogKind "account"}} is-active{{end}}" href="/account/admin?kind=account{{if gt .FilterUserID 0}}&user={{.FilterUserID}}{{end}}">帳號設定</a>
-    {{if gt .FilterUserID 0}}
-      <a class="pill" href="/account/admin{{if ne .LogKind "all"}}?kind={{.LogKind}}{{end}}">清除使用者篩選</a>
-    {{end}}
-  </div>
-  {{if .Logs}}
-    <div class="table-wrap">
-      <table class="tbl">
-        <thead>
-          <tr><th>時間 (UTC+8)</th><th>使用者</th><th>類別</th><th>動作 / 工具</th><th>摘要</th><th>來源 IP</th><th>耗時</th><th>狀態</th></tr>
-        </thead>
-        <tbody>
-          {{range .Logs}}
-            <tr>
-              <td class="mono tnum mut">{{.TimeLabel}}</td>
-              <td><span style="font-weight:500">@{{.Username}}</span></td>
-              <td><span class="badge">{{.KindLabel}}</span></td>
-              <td class="mono">{{.Action}}</td>
-              <td class="small mut" style="max-width:150px;overflow:hidden;text-overflow:ellipsis">{{if .Detail}}{{.Detail}}{{else}}—{{end}}</td>
-              <td class="mono">{{if .IP}}{{.IP}}{{else}}—{{end}}</td>
-              <td class="mono tnum mut">{{.Latency}}</td>
-              <td><span class="badge {{.StatusClass}}">{{.StatusLabel}}</span></td>
-            </tr>
-          {{end}}
-        </tbody>
-      </table>
-    </div>
-  {{else}}
-    <div class="empty-box">{{icon "activity"}}<span>尚無符合條件的全站日誌。</span></div>
-  {{end}}
-</div>`)
 
 	tmplReset = mustPage(`
 <div class="auth-wrap">
@@ -2278,65 +2224,159 @@ bearer_token_env_var = "TOS_MCP_TOKEN"</pre>
   </div>
 </div>`)
 
-	// ───────────── Admin Console 骨架（P1；設計規範 §5） ─────────────
-	// 變更集中在檔尾：adminStyle 的 class 全以 admin- 前綴隔離，不影響帳號中心與 rail；
-	// 視覺精緻化（hydrogen 線）只改這些模板與 adminStyle。
+	// ───────────── Admin Console UI（P1；設計規範 §5／§6／§11） ─────────────
+	// adminStyle 以 admin- 前綴隔離，沿用 pageHead tokens（深色優先＋淺色平權）；
+	// 所有確認對話框改走 data-confirm＋accountScript 委派，確保嚴格 CSP 下 100% 可運作。
 
 	adminStyle = `<style>
-.admin-subnav{display:flex;flex-wrap:wrap;gap:.4rem;margin:.2rem 0 1rem}
-.admin-subnav .pill{cursor:pointer}
-.admin-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:.6rem;margin-top:.85rem}
-.admin-stat{display:flex;flex-direction:column;gap:.2rem;padding:.7rem .85rem;border-radius:10px;border:1px solid var(--line);background:var(--card-2);min-width:0}
-.admin-stat-k{font-size:.74rem;color:var(--mut)}
-.admin-stat-v{font-family:var(--mono);font-variant-numeric:tabular-nums;font-size:1.05rem;font-weight:600;color:var(--fg)}
+.admin-head-card{padding-bottom:1.1rem}
+.admin-head-top{display:flex;align-items:center;justify-content:space-between;gap:.75rem;flex-wrap:wrap;margin-bottom:.75rem}
+.admin-head-meta{display:flex;align-items:center;gap:.5rem;flex-wrap:wrap}
+.admin-subnav-wrap{display:flex;align-items:center;justify-content:space-between;gap:.75rem;flex-wrap:wrap}
+.admin-crumb{display:inline-flex;align-items:center;gap:.4rem;font-size:.82rem;color:var(--mut)}
+.admin-crumb a{color:var(--acc-text);font-weight:500}
+.admin-crumb a:hover{text-decoration:underline;text-underline-offset:3px}
+.admin-kpi-groups{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1.15rem}
+.admin-kpi-section{display:flex;flex-direction:column;gap:.65rem}
+.admin-kpi-lbl{margin:0;font-size:.74rem;font-weight:600;letter-spacing:.06em;color:var(--mut);text-transform:uppercase}
+.admin-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(138px,1fr));gap:.6rem}
+.admin-stat{display:flex;flex-direction:column;gap:.24rem;padding:.75rem .9rem;border-radius:10px;border:1px solid var(--line);background:var(--card-2);min-width:0}
+.admin-stat.is-ok{border-color:color-mix(in srgb,var(--ok) 32%,var(--line));background:color-mix(in srgb,var(--ok) 6%,var(--card-2))}
+.admin-stat.is-warn{border-color:color-mix(in srgb,var(--warn) 38%,var(--line));background:color-mix(in srgb,var(--warn) 7%,var(--card-2))}
+.admin-stat.is-err{border-color:color-mix(in srgb,var(--err) 38%,var(--line));background:color-mix(in srgb,var(--err) 7%,var(--card-2))}
+.admin-stat-k{font-size:.74rem;color:var(--mut);line-height:1.35}
+.admin-stat-v{font-family:var(--mono);font-variant-numeric:tabular-nums;font-size:1.18rem;font-weight:650;letter-spacing:-.01em;color:var(--fg);line-height:1.25}
+.admin-stat-v.small{font-size:.88rem;font-weight:600;overflow-wrap:anywhere}
+.admin-meter{height:4px;border-radius:999px;background:var(--line);overflow:hidden;margin-top:.2rem}
+.admin-meter>span{display:block;height:100%;border-radius:999px;background:var(--acc)}
+.admin-meter.is-warn>span{background:var(--warn)}
+.admin-meter.is-err>span{background:var(--err)}
+.admin-req{color:var(--err-text);margin-left:.2rem;font-weight:600}
 .admin-form{display:flex;flex-wrap:wrap;gap:.75rem;align-items:flex-end;margin-top:.85rem}
-.admin-form .field{margin-top:0;flex:1 1 10rem;min-width:0}
+.admin-form .field{margin-top:0;flex:1 1 10.5rem;min-width:0}
 .admin-form .btn{min-height:40px}
-.admin-row-forms{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center}
+.admin-detail-cols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1.15rem;align-items:start}
+.admin-col{display:flex;flex-direction:column;gap:1.15rem;min-width:0}
+.admin-kv-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.6rem;margin:.35rem 0 0}
+.admin-kv{display:flex;flex-direction:column;gap:.18rem;padding:.6rem .75rem;border-radius:9px;border:1px solid var(--line);background:var(--card-2);min-width:0}
+.admin-kv-k{font-size:.73rem;color:var(--mut)}
+.admin-kv-v{font-size:.85rem;font-weight:600;color:var(--fg);overflow-wrap:anywhere}
+.admin-row-forms{display:flex;flex-wrap:wrap;gap:.45rem;align-items:center}
 .admin-row-forms form{display:inline-flex;gap:.35rem;align-items:center;margin:0}
-.admin-note{white-space:pre-wrap;overflow-wrap:anywhere;margin:.5rem 0 0;font-size:.89rem;line-height:1.65}
-.admin-filter{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:.6rem;align-items:end;margin-top:.85rem}
+.admin-ops-body{display:flex;flex-direction:column;gap:.35rem;margin-top:.4rem}
+.admin-ops-body form{margin:0}
+.admin-ops-body .btn{width:100%;justify-content:center}
+.admin-note{width:100%;min-height:92px;resize:vertical;line-height:1.55}
+.admin-filter{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:.65rem;align-items:end;margin-top:.9rem}
 .admin-filter .field{margin-top:0;min-width:0}
-.admin-checkup-meta{display:flex;flex-wrap:wrap;gap:.5rem;margin-top:.55rem}
-@media(max-width:640px){.admin-form,.admin-filter{grid-template-columns:1fr}}
+.admin-filter-actions{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center;grid-column:1 / -1;padding-top:.15rem}
+.admin-checkup-meta{display:flex;flex-wrap:wrap;gap:.48rem;margin-top:.6rem}
+.admin-note-kpi{display:flex;align-items:baseline;gap:.6rem;margin:.5rem 0 .25rem}
+.admin-note-kpi strong{font-family:var(--mono);font-variant-numeric:tabular-nums;font-size:1.75rem;font-weight:700;color:var(--fg);line-height:1.1}
+.admin-table-wrap{width:100%;max-width:100%;overflow-x:auto;margin-top:.7rem;padding-bottom:.25rem;border-radius:10px;scrollbar-width:thin;scrollbar-color:color-mix(in srgb,var(--mut) 32%,transparent) transparent;-webkit-overflow-scrolling:touch}
+.admin-table-wrap:focus-visible{outline:none;box-shadow:0 0 0 3px color-mix(in srgb,var(--ring) 45%,transparent)}
+.admin-table-wrap::-webkit-scrollbar{height:7px}
+.admin-table-wrap::-webkit-scrollbar-track{background:transparent}
+.admin-table-wrap::-webkit-scrollbar-thumb{background:color-mix(in srgb,var(--line) 95%,transparent);border-radius:999px}
+.admin-table-wrap:hover::-webkit-scrollbar-thumb{background:color-mix(in srgb,var(--mut) 45%,transparent)}
+table.tbl.admin-users-tbl{min-width:720px}
+table.tbl.admin-users-tbl th,table.tbl.admin-users-tbl td{padding:.46rem .24rem;font-size:.76rem}
+table.tbl.admin-users-tbl th{font-size:.72rem}
+table.tbl.admin-users-tbl .col-user{white-space:normal;min-width:84px;max-width:132px;overflow-wrap:anywhere}
+table.tbl.admin-users-tbl .col-quota{white-space:normal;min-width:52px;max-width:94px;line-height:1.35}
+table.tbl.admin-users-tbl .col-num{white-space:nowrap;text-align:right}
+table.tbl.admin-users-tbl .col-ip{white-space:normal;overflow-wrap:anywhere;min-width:100px;max-width:124px;font-size:.73rem;line-height:1.35}
+table.tbl.admin-users-tbl .col-ops{white-space:nowrap;text-align:right;padding-right:0}
+table.tbl.admin-logs-tbl{min-width:620px}
+table.tbl.admin-logs-tbl th,table.tbl.admin-logs-tbl td{padding:.48rem .22rem;font-size:.76rem}
+table.tbl.admin-logs-tbl th{font-size:.72rem}
+table.tbl.admin-logs-tbl .col-user{white-space:nowrap;font-weight:500}
+table.tbl.admin-logs-tbl .col-action{white-space:normal;overflow-wrap:anywhere;min-width:72px;max-width:118px;line-height:1.35}
+table.tbl.admin-logs-tbl .col-detail{white-space:normal;overflow-wrap:anywhere;min-width:82px;max-width:136px;line-height:1.38}
+table.tbl.admin-logs-tbl .col-ip{white-space:normal;overflow-wrap:anywhere;min-width:92px;max-width:118px;font-size:.72rem;line-height:1.35}
+table.tbl.admin-logs-tbl .col-ua{white-space:nowrap}
+table.tbl.admin-logs-tbl .col-ua .ua-sub{display:inline-block;max-width:92px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:middle}
+table.tbl.admin-logs-tbl .col-num{white-space:nowrap;text-align:right}
+table.tbl.admin-logs-tbl .col-status{position:sticky;right:0;background:var(--card);white-space:nowrap;text-align:right;padding-left:.4rem;padding-right:0}
+.admin-ip-link{color:var(--acc-text);font-family:var(--mono);font-size:.8rem}
+.admin-ip-link:hover{text-decoration:underline;text-underline-offset:3px}
+.admin-footer-link{display:inline-flex;align-items:center;gap:.35rem;font-size:.81rem;font-weight:500;color:var(--acc-text)}
+.admin-footer-link:hover{text-decoration:underline;text-underline-offset:3px}
+@media(max-width:900px){
+  .admin-kpi-groups,.admin-detail-cols{grid-template-columns:1fr}
+  .admin-subnav-wrap .pills.subnav{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+  .admin-subnav-wrap .pills.subnav::-webkit-scrollbar{display:none}
+  .admin-subnav-wrap .pills.subnav .pill{flex:0 0 auto;min-height:38px}
+}
+@media(max-width:640px){
+  .admin-kv-list{grid-template-columns:1fr}
+  .admin-form,.admin-filter{grid-template-columns:1fr}
+  .admin-filter-actions .btn{flex:1 1 auto;min-height:44px}
+  .admin-ops-body .btn{min-height:40px}
+  table.tbl.admin-logs-tbl th.col-status,table.tbl.admin-logs-tbl td.col-status{box-shadow:-1px 0 0 var(--line)}
+}
 </style>`
 
 	tmplAdminOverview = mustAppPage(adminStyle + `
-<div class="card">
-  <div class="card-hd">
+<div class="card admin-head-card">
+  <div class="admin-head-top">
     <h1 class="card-title">{{icon "shieldCheck"}}<span>管理總覽</span></h1>
-    <span class="badge tnum">SGT {{.Admin.Overview.DayLabel}}</span>
+    <div class="admin-head-meta">
+      <span class="badge acc tnum">SGT {{.Admin.Overview.DayLabel}}</span>
+      <a class="btn ghost sm" href="/admin/audit">{{icon "activity"}}<span>檢視稽核</span></a>
+    </div>
   </div>
-  <nav class="admin-subnav" aria-label="管理頁面">
-    <a class="pill is-active" href="/admin/overview" aria-current="page">總覽</a>
-    <a class="pill" href="/admin/users">使用者</a>
-    <a class="pill" href="/admin/audit">稽核日誌</a>
-  </nav>
-  <div class="admin-grid">
-    <div class="admin-stat"><span class="admin-stat-k">帳號總數</span><span class="admin-stat-v">{{fmtInt .Admin.Overview.TotalUsers}}</span></div>
-    <div class="admin-stat"><span class="admin-stat-k">啟用中</span><span class="admin-stat-v">{{fmtInt .Admin.Overview.ActiveUsers}}</span></div>
-    <div class="admin-stat"><span class="admin-stat-k">已停用</span><span class="admin-stat-v">{{fmtInt .Admin.Overview.DisabledUsers}}</span></div>
-    <div class="admin-stat"><span class="admin-stat-k">管理員</span><span class="admin-stat-v">{{fmtInt .Admin.Overview.AdminUsers}}</span></div>
-    <div class="admin-stat"><span class="admin-stat-k">有效 API Token</span><span class="admin-stat-v">{{fmtInt .Admin.Overview.ActiveTokens}}</span></div>
-    <div class="admin-stat"><span class="admin-stat-k">今日 MCP 呼叫（SGT）</span><span class="admin-stat-v">{{fmtInt .Admin.Overview.TodayCalls}}</span></div>
-    <div class="admin-stat"><span class="admin-stat-k">近 24h 呼叫</span><span class="admin-stat-v">{{fmtInt .Admin.Overview.Calls24h}}</span></div>
-    <div class="admin-stat"><span class="admin-stat-k">近 24h 錯誤</span><span class="admin-stat-v">{{fmtInt .Admin.Overview.Errors24h}}</span></div>
-    <div class="admin-stat"><span class="admin-stat-k">近 24h 拒絕</span><span class="admin-stat-v">{{fmtInt .Admin.Overview.Denied24h}}</span></div>
-    <div class="admin-stat"><span class="admin-stat-k">錯誤率（err+denied）</span><span class="admin-stat-v">{{.Admin.Overview.ErrorRatePct}}%</span></div>
+  <div class="admin-subnav-wrap">
+    <nav class="pills subnav" aria-label="管理頁面">
+      <a class="pill is-active" href="/admin/overview" aria-current="page">總覽</a>
+      <a class="pill" href="/admin/users">使用者</a>
+      <a class="pill" href="/admin/notes">共用筆記</a>
+      <a class="pill" href="/admin/audit">稽核日誌</a>
+    </nav>
   </div>
-  <p class="hint">趨勢圖、告警與健康卡屬 P2；本頁為 P1 基本計數。</p>
+</div>
+
+<div class="admin-kpi-groups">
+  <section class="card admin-kpi-section" aria-label="帳號與憑證統計">
+    <h2 class="admin-kpi-lbl">帳號與憑證</h2>
+    <div class="admin-grid">
+      <div class="admin-stat"><span class="admin-stat-k">帳號總數</span><span class="admin-stat-v">{{fmtInt .Admin.Overview.TotalUsers}}</span></div>
+      <div class="admin-stat is-ok"><span class="admin-stat-k">啟用中</span><span class="admin-stat-v">{{fmtInt .Admin.Overview.ActiveUsers}}</span></div>
+      <div class="admin-stat{{if gt .Admin.Overview.DisabledUsers 0}} is-warn{{end}}"><span class="admin-stat-k">已停用</span><span class="admin-stat-v">{{fmtInt .Admin.Overview.DisabledUsers}}</span></div>
+      <div class="admin-stat"><span class="admin-stat-k">管理員</span><span class="admin-stat-v">{{fmtInt .Admin.Overview.AdminUsers}}</span></div>
+      <div class="admin-stat"><span class="admin-stat-k">有效 API Token</span><span class="admin-stat-v">{{fmtInt .Admin.Overview.ActiveTokens}}</span></div>
+    </div>
+  </section>
+
+  <section class="card admin-kpi-section" aria-label="流量與健康度">
+    <h2 class="admin-kpi-lbl">MCP 流量與健康度（24h）</h2>
+    <div class="admin-grid">
+      <div class="admin-stat"><span class="admin-stat-k">今日 MCP 呼叫（SGT）</span><span class="admin-stat-v">{{fmtInt .Admin.Overview.TodayCalls}}</span></div>
+      <div class="admin-stat"><span class="admin-stat-k">近 24h 呼叫</span><span class="admin-stat-v">{{fmtInt .Admin.Overview.Calls24h}}</span></div>
+      <div class="admin-stat{{if gt .Admin.Overview.Errors24h 0}} is-err{{end}}"><span class="admin-stat-k">近 24h 錯誤</span><span class="admin-stat-v">{{fmtInt .Admin.Overview.Errors24h}}</span></div>
+      <div class="admin-stat{{if gt .Admin.Overview.Denied24h 0}} is-warn{{end}}"><span class="admin-stat-k">近 24h 拒絕</span><span class="admin-stat-v">{{fmtInt .Admin.Overview.Denied24h}}</span></div>
+      <div class="admin-stat{{if ge .Admin.Overview.ErrorRatePct 15}} is-err{{else if ge .Admin.Overview.ErrorRatePct 5}} is-warn{{end}}">
+        <span class="admin-stat-k">錯誤率（err+denied）</span>
+        <span class="admin-stat-v">{{.Admin.Overview.ErrorRatePct}}%</span>
+        <span class="admin-meter{{if ge .Admin.Overview.ErrorRatePct 15}} is-err{{else if ge .Admin.Overview.ErrorRatePct 5}} is-warn{{end}}" aria-hidden="true"><span style="width:{{.Admin.Overview.ErrorRatePct}}%;max-width:100%"></span></span>
+      </div>
+    </div>
+  </section>
 </div>
 
 <div class="card-grid">
   <div class="card">
-    <div class="card-hd"><h2 class="card-title">{{icon "activity"}}<span>Top 10 工具（24h）</span></h2></div>
+    <div class="card-hd">
+      <h2 class="card-title">{{icon "activity"}}<span>Top 10 工具（24h）</span></h2>
+      <a class="admin-footer-link" href="/admin/audit?kind=mcp">查看呼叫 →</a>
+    </div>
     {{if .Admin.Overview.Tools}}
       <div class="rank-list">
         {{range .Admin.Overview.Tools}}
           <div class="rank-row">
-            <span class="rank-name mono">{{.Action}}</span>
-            <span class="rank-bar"><span class="rank-fill" style="width:{{.Pct}}%"></span></span>
-            <span class="rank-count tnum">{{fmtInt .Count}}</span>
+            <span class="rank-name mono" title="{{.Action}}">{{.Action}}</span>
+            <span class="rank-bar" aria-hidden="true"><span class="rank-fill" style="width:{{.Pct}}%"></span></span>
+            <span class="rank-count mono tnum">{{fmtInt .Count}}</span>
           </div>
         {{end}}
       </div>
@@ -2344,15 +2384,22 @@ bearer_token_env_var = "TOS_MCP_TOKEN"</pre>
       <div class="empty-box">{{icon "activity"}}<span>近 24 小時沒有 MCP 呼叫紀錄。</span></div>
     {{end}}
   </div>
+
   <div class="card">
-    <div class="card-hd"><h2 class="card-title">{{icon "database"}}<span>Top 10 來源 IP（24h）</span></h2></div>
+    <div class="card-hd">
+      <h2 class="card-title">{{icon "database"}}<span>Top 10 來源 IP（24h）</span></h2>
+      <span class="badge tnum">{{len .Admin.Overview.TopIPs}} 個</span>
+    </div>
     {{if .Admin.Overview.TopIPs}}
-      <div class="table-wrap">
+      <div class="admin-table-wrap" tabindex="0" role="region" aria-label="Top 10 來源 IP 清單">
         <table class="tbl tbl-dense">
-          <thead><tr><th>來源 IP</th><th>呼叫數</th></tr></thead>
+          <thead><tr><th>來源 IP</th><th style="text-align:right">呼叫數</th></tr></thead>
           <tbody>
             {{range .Admin.Overview.TopIPs}}
-              <tr><td class="mono">{{.IP}}</td><td class="mono tnum">{{fmtInt .Count}}</td></tr>
+              <tr>
+                <td><a class="admin-ip-link" href="/admin/audit?ip={{.IP}}">{{.IP}}</a></td>
+                <td class="mono tnum" style="text-align:right">{{fmtInt .Count}}</td>
+              </tr>
             {{end}}
           </tbody>
         </table>
@@ -2361,74 +2408,117 @@ bearer_token_env_var = "TOS_MCP_TOKEN"</pre>
       <div class="empty-box">{{icon "database"}}<span>近 24 小時沒有帶 IP 的呼叫紀錄。</span></div>
     {{end}}
   </div>
+</div>
+
+<div class="card-grid">
+  <div class="card">
+    <div class="card-hd">
+      <h2 class="card-title">{{icon "alertTriangle"}}<span>最近 5 筆告警</span></h2>
+      <span class="badge">P2 待串接</span>
+    </div>
+    <div class="empty-box">{{icon "alertTriangle"}}<span>目前無即時異常告警；告警評估與門檻規則將於 P2 上線後顯示於此。</span></div>
+  </div>
+  <div class="card">
+    <div class="card-hd">
+      <h2 class="card-title">{{icon "shield"}}<span>最近管理員稽核</span></h2>
+      <a class="admin-footer-link" href="/admin/audit?kind=admin">前往稽核 →</a>
+    </div>
+    <div class="empty-box">{{icon "shieldCheck"}}<span>總覽摘要清單將於 P2 補齊；目前可點選右上方「前往稽核」檢視全部 <span class="mono">kind=admin</span> 紀錄。</span></div>
+  </div>
 </div>`)
 
 	tmplAdminUsers = mustAppPage(adminStyle + `
-<div class="card">
-  <div class="card-hd">
+<div class="card admin-head-card">
+  <div class="admin-head-top">
     <h1 class="card-title">{{icon "user"}}<span>使用者管理</span></h1>
     <span class="badge tnum">共 {{len .Admin.Users}} 位</span>
   </div>
-  <nav class="admin-subnav" aria-label="管理頁面">
-    <a class="pill" href="/admin/overview">總覽</a>
-    <a class="pill is-active" href="/admin/users" aria-current="page">使用者</a>
-    <a class="pill" href="/admin/audit">稽核日誌</a>
-  </nav>
-  <p class="card-sub">檢視用量、配額、Token／Passkey 與最近來源 IP；點選帳號可進詳情頁。筆記只顯示數量，不顯示內容。</p>
+  <div class="admin-subnav-wrap">
+    <nav class="pills subnav" aria-label="管理頁面">
+      <a class="pill" href="/admin/overview">總覽</a>
+      <a class="pill is-active" href="/admin/users" aria-current="page">使用者</a>
+      <a class="pill" href="/admin/notes">共用筆記</a>
+      <a class="pill" href="/admin/audit">稽核日誌</a>
+    </nav>
+    <span class="hint" style="margin:0">隱私原則：筆記僅顯示數量，不顯示標題或內文。</span>
+  </div>
 </div>
 
 <div class="card">
   <div class="card-hd">
     <h2 class="card-title">{{icon "activity"}}<span>方案預設配額（每日 MCP 呼叫）</span></h2>
+    <span class="badge">三層覆寫 ＞ 方案 ＞ 預設</span>
   </div>
-  <p class="card-sub">三層模型：per-user 覆寫 ＞ 方案 ＞ 此處預設；使用者覆寫 -1 代表無限制。修改後下一個請求即生效。</p>
+  <p class="card-sub">調整 Free 與 Pro 方案的預設每日額度；per-user 設為 <span class="mono">-1</span> 代表無限制，修改後下一個請求即生效。</p>
   <form method="post" action="/admin/plans" class="admin-form">
     <input type="hidden" name="csrf" value="{{.CSRF}}">
     <div class="field">
-      <label class="lbl" for="plan-free">Free 每日上限</label>
-      <input class="ctrl mono" id="plan-free" type="number" min="1" name="free" value="{{.Admin.PlanFree}}" required>
+      <label class="lbl" for="plan-free">Free 每日上限<span class="admin-req" aria-hidden="true">*</span></label>
+      <input class="ctrl mono tnum" id="plan-free" type="number" min="1" name="free" value="{{.Admin.PlanFree}}" required>
     </div>
     <div class="field">
-      <label class="lbl" for="plan-pro">Pro 每日上限</label>
-      <input class="ctrl mono" id="plan-pro" type="number" min="1" name="pro" value="{{.Admin.PlanPro}}" required>
+      <label class="lbl" for="plan-pro">Pro 每日上限<span class="admin-req" aria-hidden="true">*</span></label>
+      <input class="ctrl mono tnum" id="plan-pro" type="number" min="1" name="pro" value="{{.Admin.PlanPro}}" required>
     </div>
     <button class="btn" type="submit">儲存預設</button>
   </form>
 </div>
 
 <div class="card">
-  <div class="card-hd"><h2 class="card-title">{{icon "shieldCheck"}}<span>使用者列表</span></h2></div>
+  <div class="card-hd">
+    <h2 class="card-title">{{icon "shieldCheck"}}<span>使用者列表</span></h2>
+    <span class="hint" style="margin:0">點選帳號進入詳情、配額覆寫與備註</span>
+  </div>
   {{if .Admin.Users}}
-    <div class="table-wrap">
-      <table class="tbl tbl-dense">
+    <div class="admin-table-wrap" tabindex="0" role="region" aria-label="使用者列表">
+      <table class="tbl tbl-dense admin-users-tbl">
         <thead>
-          <tr><th>帳號</th><th>角色</th><th>狀態</th><th>方案</th><th>今日用量</th><th>有效配額</th><th>筆記數</th><th>Token</th><th>Passkey</th><th>最近活動</th><th>最近 IP</th><th>操作</th></tr>
+          <tr>
+            <th>帳號</th>
+            <th>角色</th>
+            <th>狀態</th>
+            <th>方案</th>
+            <th class="col-num">今日用量</th>
+            <th>有效配額</th>
+            <th class="col-num">筆記</th>
+            <th class="col-num">Token</th>
+            <th class="col-num">Passkey</th>
+            <th>最近活動</th>
+            <th>最近 IP</th>
+            <th class="col-ops">操作</th>
+          </tr>
         </thead>
         <tbody>
           {{range .Admin.Users}}
             <tr>
-              <td><a href="/admin/users/{{.ID}}" style="color:var(--acc-text);font-weight:600">@{{.Username}}</a>{{if .CheckupBound}} <span class="badge ok">健檢</span>{{end}}</td>
+              <td class="col-user">
+                <a href="/admin/users/{{.ID}}" style="color:var(--acc-text);font-weight:600">{{if .AvatarURL}}<img class="avatar avatar-xs" src="{{.AvatarURL}}" alt="" width="20" height="20" loading="lazy" style="display:inline-block;vertical-align:-4px;margin-right:.35rem">{{end}}@{{.Username}}</a>
+                {{if .CheckupBound}} <span class="badge ok">健檢</span>{{end}}
+              </td>
               <td>{{if eq .Role "admin"}}<span class="badge acc">admin</span>{{else}}<span class="badge">user</span>{{end}}</td>
               <td>{{if .Disabled}}<span class="badge err">停用</span>{{else}}<span class="badge ok">啟用</span>{{end}}</td>
               <td><span class="badge{{if eq .PlanLabel "Pro"}} acc{{end}}">{{.PlanLabel}}</span></td>
-              <td class="mono tnum">{{fmtInt .TodayCalls}}</td>
-              <td class="mono tnum small">{{.QuotaLabel}}</td>
-              <td class="mono tnum">{{fmtInt .NoteCount}}</td>
-              <td class="mono tnum">{{.ActiveTokens}}</td>
-              <td class="mono tnum">{{.PasskeyCount}}</td>
+              <td class="mono tnum col-num">{{fmtInt .TodayCalls}}</td>
+              <td class="mono tnum small col-quota">{{.QuotaLabel}}</td>
+              <td class="mono tnum col-num">{{fmtInt .NoteCount}}</td>
+              <td class="mono tnum col-num">{{.ActiveTokens}}</td>
+              <td class="mono tnum col-num">{{.PasskeyCount}}</td>
               <td class="mono tnum mut">{{.LastActivity}}</td>
-              <td class="mono">{{if .LastIP}}{{.LastIP}}{{else}}—{{end}}</td>
-              <td>
-                <div class="admin-row-forms">
-                  <form method="post" action="/admin/users/{{.ID}}" onsubmit="return confirm('{{if .Disabled}}啟用{{else}}停用{{end}} @{{.Username}}？')">
-                    <input type="hidden" name="csrf" value="{{$.CSRF}}">
-                    <button class="btn {{if .Disabled}}ghost{{else}}danger{{end}} sm" type="submit" name="action" value="{{if .Disabled}}enable{{else}}disable{{end}}">{{if .Disabled}}啟用{{else}}停用{{end}}</button>
-                  </form>
-                  <form method="post" action="/admin/users/{{.ID}}" onsubmit="return confirm('撤銷 @{{.Username}} 的全部 API Token？')">
-                    <input type="hidden" name="csrf" value="{{$.CSRF}}">
-                    <button class="btn ghost sm" type="submit" name="action" value="revoke_tokens">撤銷 Token</button>
-                  </form>
-                </div>
+              <td class="mono col-ip">{{if .LastIP}}{{.LastIP}}{{else}}—{{end}}</td>
+              <td class="col-ops">
+                <details class="admin-ops">
+                  <summary class="btn ghost sm" style="min-height:28px;padding:.2rem .5rem;font-size:.73rem">管理</summary>
+                  <div class="admin-ops-body">
+                    <form method="post" action="/admin/users/{{.ID}}" data-confirm="{{if .Disabled}}啟用{{else}}停用{{end}} @{{.Username}}？{{if not .Disabled}}停用後將立即撤銷 session 與 Token。{{end}}">
+                      <input type="hidden" name="csrf" value="{{$.CSRF}}">
+                      <button class="btn {{if .Disabled}}ghost{{else}}danger{{end}} sm" type="submit" name="action" value="{{if .Disabled}}enable{{else}}disable{{end}}">{{if .Disabled}}啟用{{else}}停用{{end}}</button>
+                    </form>
+                    <form method="post" action="/admin/users/{{.ID}}" data-confirm="確定要撤銷 @{{.Username}} 的全部 API Token？">
+                      <input type="hidden" name="csrf" value="{{$.CSRF}}">
+                      <button class="btn ghost sm" type="submit" name="action" value="revoke_tokens">撤銷 Token</button>
+                    </form>
+                  </div>
+                </details>
               </td>
             </tr>
           {{end}}
@@ -2442,97 +2532,170 @@ bearer_token_env_var = "TOS_MCP_TOKEN"</pre>
 
 	tmplAdminUserDetail = mustAppPage(adminStyle + `
 {{with .Admin.Detail}}
-<div class="card">
-  <div class="card-hd">
-    <h1 class="card-title">{{icon "user"}}<span>@{{.User.Username}}</span></h1>
-    <div class="row">
+<div class="card admin-head-card">
+  <div class="admin-head-top">
+    <div style="display:flex;align-items:center;gap:.65rem;flex-wrap:wrap">
+      <a class="btn ghost sm" href="/admin/users">{{icon "arrowLeft"}}<span>返回列表</span></a>
+      <h1 class="card-title">{{if .User.AvatarURL}}<img class="avatar avatar-sm" src="{{.User.AvatarURL}}" alt="" width="28" height="28">{{else}}{{icon "user"}}{{end}}<span>@{{.User.Username}}</span></h1>
+    </div>
+    <div class="admin-head-meta">
       {{if .User.Disabled}}<span class="badge err">停用</span>{{else}}<span class="badge ok">啟用</span>{{end}}
       <span class="badge{{if eq .User.PlanLabel "Pro"}} acc{{end}}">{{.User.PlanLabel}}</span>
       {{if eq .User.Role "admin"}}<span class="badge acc">admin</span>{{end}}
     </div>
   </div>
-  <nav class="admin-subnav" aria-label="管理頁面">
-    <a class="pill" href="/admin/overview">總覽</a>
-    <a class="pill is-active" href="/admin/users" aria-current="page">使用者</a>
-    <a class="pill" href="/admin/audit?user={{.User.ID}}">此人的稽核日誌</a>
-  </nav>
-  <div class="admin-grid">
-    <div class="admin-stat"><span class="admin-stat-k">Email</span><span class="admin-stat-v small">{{.User.Email}}</span></div>
-    <div class="admin-stat"><span class="admin-stat-k">建立</span><span class="admin-stat-v small">{{.User.CreatedDate}}</span></div>
-    <div class="admin-stat"><span class="admin-stat-k">今日用量</span><span class="admin-stat-v">{{fmtInt .User.TodayCalls}}</span></div>
-    <div class="admin-stat"><span class="admin-stat-k">有效配額</span><span class="admin-stat-v small">{{.User.QuotaLabel}}</span></div>
-    <div class="admin-stat"><span class="admin-stat-k">私人筆記（只計數量）</span><span class="admin-stat-v">{{fmtInt .User.NoteCount}}</span></div>
-    <div class="admin-stat"><span class="admin-stat-k">有效 Token</span><span class="admin-stat-v">{{.User.ActiveTokens}}</span></div>
-    <div class="admin-stat"><span class="admin-stat-k">Passkey</span><span class="admin-stat-v">{{.User.PasskeyCount}}</span></div>
-    <div class="admin-stat"><span class="admin-stat-k">最近活動</span><span class="admin-stat-v small">{{.User.LastActivity}}</span></div>
-    <div class="admin-stat"><span class="admin-stat-k">最近來源 IP</span><span class="admin-stat-v small mono">{{if .User.LastIP}}{{.User.LastIP}}{{else}}—{{end}}</span></div>
+  <div class="admin-subnav-wrap">
+    <nav class="pills subnav" aria-label="管理頁面">
+      <a class="pill" href="/admin/overview">總覽</a>
+      <a class="pill is-active" href="/admin/users" aria-current="page">使用者</a>
+      <a class="pill" href="/admin/notes">共用筆記</a>
+      <a class="pill" href="/admin/audit">稽核日誌</a>
+    </nav>
+    <a class="admin-footer-link" href="/admin/audit?user={{.User.ID}}">檢視此人的稽核日誌 →</a>
   </div>
 </div>
 
-<div class="card-grid">
-  <div class="card">
-    <div class="card-hd"><h2 class="card-title">{{icon "activity"}}<span>方案與配額</span></h2></div>
-    <p class="card-sub">覆寫值：0＝依方案預設、-1＝無限制、正整數＝每日上限；MCP 與 chat 共用同一個覆寫。</p>
-    <form method="post" action="/admin/users/{{.User.ID}}" class="admin-form">
-      <input type="hidden" name="csrf" value="{{$.CSRF}}">
-      <div class="field" style="flex:0 1 9rem">
-        <label class="lbl" for="adm-plan">方案</label>
-        <select class="ctrl" id="adm-plan" name="plan">
-          <option value="free"{{if eq .User.PlanLabel "Free"}} selected{{end}}>Free</option>
-          <option value="pro"{{if eq .User.PlanLabel "Pro"}} selected{{end}}>Pro</option>
-        </select>
+<div class="admin-detail-cols">
+  <div class="admin-col">
+    <div class="card">
+      <div class="card-hd">
+        <h2 class="card-title">{{icon "user"}}<span>身分與配額概況</span></h2>
+        <span class="badge tnum">UID #{{.User.ID}}</span>
       </div>
-      <button class="btn ghost" type="submit" name="action" value="plan">套用方案</button>
-    </form>
-    <form method="post" action="/admin/users/{{.User.ID}}" class="admin-form">
-      <input type="hidden" name="csrf" value="{{$.CSRF}}">
-      <div class="field" style="flex:0 1 11rem">
-        <label class="lbl" for="adm-quota">每日配額覆寫</label>
-        <input class="ctrl mono" id="adm-quota" type="number" min="-1" step="1" name="quota" value="{{.QuotaOverride}}">
+      <div class="admin-kv-list">
+        <div class="admin-kv"><span class="admin-kv-k">Email</span><span class="admin-kv-v mono">{{.User.Email}}</span></div>
+        <div class="admin-kv"><span class="admin-kv-k">帳號建立</span><span class="admin-kv-v mono tnum">{{.User.CreatedDate}}</span></div>
+        <div class="admin-kv"><span class="admin-kv-k">今日呼叫</span><span class="admin-kv-v mono tnum">{{fmtInt .User.TodayCalls}}</span></div>
+        <div class="admin-kv"><span class="admin-kv-k">有效配額</span><span class="admin-kv-v mono tnum">{{.User.QuotaLabel}}</span></div>
+        <div class="admin-kv"><span class="admin-kv-k">最近活動</span><span class="admin-kv-v mono tnum">{{.User.LastActivity}}</span></div>
+        <div class="admin-kv"><span class="admin-kv-k">最近來源 IP</span><span class="admin-kv-v mono">{{if .User.LastIP}}{{.User.LastIP}}{{else}}—{{end}}</span></div>
       </div>
-      <button class="btn ghost" type="submit" name="action" value="quota" onclick="return confirm('套用配額覆寫？下一個 MCP 請求即生效。')">套用配額</button>
-    </form>
+    </div>
+
+    <div class="card">
+      <div class="card-hd">
+        <h2 class="card-title">{{icon "activity"}}<span>用量（近 {{.UsageDays}} 天，SGT）</span></h2>
+        <div class="row">
+          <span class="badge tnum">{{.TodayLabel}}</span>
+          <span class="badge tnum{{if .RemainingZero}} err{{else if .RemainingLow}} warn{{end}}">{{.RemainingLabel}}</span>
+        </div>
+      </div>
+      {{if .Usage}}
+        <div class="rank-list">
+          {{range .Usage}}
+            <div class="rank-row">
+              <span class="rank-name mono tnum">{{.Label}}{{if .IsToday}} <span class="badge acc">今日</span>{{end}}</span>
+              <span class="rank-bar" aria-hidden="true"><span class="rank-fill" style="width:{{.Pct}}%"></span></span>
+              <span class="rank-count mono tnum">{{fmtInt .Calls}}</span>
+            </div>
+          {{end}}
+        </div>
+        <p class="hint">近 {{.UsageDays}} 天合計 {{fmtInt .UsageTotal}} 次；長條以有效配額或期間最高用量為滿格。</p>
+      {{else}}
+        <div class="empty-box">{{icon "activity"}}<span>沒有可顯示的用量。</span></div>
+      {{end}}
+      <form method="post" action="/admin/users/{{.User.ID}}" class="admin-form" data-confirm="將 @{{.User.Username}} 今日用量歸零？只清今日計數，不動歷史日誌與配額設定。">
+        <input type="hidden" name="csrf" value="{{$.CSRF}}">
+        <button class="btn ghost" type="submit" name="action" value="reset_usage">重置今日用量</button>
+      </form>
+    </div>
+
+    <div class="card">
+      <div class="card-hd">
+        <h2 class="card-title">{{icon "activity"}}<span>方案與配額覆寫</span></h2>
+        <span class="badge acc mono tnum">目前 {{.User.QuotaLabel}}</span>
+      </div>
+      <p class="card-sub">覆寫值：<span class="mono">0</span>＝跟隨方案預設、<span class="mono">-1</span>＝無限制、正整數＝每日上限（MCP 與 chat 共用）。</p>
+      <form method="post" action="/admin/users/{{.User.ID}}" class="admin-form">
+        <input type="hidden" name="csrf" value="{{$.CSRF}}">
+        <div class="field" style="flex:0 1 10rem">
+          <label class="lbl" for="adm-plan">使用者方案</label>
+          <select class="ctrl" id="adm-plan" name="plan">
+            <option value="free"{{if eq .User.PlanLabel "Free"}} selected{{end}}>Free</option>
+            <option value="pro"{{if eq .User.PlanLabel "Pro"}} selected{{end}}>Pro</option>
+          </select>
+        </div>
+        <button class="btn ghost" type="submit" name="action" value="plan">套用方案</button>
+      </form>
+      <form method="post" action="/admin/users/{{.User.ID}}" class="admin-form">
+        <input type="hidden" name="csrf" value="{{$.CSRF}}">
+        <div class="field" style="flex:0 1 11rem">
+          <label class="lbl" for="adm-quota">每日配額覆寫</label>
+          <input class="ctrl mono tnum" id="adm-quota" type="number" min="-1" step="1" name="quota" value="{{.QuotaOverride}}">
+        </div>
+        <button class="btn" type="submit" name="action" value="quota" data-confirm="確定要套用此配額覆寫（下一個 MCP 請求即生效）？">套用配額</button>
+      </form>
+    </div>
+
+    <div class="card">
+      <div class="card-hd"><h2 class="card-title">{{icon "note"}}<span>管理員備註</span></h2><span class="badge">僅 admin 可見</span></div>
+      <form method="post" action="/admin/users/{{.User.ID}}">
+        <input type="hidden" name="csrf" value="{{$.CSRF}}">
+        <div class="field">
+          <label class="lbl" for="adm-note">內部備註</label>
+          <textarea class="ctrl admin-note" id="adm-note" name="note" rows="3" placeholder="僅供管理員記錄聯繫脈絡；不會顯示給使用者，亦不含在個人匯出。">{{.AdminNote}}</textarea>
+        </div>
+        <div class="row" style="margin-top:.75rem">
+          <button class="btn ghost" type="submit" name="action" value="note">儲存備註</button>
+        </div>
+      </form>
+    </div>
   </div>
-  <div class="card">
-    <div class="card-hd"><h2 class="card-title">{{icon "shield"}}<span>帳號操作</span></h2></div>
-    <p class="card-sub">停用會同時撤銷該使用者的全部 session 與 Token。</p>
-    <div class="admin-row-forms" style="margin-top:.85rem">
-      <form method="post" action="/admin/users/{{.User.ID}}" onsubmit="return confirm('{{if .User.Disabled}}啟用{{else}}停用{{end}} @{{.User.Username}}？')">
-        <input type="hidden" name="csrf" value="{{$.CSRF}}">
-        <button class="btn {{if .User.Disabled}}ghost{{else}}danger{{end}}" type="submit" name="action" value="{{if .User.Disabled}}enable{{else}}disable{{end}}">{{if .User.Disabled}}啟用帳號{{else}}停用帳號{{end}}</button>
-      </form>
-      <form method="post" action="/admin/users/{{.User.ID}}" onsubmit="return confirm('撤銷 @{{.User.Username}} 的全部 API Token？')">
-        <input type="hidden" name="csrf" value="{{$.CSRF}}">
-        <button class="btn ghost" type="submit" name="action" value="revoke_tokens">撤銷全部 Token</button>
-      </form>
-      <form method="post" action="/admin/users/{{.User.ID}}" onsubmit="return confirm('強制登出 @{{.User.Username}} 的所有工作階段？')">
-        <input type="hidden" name="csrf" value="{{$.CSRF}}">
-        <button class="btn ghost" type="submit" name="action" value="force_logout">強制登出</button>
-      </form>
+
+  <div class="admin-col">
+    <div class="card">
+      <div class="card-hd"><h2 class="card-title">{{icon "shield"}}<span>帳號與連線控制</span></h2></div>
+      <p class="card-sub">停用會立即撤銷該帳號所有登入 session 與 API Token，並寫入站內通知。</p>
+      <div class="admin-row-forms" style="margin-top:.85rem">
+        <form method="post" action="/admin/users/{{.User.ID}}" data-confirm="{{if .User.Disabled}}重新啟用{{else}}停用{{end}} @{{.User.Username}}？">
+          <input type="hidden" name="csrf" value="{{$.CSRF}}">
+          <button class="btn {{if .User.Disabled}}ghost{{else}}danger{{end}}" type="submit" name="action" value="{{if .User.Disabled}}enable{{else}}disable{{end}}">{{if .User.Disabled}}啟用帳號{{else}}停用帳號{{end}}</button>
+        </form>
+        <form method="post" action="/admin/users/{{.User.ID}}" data-confirm="確定要撤銷 @{{.User.Username}} 的全部 API Token？">
+          <input type="hidden" name="csrf" value="{{$.CSRF}}">
+          <button class="btn ghost" type="submit" name="action" value="revoke_tokens">撤銷全部 Token</button>
+        </form>
+        <form method="post" action="/admin/users/{{.User.ID}}" data-confirm="強制登出 @{{.User.Username}} 的全部工作階段？">
+          <input type="hidden" name="csrf" value="{{$.CSRF}}">
+          <button class="btn ghost" type="submit" name="action" value="force_logout">強制登出</button>
+        </form>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-hd"><h2 class="card-title">{{icon "heart"}}<span>健檢綁定（僅摘要）</span></h2></div>
+      {{if .Checkup}}
+        <div class="admin-checkup-meta">
+          <span class="badge {{if eq .Checkup.State "expired"}}warn{{else}}ok{{end}}">{{.Checkup.StateLabel}}</span>
+          <span class="chip">UID <strong class="mono tnum">{{.Checkup.UID}}</strong></span>
+          {{if .Checkup.Nickname}}<span class="chip">暱稱 <strong>{{.Checkup.Nickname}}</strong></span>{{end}}
+          <span class="chip">圖鑑種數 <strong class="mono tnum">{{fmtInt .Checkup.CardKinds}}</strong></span>
+          <span class="chip">背包張數 <strong class="mono tnum">{{fmtInt .Checkup.Copies}}</strong></span>
+          <span class="chip">綁定於 <strong class="mono tnum">{{.Checkup.BoundAt}}</strong></span>
+          {{if .Checkup.LastSync}}<span class="chip">最後同步 <strong class="mono tnum">{{.Checkup.LastSync}}</strong></span>{{end}}
+        </div>
+      {{else}}
+        <div class="empty-box">{{icon "heart"}}<span>未綁定健檢中心。</span></div>
+      {{end}}
+    </div>
+
+    <div class="card">
+      <div class="card-hd"><h2 class="card-title">{{icon "note"}}<span>私人筆記（只計數量）</span></h2><span class="badge">隱私隔離</span></div>
+      <div class="admin-note-kpi">
+        <strong>{{fmtInt .User.NoteCount}}</strong>
+        <span class="small mut">則私人筆記</span>
+      </div>
+      <p class="hint" style="margin:0">管理員後台僅顯示數量統計，私人筆記標題與內容一律不可見。</p>
     </div>
   </div>
 </div>
 
 <div class="card">
-  <div class="card-hd"><h2 class="card-title">{{icon "note"}}<span>管理員備註（僅 admin 可見）</span></h2></div>
-  <form method="post" action="/admin/users/{{.User.ID}}">
-    <input type="hidden" name="csrf" value="{{$.CSRF}}">
-    <div class="field">
-      <label class="lbl" for="adm-note">備註</label>
-      <textarea class="ctrl" id="adm-note" name="note" rows="3" placeholder="僅供管理員之間記錄；不會顯示給使用者，也不含在匯出。">{{.AdminNote}}</textarea>
-    </div>
-    <div class="row" style="margin-top:.75rem">
-      <button class="btn ghost" type="submit" name="action" value="note">儲存備註</button>
-    </div>
-  </form>
-</div>
-
-<div class="card">
-  <div class="card-hd"><h2 class="card-title">{{icon "key"}}<span>API Token</span></h2><span class="badge tnum">{{len .Tokens}} 把</span></div>
+  <div class="card-hd"><h2 class="card-title">{{icon "key"}}<span>API Token（僅顯示 prefix）</span></h2><span class="badge tnum">{{len .Tokens}} 把</span></div>
   {{if .Tokens}}
-    <div class="table-wrap">
-      <table class="tbl">
-        <thead><tr><th>名稱</th><th>Prefix</th><th>建立</th><th>到期</th><th>最後使用</th><th>last_ip</th><th>狀態</th><th>操作</th></tr></thead>
+    <div class="admin-table-wrap" tabindex="0" role="region" aria-label="使用者 API Token 清單">
+      <table class="tbl tbl-dense">
+        <thead><tr><th>名稱</th><th>Prefix</th><th>建立</th><th>到期</th><th>最後使用</th><th>last_ip</th><th>狀態</th><th style="text-align:right">操作</th></tr></thead>
         <tbody>
           {{range .Tokens}}
             <tr>
@@ -2543,14 +2706,14 @@ bearer_token_env_var = "TOS_MCP_TOKEN"</pre>
               <td class="mono tnum mut">{{.LastUsedAt}}</td>
               <td class="mono">{{if .LastIP}}{{.LastIP}}{{else}}—{{end}}</td>
               <td><span class="badge {{.StateClass}}">{{.Status}}</span></td>
-              <td>
+              <td style="text-align:right">
                 {{if not .Revoked}}
-                  <form method="post" action="/admin/users/{{$.Admin.Detail.User.ID}}" onsubmit="return confirm('撤銷這把 Token？')" style="margin:0">
+                  <form method="post" action="/admin/users/{{$.Admin.Detail.User.ID}}" data-confirm="確定撤銷 Token（{{.Prefix}}）？" style="margin:0">
                     <input type="hidden" name="csrf" value="{{$.CSRF}}">
                     <input type="hidden" name="token_id" value="{{.ID}}">
                     <button class="btn ghost sm" type="submit" name="action" value="revoke_token">撤銷</button>
                   </form>
-                {{else}}—{{end}}
+                {{else}}<span class="mut">—</span>{{end}}
               </td>
             </tr>
           {{end}}
@@ -2565,8 +2728,8 @@ bearer_token_env_var = "TOS_MCP_TOKEN"</pre>
 <div class="card">
   <div class="card-hd"><h2 class="card-title">{{icon "passkey"}}<span>Passkey</span></h2><span class="badge tnum">{{len .Passkeys}} 組</span></div>
   {{if .Passkeys}}
-    <div class="table-wrap">
-      <table class="tbl">
+    <div class="admin-table-wrap" tabindex="0" role="region" aria-label="使用者 Passkey 清單">
+      <table class="tbl tbl-dense">
         <thead><tr><th>名稱</th><th>種類</th><th>建立</th><th>最後使用</th></tr></thead>
         <tbody>
           {{range .Passkeys}}
@@ -2581,38 +2744,24 @@ bearer_token_env_var = "TOS_MCP_TOKEN"</pre>
 </div>
 
 <div class="card">
-  <div class="card-hd"><h2 class="card-title">{{icon "heart"}}<span>健檢綁定（只顯示 UID／暱稱／張數）</span></h2></div>
-  {{if .Checkup}}
-    <div class="admin-checkup-meta">
-      <span class="badge {{if eq .Checkup.State "expired"}}warn{{else}}ok{{end}}">{{.Checkup.StateLabel}}</span>
-      <span class="chip">UID <strong class="mono">{{.Checkup.UID}}</strong></span>
-      {{if .Checkup.Nickname}}<span class="chip">暱稱 <strong>{{.Checkup.Nickname}}</strong></span>{{end}}
-      <span class="chip">卡片種類 <strong class="tnum">{{fmtInt .Checkup.CardKinds}}</strong></span>
-      <span class="chip">背包張數 <strong class="tnum">{{fmtInt .Checkup.Copies}}</strong></span>
-      <span class="chip">綁定於 <strong>{{.Checkup.BoundAt}}</strong></span>
-      {{if .Checkup.LastSync}}<span class="chip">最後同步 <strong>{{.Checkup.LastSync}}</strong></span>{{end}}
-    </div>
-  {{else}}
-    <div class="empty-box">{{icon "heart"}}<span>未綁定健檢中心。</span></div>
-  {{end}}
-</div>
-
-<div class="card">
-  <div class="card-hd"><h2 class="card-title">{{icon "activity"}}<span>最近日誌（100 筆）</span></h2><a class="btn ghost sm" href="/admin/audit?user={{.User.ID}}">完整稽核 →</a></div>
+  <div class="card-hd">
+    <h2 class="card-title">{{icon "terminal"}}<span>最近日誌（100 筆）</span></h2>
+    <a class="btn ghost sm" href="/admin/audit?user={{.User.ID}}">到稽核日誌查看更多 →</a>
+  </div>
   {{if .Logs}}
-    <div class="table-wrap">
-      <table class="tbl">
-        <thead><tr><th>時間 (UTC+8)</th><th>類別</th><th>動作 / 工具</th><th>摘要</th><th>來源 IP</th><th>耗時</th><th>狀態</th></tr></thead>
+    <div class="admin-table-wrap" tabindex="0" role="region" aria-label="使用者最近日誌">
+      <table class="tbl tbl-dense admin-logs-tbl">
+        <thead><tr><th>時間 (UTC+8)</th><th>類別</th><th>動作 / 工具</th><th>摘要</th><th>來源 IP</th><th class="col-num">耗時</th><th class="col-status">狀態</th></tr></thead>
         <tbody>
           {{range .Logs}}
             <tr>
               <td class="mono tnum mut">{{.TimeLabel}}</td>
               <td><span class="badge">{{.KindLabel}}</span></td>
-              <td class="mono">{{.Action}}</td>
-              <td class="small mut" style="max-width:160px;overflow:hidden;text-overflow:ellipsis">{{if .Detail}}{{.Detail}}{{else}}—{{end}}</td>
-              <td class="mono">{{if .IP}}{{.IP}}{{else}}—{{end}}</td>
-              <td class="mono tnum mut">{{.Latency}}</td>
-              <td><span class="badge {{.StatusClass}}">{{.StatusLabel}}</span></td>
+              <td class="mono col-action">{{.Action}}</td>
+              <td class="small mut col-detail">{{if .Detail}}{{.Detail}}{{else}}—{{end}}</td>
+              <td class="mono col-ip">{{if .IP}}{{.IP}}{{else}}—{{end}}</td>
+              <td class="mono tnum mut col-num">{{.Latency}}</td>
+              <td class="col-status"><span class="badge {{.StatusClass}}">{{.StatusLabel}}</span></td>
             </tr>
           {{end}}
         </tbody>
@@ -2624,22 +2773,121 @@ bearer_token_env_var = "TOS_MCP_TOKEN"</pre>
 </div>
 {{end}}`)
 
-	tmplAdminAudit = mustAppPage(adminStyle + `
-{{with .Admin.Audit}}
+	tmplAdminNotes = mustAppPage(adminStyle + `
+<div class="card admin-head-card">
+  <div class="admin-head-top">
+    <h1 class="card-title">{{icon "note"}}<span>共用筆記審核</span></h1>
+    <span class="badge tnum">待審核 {{len .Admin.Proposals}} 則</span>
+  </div>
+  <div class="admin-subnav-wrap">
+    <nav class="pills subnav" aria-label="管理頁面">
+      <a class="pill" href="/admin/overview">總覽</a>
+      <a class="pill" href="/admin/users">使用者</a>
+      <a class="pill is-active" href="/admin/notes" aria-current="page">共用筆記</a>
+      <a class="pill" href="/admin/audit">稽核日誌</a>
+    </nav>
+  </div>
+  <p class="card-sub">使用者從「我的筆記」投稿的內容。採納後進入共用知識層，所有使用者的 Agent 都能召回；退回則維持該使用者的私人筆記。採納前請確認內容正確、不含個資。</p>
+  {{if .Admin.Proposals}}
+    <div class="note-list">
+      {{range .Admin.Proposals}}
+        <article class="note-item">
+          <div class="note-hd">
+            <span class="badge acc">@{{.Username}}</span>
+            <span class="note-kind">{{.Kind}}</span>
+            {{if .Key}}<span class="mono small mut">{{.Key}}</span>{{end}}
+            <span class="badge {{if eq .Status "confirmed"}}ok{{else}}warn{{end}}">{{if eq .Status "confirmed"}}已確認{{else}}未驗證{{end}}</span>
+            <span class="note-meta mono tnum small mut">{{.ProposedLabel}}</span>
+          </div>
+          <p class="note-text">{{.Text}}</p>
+          <div class="note-ft">
+            <span class="small mut tnum">{{.Chars}} 字</span>
+            {{if .Source}}<span class="small mut">{{.Source}}</span>{{end}}
+            <form method="post" action="/admin/notes/{{.ID}}" data-confirm="採納後所有使用者的 Agent 都能召回這則筆記；確定內容正確、不含個資？">
+              <input type="hidden" name="csrf" value="{{$.CSRF}}">
+              <input type="hidden" name="action" value="adopt">
+              <button class="btn sm" type="submit">採納到共用層</button>
+            </form>
+            <form method="post" action="/admin/notes/{{.ID}}" data-confirm="退回後這則筆記維持 @{{.Username}} 的私人筆記。">
+              <input type="hidden" name="csrf" value="{{$.CSRF}}">
+              <input type="hidden" name="action" value="reject">
+              <button class="btn ghost sm" type="submit">退回</button>
+            </form>
+          </div>
+        </article>
+      {{end}}
+    </div>
+  {{else}}
+    <div class="empty-box">{{icon "note"}}<span>目前沒有待審核的投稿。</span></div>
+  {{end}}
+</div>
+
 <div class="card">
   <div class="card-hd">
-    <h1 class="card-title">{{icon "activity"}}<span>稽核日誌</span></h1>
-    <a class="btn ghost sm" href="{{.ExportURL}}">{{icon "download"}}<span>匯出 CSV</span></a>
+    <h2 class="card-title">{{icon "database"}}<span>已進共用層（來自使用者）</span></h2>
+    <span class="badge tnum">{{len .Admin.Adopted}} 則</span>
   </div>
-  <nav class="admin-subnav" aria-label="管理頁面">
-    <a class="pill" href="/admin/overview">總覽</a>
-    <a class="pill" href="/admin/users">使用者</a>
-    <a class="pill is-active" href="/admin/audit" aria-current="page">稽核日誌</a>
-  </nav>
+  <p class="card-sub">來自投稿或 promote 的共用筆記；「還原」會把它退回原擁有者的私人筆記。</p>
+  {{if .Admin.Adopted}}
+    <div class="note-list">
+      {{range .Admin.Adopted}}
+        <article class="note-item">
+          <div class="note-hd">
+            <span class="badge acc">@{{.Username}}</span>
+            <span class="note-kind">{{.Kind}}</span>
+            {{if .Key}}<span class="mono small mut">{{.Key}}</span>{{end}}
+            <span class="note-meta mono tnum small mut">{{.PromotedLabel}}</span>
+          </div>
+          <p class="note-text clamp3">{{.Text}}</p>
+          <div class="note-ft">
+            <form method="post" action="/admin/notes/{{.ID}}" data-confirm="還原後這則筆記只屬於 @{{.Username}}，其他使用者的 Agent 將無法召回。">
+              <input type="hidden" name="csrf" value="{{$.CSRF}}">
+              <input type="hidden" name="action" value="demote">
+              <button class="btn ghost sm" type="submit">還原給原作者</button>
+            </form>
+          </div>
+        </article>
+      {{end}}
+    </div>
+  {{else}}
+    <div class="empty-box">{{icon "database"}}<span>目前沒有來自使用者的共用筆記。</span></div>
+  {{end}}
+</div>`)
+
+	tmplAdminAudit = mustAppPage(adminStyle + `
+{{with .Admin.Audit}}
+<div class="card admin-head-card">
+  <div class="admin-head-top">
+    <h1 class="card-title">{{icon "activity"}}<span>稽核日誌</span></h1>
+    <div class="admin-head-meta">
+      <span class="badge tnum">本頁 {{len .Logs}} 筆</span>
+      <a class="btn ghost sm" href="{{.ExportURL}}">{{icon "download"}}<span>匯出 CSV</span></a>
+    </div>
+  </div>
+  <div class="admin-subnav-wrap">
+    <nav class="pills subnav" aria-label="管理頁面">
+      <a class="pill" href="/admin/overview">總覽</a>
+      <a class="pill" href="/admin/users">使用者</a>
+      <a class="pill" href="/admin/notes">共用筆記</a>
+      <a class="pill is-active" href="/admin/audit" aria-current="page">稽核日誌</a>
+    </nav>
+    {{if .Username}}<span class="badge acc">篩選：@{{.Username}}</span>{{end}}
+  </div>
+
+  <div class="pills" role="navigation" aria-label="依類別快捷篩選" style="margin-top:.85rem">
+    <a class="pill{{if eq .Kind ""}} is-active{{end}}" href="/admin/audit?{{if gt .UserID 0}}user={{.UserID}}&{{end}}{{if .Action}}action={{.Action}}&{{end}}{{if .Status}}status={{.Status}}&{{end}}{{if .IP}}ip={{.IP}}&{{end}}{{if .FromText}}from={{.FromText}}&{{end}}{{if .ToText}}to={{.ToText}}{{end}}">全部</a>
+    <a class="pill{{if eq .Kind "mcp"}} is-active{{end}}" href="/admin/audit?kind=mcp{{if gt .UserID 0}}&user={{.UserID}}{{end}}{{if .Action}}&action={{.Action}}{{end}}{{if .Status}}&status={{.Status}}{{end}}{{if .IP}}&ip={{.IP}}{{end}}{{if .FromText}}&from={{.FromText}}{{end}}{{if .ToText}}&to={{.ToText}}{{end}}">MCP</a>
+    <a class="pill{{if eq .Kind "auth"}} is-active{{end}}" href="/admin/audit?kind=auth{{if gt .UserID 0}}&user={{.UserID}}{{end}}{{if .Action}}&action={{.Action}}{{end}}{{if .Status}}&status={{.Status}}{{end}}{{if .IP}}&ip={{.IP}}{{end}}{{if .FromText}}&from={{.FromText}}{{end}}{{if .ToText}}&to={{.ToText}}{{end}}">登入／註冊</a>
+    <a class="pill{{if eq .Kind "passkey"}} is-active{{end}}" href="/admin/audit?kind=passkey{{if gt .UserID 0}}&user={{.UserID}}{{end}}{{if .Action}}&action={{.Action}}{{end}}{{if .Status}}&status={{.Status}}{{end}}{{if .IP}}&ip={{.IP}}{{end}}{{if .FromText}}&from={{.FromText}}{{end}}{{if .ToText}}&to={{.ToText}}{{end}}">Passkey</a>
+    <a class="pill{{if eq .Kind "token"}} is-active{{end}}" href="/admin/audit?kind=token{{if gt .UserID 0}}&user={{.UserID}}{{end}}{{if .Action}}&action={{.Action}}{{end}}{{if .Status}}&status={{.Status}}{{end}}{{if .IP}}&ip={{.IP}}{{end}}{{if .FromText}}&from={{.FromText}}{{end}}{{if .ToText}}&to={{.ToText}}{{end}}">Token</a>
+    <a class="pill{{if eq .Kind "account"}} is-active{{end}}" href="/admin/audit?kind=account{{if gt .UserID 0}}&user={{.UserID}}{{end}}{{if .Action}}&action={{.Action}}{{end}}{{if .Status}}&status={{.Status}}{{end}}{{if .IP}}&ip={{.IP}}{{end}}{{if .FromText}}&from={{.FromText}}{{end}}{{if .ToText}}&to={{.ToText}}{{end}}">帳號設定</a>
+    <a class="pill{{if eq .Kind "admin"}} is-active{{end}}" href="/admin/audit?kind=admin{{if gt .UserID 0}}&user={{.UserID}}{{end}}{{if .Action}}&action={{.Action}}{{end}}{{if .Status}}&status={{.Status}}{{end}}{{if .IP}}&ip={{.IP}}{{end}}{{if .FromText}}&from={{.FromText}}{{end}}{{if .ToText}}&to={{.ToText}}{{end}}">管理操作</a>
+  </div>
+
   <form method="get" action="/admin/audit" class="admin-filter">
     <div class="field">
       <label class="lbl" for="aud-user">使用者 ID</label>
-      <input class="ctrl mono" id="aud-user" type="number" min="0" name="user" value="{{if gt .UserID 0}}{{.UserID}}{{end}}" placeholder="{{if .Username}}@{{.Username}}{{else}}全部{{end}}">
+      <input class="ctrl mono tnum" id="aud-user" type="number" min="0" name="user" value="{{if gt .UserID 0}}{{.UserID}}{{end}}" placeholder="{{if .Username}}@{{.Username}}{{else}}全部{{end}}">
     </div>
     <div class="field">
       <label class="lbl" for="aud-kind">類別</label>
@@ -2672,15 +2920,18 @@ bearer_token_env_var = "TOS_MCP_TOKEN"</pre>
     </div>
     <div class="field">
       <label class="lbl" for="aud-from">起（UTC+8）</label>
-      <input class="ctrl mono" id="aud-from" type="datetime-local" name="from" value="{{.FromText}}">
+      <input class="ctrl mono tnum" id="aud-from" type="datetime-local" name="from" value="{{.FromText}}">
     </div>
     <div class="field">
       <label class="lbl" for="aud-to">迄（UTC+8）</label>
-      <input class="ctrl mono" id="aud-to" type="datetime-local" name="to" value="{{.ToText}}">
+      <input class="ctrl mono tnum" id="aud-to" type="datetime-local" name="to" value="{{.ToText}}">
     </div>
-    <button class="btn" type="submit">套用篩選</button>
+    <div class="admin-filter-actions">
+      <button class="btn" type="submit">套用篩選</button>
+      <a class="btn ghost" href="/admin/audit">重設條件</a>
+    </div>
   </form>
-  <p class="hint">保留窗 {{.WindowDays}} 天（更舊的資料已由修剪 job 刪除）；cursor 分頁每頁 100 筆；CSV 匯出上限 100,000 列。匯出動作本身會寫入稽核（admin:audit:export）。</p>
+  <p class="hint">預設顯示近 24 小時（保留窗 {{.WindowDays}} 天）；cursor 分頁每頁 100 筆；CSV 匯出上限 100,000 列並寫入 <span class="mono">admin:audit:export</span> 稽核。</p>
 </div>
 
 <div class="card">
@@ -2689,20 +2940,21 @@ bearer_token_env_var = "TOS_MCP_TOKEN"</pre>
     <span class="badge tnum">本頁 {{len .Logs}} 筆</span>
   </div>
   {{if .Logs}}
-    <div class="table-wrap">
-      <table class="tbl">
-        <thead><tr><th>時間 (UTC+8)</th><th>使用者</th><th>類別</th><th>動作 / 工具</th><th>摘要</th><th>來源 IP</th><th>耗時</th><th>狀態</th></tr></thead>
+    <div class="admin-table-wrap" tabindex="0" role="region" aria-label="稽核日誌查詢結果">
+      <table class="tbl tbl-dense admin-logs-tbl">
+        <thead><tr><th>時間 (UTC+8)</th><th>使用者</th><th>類別</th><th>動作 / 工具</th><th>摘要</th><th>來源 IP</th><th>User-Agent</th><th class="col-num">耗時</th><th class="col-status">狀態</th></tr></thead>
         <tbody>
           {{range .Logs}}
             <tr>
               <td class="mono tnum mut">{{.TimeLabel}}</td>
-              <td><span style="font-weight:500;white-space:nowrap">@{{.Username}}</span></td>
+              <td class="col-user">@{{.Username}}</td>
               <td><span class="badge">{{.KindLabel}}</span></td>
-              <td class="mono">{{.Action}}</td>
-              <td class="small mut" style="max-width:180px;overflow:hidden;text-overflow:ellipsis">{{if .Detail}}{{.Detail}}{{else}}—{{end}}</td>
-              <td class="mono">{{if .IP}}{{.IP}}{{else}}—{{end}}</td>
-              <td class="mono tnum mut">{{.Latency}}</td>
-              <td><span class="badge {{.StatusClass}}">{{.StatusLabel}}</span></td>
+              <td class="mono col-action">{{.Action}}</td>
+              <td class="small mut col-detail">{{if .Detail}}{{.Detail}}{{else}}—{{end}}</td>
+              <td class="mono col-ip">{{if .IP}}{{.IP}}{{else}}—{{end}}</td>
+              <td class="col-ua">{{if .UserAgent}}<span class="ua-sub small mut" title="{{.UserAgent}}">{{.UserAgent}}</span>{{else}}<span class="mut">—</span>{{end}}</td>
+              <td class="mono tnum mut col-num">{{.Latency}}</td>
+              <td class="col-status"><span class="badge {{.StatusClass}}">{{.StatusLabel}}</span></td>
             </tr>
           {{end}}
         </tbody>
@@ -2719,6 +2971,14 @@ bearer_token_env_var = "TOS_MCP_TOKEN"</pre>
   {{else}}
     <div class="empty-box">{{icon "activity"}}<span>此條件下沒有日誌。</span></div>
   {{end}}
+</div>
+
+<div class="card">
+  <div class="card-hd">
+    <h2 class="card-title">{{icon "shield"}}<span>日誌完整性摘要（Digest Verification）</span></h2>
+    <span class="badge">P2 待串接</span>
+  </div>
+  <div class="empty-box">{{icon "lock"}}<span>每日稽核雜湊簽章驗證將在 P2 後端摘要欄位上線後於此顯示（IP 封鎖管理亦將於 P2 就緒後啟用）。</span></div>
 </div>
 {{end}}`)
 )

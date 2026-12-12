@@ -130,6 +130,7 @@ var fakeDiscordMe = map[string]any{
 	"global_name": "DUser",
 	"email":       "duser@example.com",
 	"verified":    true,
+	"avatar":      "0123456789abcdef0123456789abcdef",
 }
 
 func TestDiscordLoginAutoCreatesAccountWhenOpen(t *testing.T) {
@@ -149,6 +150,9 @@ func TestDiscordLoginAutoCreatesAccountWhenOpen(t *testing.T) {
 	if u.Username != "DUser" || u.Email != "duser@example.com" || u.PasswordHash != "" {
 		t.Fatalf("自動建立帳號欄位不符：%+v", u)
 	}
+	if u.DiscordAvatar != "0123456789abcdef0123456789abcdef" {
+		t.Fatalf("Discord 頭像 hash 未保存：%q", u.DiscordAvatar)
+	}
 	if e.cookie("tos_sess") == "" {
 		t.Fatal("自動建帳後未設定 session cookie")
 	}
@@ -158,6 +162,9 @@ func TestDiscordLoginAutoCreatesAccountWhenOpen(t *testing.T) {
 	acc := bodyOf(t, e.get(t, "/account"))
 	if !strings.Contains(acc, "DUser") {
 		t.Fatalf("/account 未顯示新帳號：%s", trunc(acc, 200))
+	}
+	if !strings.Contains(acc, `src="/account/avatar?v=01234567"`) {
+		t.Fatalf("/account 未改用 Discord 頭像：%s", trunc(acc, 400))
 	}
 	l, ok := findAuthLog(t, e, u.ID, "register:discord:auto")
 	if !ok {

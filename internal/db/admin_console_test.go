@@ -498,8 +498,8 @@ func TestSchemaV19Idempotent(t *testing.T) {
 	if err := d2.SQL().QueryRow(`SELECT value FROM meta WHERE key = 'schema_version'`).Scan(&v); err != nil {
 		t.Fatal(err)
 	}
-	if v != "19" || v != strconv.Itoa(schemaVersion) {
-		t.Fatalf("schema_version = %q，want 19", v)
+	if v != "22" || v != strconv.Itoa(schemaVersion) {
+		t.Fatalf("schema_version = %q，want 22", v)
 	}
 	for _, col := range []struct{ table, column string }{
 		{"users", "plan"}, {"users", "daily_quota_override"}, {"users", "admin_note"},
@@ -544,3 +544,61 @@ func TestSchemaV19Idempotent(t *testing.T) {
 
 // sgtForTest 與 httpapi 的 sgt 相同（UTC+8）；db 套件不引用 httpapi。
 func sgtForTest() *time.Location { return time.FixedZone("SGT", 8*3600) }
+
+// 用量歷史補零與今日重置（§5 詳情頁用量卡）。
+func TestAdminUsageHistoryAndReset(t *testing.T) {
+	d := testDB(t)
+	insertTestUser(t, d, 7, "usage-user")
+	today := "2026-12-12"
+	for day, calls := range map[string]int{"2026-12-12": 5, "2026-12-10": 3, "2026-11-01": 9} {
+		for i := 0; i < calls; i++ {
+			if err := d.BumpUsageDaily(7, day); err != nil {
+				t.Fatalf("BumpUsageDaily(%s): %v", day, err)
+			}
+		}
+	}
+
+	hist, err := d.AdminUsageHistory(7, today, 14)
+	if err != nil {
+		t.Fatalf("AdminUsageHistory: %v", err)
+	}
+	if len(hist) != 14 {
+		t.Fatalf("history 長度 = %d，want 14", len(hist))
+	}
+	if hist[0].Day != "2026-12-12" || hist[0].Calls != 5 {
+		t.Fatalf("hist[0] = %+v，want 2026-12-12 × 5", hist[0])
+	}
+	if hist[2].Day != "2026-12-10" || hist[2].Calls != 3 {
+		t.Fatalf("hist[2] = %+v，want 2026-12-10 × 3", hist[2])
+	}
+	if hist[3].Calls != 0 {
+		t.Fatalf("無呼叫日應補零，hist[3] = %+v", hist[3])
+	}
+	if hist[13].Day != "2026-11-29" {
+		t.Fatalf("hist[13].Day = %q，want 2026-11-29", hist[13].Day)
+	}
+	for _, h := range hist {
+		if h.Day == "2026-11-01" {
+			t.Fatal("視窗外日期（2026-11-01）不應出現")
+		}
+	}
+	if _, err := d.AdminUsageHistory(7, "not-a-day", 14); err == nil {
+		t.Fatal("無效日期應回錯誤")
+	}
+
+	// 重置今日：回傳先前呼叫數、當日列刪除、其他日期保留。
+	was, err := d.ResetUsageToday(7, today)
+	if err != nil || was != 5 {
+		t.Fatalf("ResetUsageToday = (%d, %v)，want (5, nil)", was, err)
+	}
+	if n, _ := d.UsageDailyCount(7, today); n != 0 {
+		t.Fatalf("重置後今日 = %d，want 0", n)
+	}
+	if n, _ := d.UsageDailyCount(7, "2026-12-10"); n != 3 {
+		t.Fatalf("其他日期被波及：%d，want 3", n)
+	}
+	// 重複重置（當日已無列）：was=0、不報錯。
+	if was, err := d.ResetUsageToday(7, today); err != nil || was != 0 {
+		t.Fatalf("重複重置 = (%d, %v)，want (0, nil)", was, err)
+	}
+}

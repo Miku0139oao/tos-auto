@@ -30,10 +30,10 @@ const mcpInstructions = `神魔之塔攻略資料庫（資料來自繁體中文�
    - 時光牌每隊限 1 張（最高 3★、L5 數值與 FP 消耗為準）。
    - 無縫技能循環必須實際確認冷卻 CD／EP 與跳技來源；雙血／三血與「隨機」波次不可誤當成同場多敵。
    - 「起結有序（紅綠燈）」需依指示起手與停珠順序，或改用無視起結有序／對應時光牌處理。
-5. 需要圖卡時呼叫 tos_render_image（kind=card|enemy|stage），回傳 SVG 路徑、資料版本與內容雜湊，並附上 SVG 圖檔本體（MCP image content；支援的 client 會直接顯示圖卡）。卡片會嵌入維基角色圖。需要可直接分享的點陣圖時帶 png:true（結果含 png_file；轉檔失敗時 png_error 說明原因，SVG 仍有效）。
+5. 需要圖卡時呼叫 tos_render_image（kind=card|enemy|stage），會回傳 PNG 並附上圖檔本體（MCP image content；支援的 client 會直接顯示圖卡），同時附 SVG 路徑、資料版本與內容雜湊。卡片會嵌入維基角色圖。png:false 可只取 SVG；轉檔不可用或失敗時自動改附 SVG，原因記在 png_error。
 6. 需要「實際通關隊伍」時用 tos_extreme_rank（巴哈彙整串＋Google 試算表的極限通關投稿）。同名挑戰任務每月各一筆，直接用 stage_id 最準（refresh 回傳的 thread.stage_id 以字串傳；用名稱查會挑彙整資料最多的月份）。資料可能落後：使用者貼上新的「通關隊長彙整」討論串、或查無近期關卡時，先用 tos_extreme_refresh thread=討論串編號或網址 即時更新，再查 tos_extreme_rank。refresh 會等到抓取完成才回傳、keyword 模式可能數分鐘（期間其他工具仍可用；可取消）；updated=false 表示有錯誤（見 summary.errors；thread.error 標示試算表抓取失敗的串）；thread.status=no_sheet／no_stage 表示該串沒有試算表或關卡尚未對位，rank 查不到，需先更新關卡資料。
 7. 背包健檢（checkup login／import）：用 tos_checkup_profile 看背包，支援 attr／race／tag／min_star／query 過濾（高星過多時請帶條件篩選，避免 6★ 核心隊員被 limit 截斷）；tos_checkup_rank 會比對進化／切換形態／造型等效卡（matched_id／match_kind="equiv"）、納入金變身後形態與隊伍技標籤進行缺卡替代候選推薦（substitutes），並檢核純色／純種族／雙隊長／指定隊員等隊伍技條件（activation_warnings）；tos_checkup_popular 查常用隊長與建議組合（免登入；count 是名次不是次數）。驗證碼只在使用者手上，勿代為登入。
-8. 社群知識（巴哈神魔板，本機已收錄文章）：玩家黑話用語先查 tos_terms；轉珠／組隊技巧、當前版本玩法與隊伍類型、活動攻略心得用 tos_forum_search 檢索、tos_forum_get 讀第一樓全文。板上新文章或查無資料時，先用 tos_forum_refresh（同步、可取消，每次 0.6～0.8 秒／串，預設只抓最新幾頁）再查。社群內容是玩家觀點、新舊混雜：機制與數值以 tos_get_stage／tos_counters 為準，引用時標注新舊（文章時間、術語的現行／歷史分類）。
+8. 社群知識（巴哈神魔板，本機已收錄文章）：玩家黑話用語先查 tos_terms；轉珠／組隊技巧、當前版本玩法與隊伍類型、活動攻略心得用 tos_forum_search 檢索、tos_forum_get 讀第一樓全文與已收錄回文（reply_posts，floor 為樓層）。查「某卡／某隊長能不能過某關」時先找該關的「通關隊長彙整」串（標題含「彙整」）：這類串的通關紀錄在回文裡、以卡片編號記載（如「11201/54/1 排行」），搜尋會自動把角色名展開為卡片編號（expanded_card_ids）；reply_posts 為空時用 tos_forum_refresh thread=<編號> 補抓（抓全部回文）。板上新文章或查無資料時，先用 tos_forum_refresh（同步、可取消，每次 0.6～0.8 秒／串，預設只抓最新幾頁）再查。社群內容是玩家觀點、新舊混雜：機制與數值以 tos_get_stage／tos_counters 為準，引用時標注新舊（文章時間、術語的現行／歷史分類）。
 9. 隊伍技（維基 DB 未收錄，本機 team_skills 由 tos-tools 社群資料補上）：組隊或解盾前先 tos_team_skill card=<隊長或關鍵成員> 讀原文與發動條件，或 query=<關鍵字>（檢索結果會合併同內容技能，代表卡取現行版本、其他卡列 also_on）。隊伍技常在條件成立時內建解掉多個盾——先確認哪些盾已被隊伍技解決，避免重複配卡；發動條件（隊長／戰友／成員／系列）必須逐條核對，tos_get_card 也會附帶 team_skills 與相關筆記。
 10. 自我學習：學到新知識、發現資料有誤、或使用者親自確認了某件事時，用 tos_remember 寫入（kind/key/text；使用者確認設 status=confirmed，來源會自動標日期）；回答前可用 tos_recall 召回先前的筆記，避免重複犯錯。tos_get_card 會自動附上與該卡相關的筆記。筆記是本機累積的知識，非官方資料，衝突時仍以遊戲內文字為準。`
 
@@ -235,8 +235,9 @@ func mcpTools(api *toolapi.API) []mcp.Tool {
 			Name:     "tos_render_image",
 			ReadOnly: true,
 			Timeout:  2 * time.Minute,
-			Description: "把卡片、敵人技能或關卡渲染成攻略圖卡（SVG，可加 PNG），寫入輸出目錄並以 manifest 記錄資料版本與內容雜湊；" +
-				"相同資料重複呼叫會回傳快取。結果附上 SVG 圖檔本體（MCP image content，支援的 client 直接顯示）；png:true 時 PNG 也會一併附上。" +
+			Description: "把卡片、敵人技能或關卡渲染成攻略圖卡（SVG，可另出 PNG），寫入輸出目錄並以 manifest 記錄資料版本與內容雜湊；" +
+				"相同資料重複呼叫會回傳快取。結果附上圖檔本體（MCP image content，支援的 client 直接顯示）：預設輸出 PNG 並優先附上（聊天等 client 顯示與下載都方便）；" +
+				"png:false 或轉檔工具不可用時改附 SVG，轉檔失敗原因記在結果的 png_error。" +
 				"卡片嵌入維基角色圖，關卡嵌入 BOSS 代表圖（抓不到時改用屬性色塊）。" +
 				"輸出目錄可用環境變數 TOS_IMG_DIR 指定（預設 assets/generated）。",
 			InputSchema: obj(map[string]any{
@@ -244,7 +245,7 @@ func mcpTools(api *toolapi.API) []mcp.Tool {
 				"key":   strProp("卡片編號、名稱或別名；敵技名稱；或關卡名稱"),
 				"force": map[string]any{"type": "boolean", "description": "即使資料未變也重新生成（會重新抓角色圖／代表圖）"},
 				"image": map[string]any{"type": "boolean", "description": "卡片／關卡是否嵌入維基圖片（預設 true；false 改用屬性色塊）"},
-				"png":   map[string]any{"type": "boolean", "description": "同時輸出 PNG（需本機有 rsvg-convert／Inkscape 或 Chrome／Edge／Firefox）"},
+				"png":   map[string]any{"type": "boolean", "description": "是否輸出 PNG 並優先附上（預設 true；false 只附 SVG）"},
 			}, "kind", "key"),
 			ContextHandler: func(ctx context.Context, args map[string]any) (any, error) {
 				kind := argStr(args, "kind")
@@ -260,7 +261,10 @@ func mcpTools(api *toolapi.API) []mcp.Tool {
 				if v, ok := args["image"].(bool); ok {
 					withImage = v
 				}
-				png, _ := args["png"].(bool)
+				png := true // MCP 預設出 PNG：聊天等 client 顯示與下載都比 SVG 方便
+				if v, ok := args["png"].(bool); ok {
+					png = v
+				}
 				select {
 				case renderImageSem <- struct{}{}:
 					defer func() { <-renderImageSem }()
@@ -274,21 +278,23 @@ func mcpTools(api *toolapi.API) []mcp.Tool {
 				if err != nil {
 					return nil, err
 				}
-				// 圖檔本體以 MCP image content 一併回傳：支援的 client（go-agent／
-				// 聊天）可直接顯示圖卡；讀不到或超過上限時在結果標明原因。
+				// 圖檔本體以 MCP image content 一併回傳：PNG 優先（聊天等 client 顯示與
+				// 下載都方便）；PNG 不存在、讀取失敗或超過上限時才退回 SVG。
 				var images []mcp.ImageContent
-				if data, rerr := os.ReadFile(res.File); rerr != nil {
-					res.ImageError = "讀取 SVG 失敗：" + rerr.Error()
-				} else if len(data) > mcp.MaxToolImageBytes {
-					res.ImageError = fmt.Sprintf("SVG 超過 %d MiB，未隨結果附上", mcp.MaxToolImageBytes>>20)
-				} else {
-					images = append(images, mcp.ImageContent{MIMEType: "image/svg+xml", Data: data})
-				}
 				if res.PNGFile != "" {
 					if pngData, perr := os.ReadFile(res.PNGFile); perr == nil && len(pngData) <= mcp.MaxToolImageBytes {
 						images = append(images, mcp.ImageContent{MIMEType: "image/png", Data: pngData})
 					} else if perr != nil && res.PNGError == "" {
 						res.PNGError = "讀取 PNG 失敗：" + perr.Error()
+					}
+				}
+				if len(images) == 0 {
+					if data, rerr := os.ReadFile(res.File); rerr != nil {
+						res.ImageError = "讀取 SVG 失敗：" + rerr.Error()
+					} else if len(data) > mcp.MaxToolImageBytes {
+						res.ImageError = fmt.Sprintf("SVG 超過 %d MiB，未隨結果附上", mcp.MaxToolImageBytes>>20)
+					} else {
+						images = append(images, mcp.ImageContent{MIMEType: "image/svg+xml", Data: data})
 					}
 				}
 				if len(images) == 0 {

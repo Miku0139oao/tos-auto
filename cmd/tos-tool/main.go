@@ -126,9 +126,10 @@ func usage() {
   extreme rank           極限通關排行（--stage 名稱|編號、--global、--card 編號、--limit N）
   forum crawl            爬取巴哈神魔板文章（--keywords、--latest-pages、--max-pages、--max-threads、--refresh）
   forum search <關鍵字>  檢索社群文章：術語、技巧、玩法、隊伍類型（--type 攻略|心得|密技…、--limit N）
-  forum thread <識別碼>  單篇討論串全文（編號|網址|標題關鍵字；--max-chars N）
+  forum thread <識別碼>  單篇討論串（第一樓＋已收錄回文；編號|網址|標題關鍵字；--max-chars N、--fetch 即時抓取含全部回文）
   forum list             已收錄文章清單（--type、--limit N）
-  forum stats            社群語料統計（篇數、字數、類型分布、最近爬取）
+  forum stats            社群語料統計（篇數、字數、回文數、類型分布、最近爬取）
+  forum backfill         補抓已收錄討論串的回文（--filter 彙整、--limit N、--max-pages N）
   forum seed-terms       匯入社群術語表 JSON（--file path）
   forum export           匯出語料 Markdown 批次（--out DIR、--batch N、--max-chars N）
   term [關鍵字]          查詢社群術語表（--category、--limit N）

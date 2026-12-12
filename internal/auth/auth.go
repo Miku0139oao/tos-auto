@@ -40,15 +40,16 @@ var (
 
 // User 是一個帳號。
 type User struct {
-	ID           int64  `json:"id"`
-	Username     string `json:"username"`
-	Email        string `json:"email"`
-	PasswordHash string `json:"-"`
-	DiscordID    string `json:"discord_id,omitempty"`
-	Role         string `json:"role"`
-	Status       string `json:"status"`
-	CreatedAt    string `json:"created_at"`
-	UpdatedAt    string `json:"updated_at"`
+	ID            int64  `json:"id"`
+	Username      string `json:"username"`
+	Email         string `json:"email"`
+	PasswordHash  string `json:"-"`
+	DiscordID     string `json:"discord_id,omitempty"`
+	DiscordAvatar string `json:"discord_avatar,omitempty"`
+	Role          string `json:"role"`
+	Status        string `json:"status"`
+	CreatedAt     string `json:"created_at"`
+	UpdatedAt     string `json:"updated_at"`
 }
 
 // TokenInfo 是 API token 的列表資訊（不含雜湊與明碼）。
@@ -73,11 +74,13 @@ func New(d *db.DB) *Manager { return &Manager{d: d} }
 // stamp 回傳 UTC RFC3339 時戳（與 users/api_tokens/sessions 等表的字串格式一致）。
 func stamp() string { return time.Now().UTC().Format(time.RFC3339) }
 
-const userCols = `id, username, email, COALESCE(password_hash, ''), COALESCE(discord_id, ''), role, status, created_at, updated_at`
+const userCols = `id, username, email, COALESCE(password_hash, ''), COALESCE(discord_id, ''),
+	COALESCE(discord_avatar, ''), role, status, created_at, updated_at`
 
 func scanUser(row interface{ Scan(...any) error }) (User, error) {
 	var u User
-	err := row.Scan(&u.ID, &u.Username, &u.Email, &u.PasswordHash, &u.DiscordID, &u.Role, &u.Status, &u.CreatedAt, &u.UpdatedAt)
+	err := row.Scan(&u.ID, &u.Username, &u.Email, &u.PasswordHash, &u.DiscordID, &u.DiscordAvatar,
+		&u.Role, &u.Status, &u.CreatedAt, &u.UpdatedAt)
 	if err == sql.ErrNoRows {
 		return User{}, ErrNotFound
 	}
@@ -256,6 +259,20 @@ func (m *Manager) SetRole(userID int64, role string) error {
 func (m *Manager) SetDiscordID(userID int64, discordID string) error {
 	res, err := m.d.SQL().Exec(`UPDATE users SET discord_id = NULLIF(?, ''), updated_at = ? WHERE id = ?`,
 		strings.TrimSpace(discordID), stamp(), userID)
+	if err != nil {
+		return err
+	}
+	if rows, _ := res.RowsAffected(); rows == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// SetDiscordAvatar 更新 Discord 頭像 hash（空字串＝沿用字母頭像）。
+// 每次 Discord 登入／綁定都會覆寫，使用者換頭像後下一次登入即生效。
+func (m *Manager) SetDiscordAvatar(userID int64, avatar string) error {
+	res, err := m.d.SQL().Exec(`UPDATE users SET discord_avatar = ?, updated_at = ? WHERE id = ?`,
+		strings.TrimSpace(avatar), stamp(), userID)
 	if err != nil {
 		return err
 	}

@@ -202,3 +202,21 @@ func (u *Usage) TodayCount(userID int64) int64 {
 	}
 	return n
 }
+
+// ResetToday 是管理員「重置今日用量」的唯一入口：先 Flush 讓佇列中已計數的
+// BumpUsageDaily 落盤（否則 DELETE 之後才寫回，重置會被還原、was 也少報），
+// 再在鎖內刪除 DB 當日列並清掉記憶體計數——配額強制只讀記憶體，少了這一步
+// 被擋下的使用者重置後仍會 429。下一次 Allow/TodayCount 會從 DB（0）重新種入。
+// 回傳重置前落盤的呼叫數（稽核用）。
+func (u *Usage) ResetToday(userID int64) (int64, error) {
+	u.Flush()
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.ensureDayLocked()
+	was, err := u.db.ResetUsageToday(userID, u.day)
+	if err != nil {
+		return 0, err
+	}
+	delete(u.users, userID)
+	return was, nil
+}

@@ -1,4 +1,4 @@
-// Command tos-seed 以 v19 schema 建立（或沿用）目標資料庫，並從舊版資料庫
+// Command tos-seed 以 v22 schema 建立（或沿用）目標資料庫，並從舊版資料庫
 // 複製遊戲與論壇內容。
 //
 // 安全邊界（與 integration-spec 的「種子純度」一致）：
@@ -19,6 +19,11 @@
 //
 //	tos-seed --from data/tos.db --to /srv/tos-ai/tos.db
 //	tos-seed --from data/tos.db --to /srv/tos-ai/tos.db --json
+//	tos-seed --from data/tos.db --to /srv/tos-ai/tos.db --skip-forum
+//
+// --skip-forum 用於「目標資料庫的論壇內容較新」的部署（例如遠端持續爬取、本機種子
+// 較舊）：不複製 forum_threads／community_terms，fts 只替換非 forum 文件（以新
+// rowid 重插並重建 fts_rowids 對應），目標的論壇文章、回文與其 FTS 文件原樣保留。
 //
 // 每張表一個短交易（DELETE＋INSERT…SELECT），可重複執行（idempotent）。
 // 執行前請先停止 tos-ai serve／tos-tool cron（serve 期間換表會讓查詢看到
@@ -85,8 +90,16 @@ type Summary struct {
 	TotalMs   int64         `json:"total_ms"`
 }
 
-// seed 執行複製。from 以唯讀開啟；to 由 db.Open 建立 v19 schema（WAL）。
-func seed(ctx context.Context, from, to string) (Summary, error) {
+// skipForumTables 是 --skip-forum 時不複製的表：目標的論壇內容較新時保留目標。
+var skipForumTables = map[string]bool{
+	"forum_threads":   true,
+	"community_terms": true,
+}
+
+// seed 執行複製。from 以唯讀開啟；to 由 db.Open 建立 v22 schema（WAL）。
+// skipForum 為 true 時保留目標的論壇內容（forum_threads／community_terms／
+// forum 的 FTS 文件與 rowid 對應），只替換非 forum 的 FTS 文件。
+func seed(ctx context.Context, from, to string, skipForum bool) (Summary, error) {
 	var sum Summary
 	sum.From, sum.To = from, to
 
@@ -125,12 +138,15 @@ func seed(ctx context.Context, from, to string) (Summary, error) {
 	if fromVer == "" {
 		return sum, fmt.Errorf("來源資料庫缺少 meta.schema_version，看起來不是 tos-auto 資料庫")
 	}
-	if v, err := strconv.Atoi(fromVer); err != nil || v > 19 {
-		return sum, fmt.Errorf("來源 schema_version=%q 無法解析或比此工具支援的 19 新", fromVer)
+	if v, err := strconv.Atoi(fromVer); err != nil || v > 22 {
+		return sum, fmt.Errorf("來源 schema_version=%q 無法解析或比此工具支援的 22 新", fromVer)
 	}
 
 	// 確認來源具備全部待複製的表。
 	for _, table := range copyTables {
+		if skipForum && (skipForumTables[table] || table == "fts_rowids") {
+			continue
+		}
 		var n int
 		if err := old.SQL().QueryRowContext(ctx,
 			`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?`, table).Scan(&n); err != nil {
@@ -141,7 +157,7 @@ func seed(ctx context.Context, from, to string) (Summary, error) {
 		}
 	}
 
-	// 目標：db.Open 會套用 v19 schema 並寫入 schema_version=19。
+	// 目標：db.Open 會套用 v22 schema 並寫入 schema_version=22。
 	target, err := db.Open(toAbs)
 	if err != nil {
 		return sum, fmt.Errorf("開啟目標資料庫: %w", err)
@@ -187,6 +203,11 @@ func seed(ctx context.Context, from, to string) (Summary, error) {
 	}
 	plans := make([]tablePlan, 0, len(copyTables))
 	for _, table := range copyTables {
+		// --skip-forum：論壇表與整張 fts／fts_rowids 不走一般整表複製，
+		// fts 由 copyFTSWithoutForum 只換非 forum 文件。
+		if skipForum && (skipForumTables[table] || table == "fts" || table == "fts_rowids") {
+			continue
+		}
 		cols, err := copyColumns(ctx, conn, table)
 		if err != nil {
 			return sum, err
@@ -220,8 +241,45 @@ func seed(ctx context.Context, from, to string) (Summary, error) {
 		sum.Tables = append(sum.Tables, res)
 		sum.TotalRows += rows
 	}
+	if skipForum {
+		ftsStart := time.Now()
+		if err := copyFTSWithoutForum(ctx, conn); err != nil {
+			return sum, err
+		}
+		var rows int64
+		if err := conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM main.fts WHERE kind != 'forum'`).Scan(&rows); err != nil {
+			return sum, fmt.Errorf("統計 fts: %w", err)
+		}
+		sum.Tables = append(sum.Tables, TableResult{Name: "fts", Rows: rows, Ms: time.Since(ftsStart).Milliseconds()})
+		sum.TotalRows += rows
+	}
 	sum.TotalMs = time.Since(start).Milliseconds()
 	return sum, nil
+}
+
+// copyFTSWithoutForum 以來源的非 forum 文件替換目標的對應文件（目標的 forum
+// 文件與其 rowid 對應原樣保留）。插入時不帶 rowid，由 FTS5 重新配號，避免與
+// 目標既有 forum 文件的 rowid 衝突；fts_rowids 由新寫入的列重建。
+func copyFTSWithoutForum(ctx context.Context, conn *sql.Conn) error {
+	stmts := []string{
+		`BEGIN IMMEDIATE`,
+		`DELETE FROM main.fts WHERE kind != 'forum'`,
+		`DELETE FROM main.fts_rowids WHERE kind != 'forum'`,
+		`INSERT INTO main.fts(kind, ref_id, ref_key, name, tokens)
+			SELECT kind, ref_id, ref_key, name, tokens FROM old.fts WHERE kind != 'forum'`,
+		`INSERT INTO main.fts_rowids(kind, ref_id, fts_rowid)
+			SELECT kind, ref_id, rowid FROM main.fts WHERE kind != 'forum'`,
+		`COMMIT`,
+	}
+	for _, stmt := range stmts {
+		if _, err := conn.ExecContext(ctx, stmt); err != nil {
+			if !strings.HasPrefix(stmt, `BEGIN`) {
+				_, _ = conn.ExecContext(context.Background(), `ROLLBACK`)
+			}
+			return fmt.Errorf("複製 fts（非 forum）: %w", err)
+		}
+	}
+	return nil
 }
 
 // copyColumns 回傳要複製的欄位；fts 需含 rowid，其餘取目標表全部欄位。
@@ -295,9 +353,10 @@ func copyTable(ctx context.Context, conn *sql.Conn, table string, cols []string)
 
 func main() {
 	var (
-		from    = flag.String("from", "data/tos.db", "來源（舊版）資料庫路徑")
-		to      = flag.String("to", "", "目標（v19）資料庫路徑，必填")
-		jsonOut = flag.Bool("json", false, "以 JSON 輸出結果摘要")
+		from      = flag.String("from", "data/tos.db", "來源（舊版）資料庫路徑")
+		to        = flag.String("to", "", "目標（v22）資料庫路徑，必填")
+		skipForum = flag.Bool("skip-forum", false, "不複製論壇內容（保留目標的 forum_threads／community_terms 與 forum 的 FTS 文件）")
+		jsonOut   = flag.Bool("json", false, "以 JSON 輸出結果摘要")
 	)
 	flag.Parse()
 
@@ -306,7 +365,7 @@ func main() {
 		os.Exit(2)
 	}
 
-	sum, err := seed(context.Background(), *from, *to)
+	sum, err := seed(context.Background(), *from, *to, *skipForum)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "seed 失敗:", err)
 		os.Exit(1)
