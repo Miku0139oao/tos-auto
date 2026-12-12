@@ -101,6 +101,10 @@
   let turnEpoch = 0;
   // 使用者是否按了「停止產生」；watchdog 中止不算，recovery 要能分辨。
   let stopRequested = false;
+  // 進度顯示：每秒更新時鐘（只驅動計時文字，不含思維內容）。
+  let nowTick = $state(Date.now());
+  let clockTimer: ReturnType<typeof setInterval> | undefined;
+  let clockEpoch = 0;
   let online = $state(true);
   let isComposing = $state(false);
   let copiedMessageId: number | null = $state(null);
@@ -180,6 +184,7 @@
     return () => {
       abortController?.abort();
       detailAbortController?.abort();
+      clearInterval(clockTimer);
       clearTimeout(copyTimer);
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);
@@ -198,6 +203,17 @@
   function pushMessage(msg: ChatMessage): ChatMessage {
     messages.push(msg);
     return messages[messages.length - 1];
+  }
+
+  // pushProgress 只記錄隱私安全的狀態標籤（伺服器 status 事件＋用戶端里程碑），
+  // 不含思維內容或工具參數；相鄰重複標籤會去重。
+  function pushProgress(answer: ChatMessage, text: string) {
+    const label = text.trim();
+    if (!label) return;
+    const log = answer.progress ?? (answer.progress = []);
+    if (log.length && log[log.length - 1].text === label) return;
+    log.push({ text: label, at: Date.now() });
+    if (log.length > 20) log.splice(0, log.length - 20);
   }
 
   function rememberConversation(id: string) {
@@ -745,6 +761,15 @@
         retryImages: outgoingImages.length ? outgoingImages : undefined
       });
     }
+    const startedAt = Date.now();
+    answer.startedAt = startedAt;
+    answer.progress = [{ text: '已送出提問', at: startedAt }];
+    nowTick = startedAt;
+    const clockToken = ++clockEpoch;
+    clearInterval(clockTimer);
+    clockTimer = setInterval(() => {
+      if (clockEpoch === clockToken) nowTick = Date.now();
+    }, 1000);
     streamingMessageId = answer.id;
     scrollToBottom('smooth', true);
 
@@ -784,8 +809,10 @@
       }
       if (idle >= warn && !warned) {
         warned = true;
-        answer.status =
+        const warning =
           phase === 'request' ? '網路較慢，仍在等待伺服器接收…' : '網路不穩，仍在等待伺服器回應…';
+        answer.status = warning;
+        pushProgress(answer, warning);
       }
     }, 1000);
 
@@ -811,6 +838,7 @@
         });
         phase = 'stream';
         lastActivity = Date.now();
+        pushProgress(answer, '伺服器已接收提問');
 
         const contentType = res.headers.get('content-type') || '';
         if (contentType.includes('text/event-stream') && res.body) {
@@ -841,6 +869,7 @@
           } else {
             answer.stopped = true;
             if (!answer.text.trim()) answer.text = '（已停止產生）';
+            pushProgress(answer, '已停止產生');
           }
         } else {
           networkFailure = '網路連線異常，請確認網路狀態後重試。';
@@ -851,6 +880,7 @@
         // 避免整段重跑（也省下重複的工具查詢與配額）。
         clearInterval(watchdog); // 別讓 watchdog 覆寫 recovery 狀態或重複 abort
         answer.status = '連線中斷，正在向伺服器確認是否已完成回覆…';
+        pushProgress(answer, '連線中斷，確認回覆是否完成…');
         // watchdog 中止的是 /api/ask 的 controller；recovery 若沿用會一進場
         // 就是 aborted。改用新 controller，停止鈕仍能取消它。
         const recoveryController = new AbortController();
@@ -866,16 +896,23 @@
         if (recovered) {
           answer.recovered = true;
           answer.retryImages = undefined;
+          pushProgress(answer, '已取回伺服器回覆');
         } else if (stopRequested) {
           // 使用者在 recovery 期間按了停止：不要改跳錯誤卡。
           answer.stopped = true;
           if (!answer.text.trim()) answer.text = '（已停止產生）';
+          pushProgress(answer, '已停止產生');
         } else {
           answer.error = networkFailure;
         }
       }
     } finally {
       clearInterval(watchdog);
+      // 舊回合的 finally 不能清掉新回合剛啟動的計時器。
+      if (clockEpoch === clockToken) {
+        clearInterval(clockTimer);
+        clockTimer = undefined;
+      }
       answer.status = undefined;
       // 只有還擁有共享串流狀態時才重設：recovery 期間使用者可能已切換
       // 對話或開始新回合，舊回合不能把新回合的 sending／停止鈕清掉。
@@ -1048,6 +1085,7 @@
 
   function handleEvent(event: string, data: Record<string, unknown>, answer: ChatMessage): boolean {
     if (event === 'delta' && typeof data.t === 'string') {
+      if (!answer.text.trim()) pushProgress(answer, '開始產生回覆');
       answer.status = undefined;
       answer.text += data.t;
       scrollToBottom();
@@ -1055,6 +1093,7 @@
     }
     if (event === 'status' && typeof data.t === 'string') {
       answer.status = data.t;
+      pushProgress(answer, data.t);
       scrollToBottom();
       return false;
     }
@@ -1077,6 +1116,7 @@
       return true;
     }
     if (event === 'error') {
+      pushProgress(answer, '伺服器回報錯誤');
       answer.error = describeError(
         typeof data.code === 'string' ? data.code : '',
         typeof data.message === 'string' ? data.message : '',
@@ -1090,6 +1130,7 @@
 
   function applyDone(answer: ChatMessage, done: AskDone) {
     answer.status = undefined;
+    pushProgress(answer, '回覆完成');
     const prev = answer.text.trim();
     const nextReply = (done.reply || '').trim();
     if (prev && nextReply && prev !== nextReply) {
@@ -1958,6 +1999,12 @@
                     .filter(Boolean)
                     .join('\n\n')}
                   {@const hasProcess = Boolean(combinedProcess)}
+                  {@const progressSteps = message.progress ?? []}
+                  {@const hasProgress = progressSteps.length > 0}
+                  {@const elapsedSecs =
+                    isStreamingTurn && message.startedAt
+                      ? Math.max(0, Math.floor((nowTick - message.startedAt) / 1000))
+                      : 0}
                   {@const showPartialPill =
                     parts.hasPartial && !isStreamingTurn && !parts.answerText.includes('[partial]')}
                   {@const processStepCount =
@@ -1981,6 +2028,12 @@
                         {#if isStreamingTurn}
                           <span class="inline-flex items-center gap-1 rounded-full border border-primary/25 bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-[var(--primary-text)]">
                             推演中
+                          </span>
+                          <span
+                            class="inline-flex items-center rounded-full border border-border bg-background/70 px-2 py-0.5 text-[11px] tabular-nums text-muted-foreground"
+                            title={`已等待 ${elapsedSecs} 秒`}
+                          >
+                            {elapsedSecs}s
                           </span>
                         {/if}
 
@@ -2049,7 +2102,7 @@
                     {/if}
 
                     <!-- Layered Thinking / Process Drawer (Expanded while streaming, auto-collapsed after done) -->
-                    {#if hasProcess}
+                    {#if hasProcess || isStreamingTurn}
                       <details
                         class="group/think w-full rounded-xl border border-border/80 bg-muted/35 dark:bg-zinc-900/55"
                         open={isStreamingTurn}
@@ -2060,11 +2113,15 @@
                           <span class="flex min-w-0 items-center gap-2">
                             <ListChecks class="size-4 shrink-0 text-[var(--primary-text)]" />
                             <span class="truncate">
-                              {isStreamingTurn ? '即時查證與思考過程' : '查證與過程紀錄'}
+                              {isStreamingTurn
+                                ? hasProcess
+                                  ? '即時查證與思考過程'
+                                  : '即時進度'
+                                : '查證與過程紀錄'}
                             </span>
-                            {#if processStepCount > 0}
+                            {#if processStepCount + progressSteps.length > 0}
                               <span class="rounded-full border border-border bg-background/70 px-2 py-0.5 text-[11px] tabular-nums text-muted-foreground">
-                                {processStepCount} 項
+                                {processStepCount + progressSteps.length} 項
                               </span>
                             {/if}
                             {#if parts.hasPartial && !parts.answerText.includes('[partial]')}
@@ -2076,7 +2133,50 @@
                           <ChevronDown class="size-4 shrink-0 text-muted-foreground transition-transform duration-200 group-open/think:rotate-180" />
                         </summary>
                         <div class="border-t border-border/70 px-3.5 py-3">
-                          <ChatMarkdown text={combinedProcess} processMode={true} />
+                          {#if hasProgress}
+                            <div class={hasProcess ? 'mb-3' : ''}>
+                              <p class="mb-2 text-[11px] text-muted-foreground">
+                                進度（僅顯示狀態標籤，不含思考內容）
+                              </p>
+                              <ol class="space-y-1.5">
+                                {#each progressSteps as step, stepIdx (stepIdx)}
+                                  {@const stepSecs = message.startedAt
+                                    ? Math.max(0, Math.round((step.at - message.startedAt) / 1000))
+                                    : 0}
+                                  {@const stepActive =
+                                    isStreamingTurn && stepIdx === progressSteps.length - 1}
+                                  <li class="flex items-start gap-2 text-xs leading-relaxed">
+                                    {#if stepActive}
+                                      <LoaderCircle
+                                        class="mt-0.5 size-3 shrink-0 text-[var(--primary-text)] motion-safe:animate-spin"
+                                        aria-hidden="true"
+                                      />
+                                    {:else}
+                                      <Check
+                                        class="mt-0.5 size-3 shrink-0 text-emerald-500"
+                                        aria-hidden="true"
+                                      />
+                                    {/if}
+                                    <span
+                                      class="min-w-0 flex-1 break-words {stepActive
+                                        ? 'text-foreground'
+                                        : 'text-muted-foreground'}"
+                                    >
+                                      {step.text}
+                                    </span>
+                                    <span
+                                      class="shrink-0 text-[11px] tabular-nums text-muted-foreground"
+                                    >
+                                      +{stepSecs}s
+                                    </span>
+                                  </li>
+                                {/each}
+                              </ol>
+                            </div>
+                          {/if}
+                          {#if hasProcess}
+                            <ChatMarkdown text={combinedProcess} processMode={true} />
+                          {/if}
                         </div>
                       </details>
                     {/if}

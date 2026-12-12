@@ -36,6 +36,13 @@ export interface Attachment {
   preview: string;
 }
 
+/** 隱私安全的進度標籤：只存狀態文字與時間，不含思維或工具參數。 */
+export interface ChatProgressStep {
+  text: string;
+  /** Client-side timestamp in ms. */
+  at: number;
+}
+
 export interface ChatMessage {
   id: number;
   role: 'user' | 'assistant';
@@ -51,6 +58,10 @@ export interface ChatMessage {
   streamTrace?: string;
   /** 串流中斷後，已從伺服器歷史取回完整回覆。 */
   recovered?: boolean;
+  /** Client timestamp when this turn started (ms). */
+  startedAt?: number;
+  /** Privacy-safe progress timeline (labels only) shown while the turn runs. */
+  progress?: ChatProgressStep[];
   /** Original prompt text for one-click retry on error or aborted turns. */
   prompt?: string;
   /** Original outgoing images for retry when a request with attachments fails. */
