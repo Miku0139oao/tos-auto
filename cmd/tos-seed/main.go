@@ -143,12 +143,22 @@ func seed(ctx context.Context, from, to string, skipForum bool) (Summary, error)
 	if fromVer == "" {
 		return sum, fmt.Errorf("來源資料庫缺少 meta.schema_version，看起來不是 tos-auto 資料庫")
 	}
-	if v, err := strconv.Atoi(fromVer); err != nil || v > 22 {
+	fromVerNum, err := strconv.Atoi(fromVer)
+	if err != nil || fromVerNum > 22 {
 		return sum, fmt.Errorf("來源 schema_version=%q 無法解析或比此工具支援的 22 新", fromVer)
+	}
+	// forum_replies 是 v22 才新增的表：較舊的來源（例如 v10 純淨種子）
+	// 沒有它，非 --skip-forum 模式也視為可選，不阻擋既有部署流程。
+	tables := make([]string, 0, len(copyTables))
+	for _, table := range copyTables {
+		if table == "forum_replies" && fromVerNum < 22 {
+			continue
+		}
+		tables = append(tables, table)
 	}
 
 	// 確認來源具備全部待複製的表。
-	for _, table := range copyTables {
+	for _, table := range tables {
 		if skipForum && (skipForumTables[table] || table == "fts_rowids") {
 			continue
 		}
@@ -206,8 +216,8 @@ func seed(ctx context.Context, from, to string, skipForum bool) (Summary, error)
 		table string
 		cols  []string
 	}
-	plans := make([]tablePlan, 0, len(copyTables))
-	for _, table := range copyTables {
+	plans := make([]tablePlan, 0, len(tables))
+	for _, table := range tables {
 		// --skip-forum：論壇表與整張 fts／fts_rowids 不走一般整表複製，
 		// fts 由 copyFTSWithoutForum 只換非 forum 文件。
 		if skipForum && (skipForumTables[table] || table == "fts" || table == "fts_rowids") {

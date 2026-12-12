@@ -2,6 +2,7 @@
 package toolapi
 
 import (
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"strconv"
@@ -80,6 +81,9 @@ func (a *API) ForumSearch(query, typ string, limit int) ([]ForumHitView, []Forum
 // 主結果已滿 limit 時為展開結果保留一小段名額（limit/4、最多 5 筆）：
 // 否則「主查詢命中很多文章、彙整串只在回文寫編號」時展開結果永遠被丟棄，
 // 深雪→11201 這類核心情境就看不到彙整串。
+// 主結果已含同一串但沒帶回文命中時（例如第一樓含查詢詞），改用展開結果的
+// 回文命中就地升級：查「通關 深雪」時主結果因標題命中而不帶 ReplyFloor，
+// 但展開 11201 的檢索命中同串第 48 樓，這正是使用者要看的紀錄。
 func (a *API) mergeExpandedHits(hits []db.ForumHit, expanded []ForumCardExpansion, typ string, limit int) []db.ForumHit {
 	reserve := limit / 4
 	if reserve > 5 {
@@ -88,9 +92,10 @@ func (a *API) mergeExpandedHits(hits []db.ForumHit, expanded []ForumCardExpansio
 	if reserve <= 0 {
 		return hits
 	}
-	seen := make(map[int64]bool, len(hits))
-	for _, h := range hits {
-		seen[h.ThreadID] = true
+	// index：主結果 → 在 hits 的位置；已加入的展開結果記 -1（只做去重）。
+	index := make(map[int64]int, len(hits))
+	for i, h := range hits {
+		index[h.ThreadID] = i
 	}
 	var extra []db.ForumHit
 	for _, ex := range expanded {
@@ -102,10 +107,13 @@ func (a *API) mergeExpandedHits(hits []db.ForumHit, expanded []ForumCardExpansio
 			continue
 		}
 		for _, h := range more {
-			if seen[h.ThreadID] {
+			if i, ok := index[h.ThreadID]; ok {
+				if i >= 0 && hits[i].ReplyFloor == 0 && h.ReplyFloor > 0 {
+					hits[i] = h
+				}
 				continue
 			}
-			seen[h.ThreadID] = true
+			index[h.ThreadID] = -1
 			extra = append(extra, h)
 			if len(extra) >= reserve {
 				break
@@ -167,6 +175,13 @@ var snARe = regexp.MustCompile(`snA=(\d+)`)
 // ForumThread 依編號、巴哈網址（snA=…）或標題關鍵字取一篇完整文章（第一樓＋已收錄回文）。
 // maxChars > 0 時內文截斷至該字數；maxReplyChars > 0 時回文總字數截斷至該值（附截斷提示）。
 func (a *API) ForumThread(ident string, maxChars, maxReplyChars int) (*db.ForumThread, error) {
+	return a.ForumThreadBounded(ident, maxChars, maxReplyChars, 0)
+}
+
+// ForumThreadBounded 同 ForumThread；maxBytes > 0 時再保證回傳值序列化後不超過
+// maxBytes：超過時從尾端減少回文並改寫提示。MCP 單次輸出上限為 64 KiB，
+// MCP 路徑應傳入略小於該上限的預算，避免 transport 在 hint 計算後才截斷陣列。
+func (a *API) ForumThreadBounded(ident string, maxChars, maxReplyChars, maxBytes int) (*db.ForumThread, error) {
 	ident = strings.TrimSpace(ident)
 	if ident == "" {
 		return nil, fmt.Errorf("請提供討論串編號、網址或標題關鍵字")
@@ -211,7 +226,56 @@ func (a *API) ForumThread(ident string, maxChars, maxReplyChars int) (*db.ForumT
 	}
 	th.Body = truncateRunes(th.Body, maxChars, "\n……（內文過長已截斷，完整內容見 url）")
 	a.attachForumReplies(th, maxReplyChars)
+	if maxBytes > 0 {
+		trimRepliesToBytes(th, maxBytes)
+	}
 	return th, nil
+}
+
+// trimRepliesToBytes 以實際 JSON 大小（含提示文字）從尾端修剪回文，
+// 直到序列化結果不超過 maxBytes；提示會如實反映最終回傳的筆數。
+// 以二分搜尋找最大可容納筆數，避免逐一嘗試的 O(n²) 序列化。
+func trimRepliesToBytes(th *db.ForumThread, maxBytes int) {
+	if raw, err := json.Marshal(th); err == nil && len(raw) <= maxBytes {
+		return
+	}
+	all := th.ReplyPosts
+	origHint := th.RepliesHint
+	set := func(k int) {
+		th.ReplyPosts = all[:k]
+		if k < len(all) {
+			th.RepliesHint = fmt.Sprintf("回文共 %d 則，已回傳前 %d 則（依樓層序；受 MCP 單次輸出上限，可縮小 max_chars／max_reply_chars）。", th.RepliesStored, k)
+		}
+	}
+	set(0)
+	if raw, err := json.Marshal(th); err != nil || len(raw) > maxBytes {
+		// 第一樓本身就超過預算（max_chars 設很大且全中文）：維持原提示，
+		// 交由 MCP 層的通用截斷處理並標記 truncated。
+		th.ReplyPosts = nil
+		if origHint != "" {
+			th.RepliesHint = origHint
+		}
+		return
+	}
+	lo, hi := 0, len(all)-1
+	for lo < hi {
+		mid := (lo + hi + 1) / 2
+		set(mid)
+		if raw, err := json.Marshal(th); err == nil && len(raw) <= maxBytes {
+			lo = mid
+		} else {
+			hi = mid - 1
+		}
+	}
+	// 提示文字長度會隨筆數位數微變，二分結果再往回收斂一次。
+	for lo > 0 {
+		set(lo)
+		if raw, err := json.Marshal(th); err == nil && len(raw) <= maxBytes {
+			break
+		}
+		lo--
+	}
+	set(lo)
 }
 
 // attachForumReplies 附上已收錄的回文（依樓層）；總字數超過 maxReplyChars 時截斷。

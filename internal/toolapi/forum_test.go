@@ -1,6 +1,7 @@
 package toolapi
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -219,6 +220,80 @@ func TestForumSearchReservesSlotsForExpansion(t *testing.T) {
 	}
 	if len(hits) != 4 {
 		t.Fatalf("hits = %d，預期 4（limit）", len(hits))
+	}
+}
+
+// 主結果因第一樓命中而不帶回文時，展開結果要就地補上回文命中（不重複、不佔名額）。
+func TestForumSearchUpgradesReplyMatchOnExistingHit(t *testing.T) {
+	a := testAPI(t)
+	if _, err := a.DB.SQL().Exec(`INSERT INTO cards(id, name) VALUES(11201, '司波深雪')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.DB.UpsertForumThread(&db.ForumThread{
+		ThreadID: 704, Title: "【討論】十二月挑戰 通關隊長彙整", Type: "討論",
+		Body: "彙整串收錄規則：所有通關記錄一律 0 石論。",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.DB.UpsertForumReplies(704, []db.ForumReply{{Floor: 48, Body: "11201/54/1 排行"}}, true); err != nil {
+		t.Fatal(err)
+	}
+	hits, expanded, err := a.ForumSearch("通關 深雪", "", 5)
+	if err != nil {
+		t.Fatalf("ForumSearch: %v", err)
+	}
+	if len(expanded) != 1 || expanded[0].ID != 11201 {
+		t.Fatalf("expanded = %+v", expanded)
+	}
+	if len(hits) != 1 || hits[0].ThreadID != 704 {
+		t.Fatalf("hits = %+v", hits)
+	}
+	if hits[0].ReplyFloor != 48 || !strings.Contains(hits[0].ReplySnippet, "11201") {
+		t.Fatalf("既有主結果未升級回文命中：%+v", hits[0])
+	}
+}
+
+// MCP 路徑的 byte 預算：序列化後不得超過預算，且 hint 要如實反映實際回傳筆數。
+func TestForumThreadBoundedTrimsReplies(t *testing.T) {
+	a := testAPI(t)
+	if err := a.DB.UpsertForumThread(&db.ForumThread{
+		ThreadID: 705, Title: "【討論】超大彙整串", Type: "討論", Replies: 300,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	replies := make([]db.ForumReply, 0, 300)
+	for i := 2; i <= 301; i++ {
+		replies = append(replies, db.ForumReply{Floor: i, Body: strings.Repeat("通關紀錄", 20)})
+	}
+	if _, err := a.DB.UpsertForumReplies(705, replies, true); err != nil {
+		t.Fatal(err)
+	}
+	const budget = 32 * 1024
+	th, err := a.ForumThreadBounded("705", 0, 60000, budget)
+	if err != nil {
+		t.Fatalf("ForumThreadBounded: %v", err)
+	}
+	raw, err := json.Marshal(th)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(raw) > budget {
+		t.Fatalf("序列化 %d bytes 超過預算 %d", len(raw), budget)
+	}
+	if len(th.ReplyPosts) == 0 || len(th.ReplyPosts) >= 300 {
+		t.Fatalf("應保留部分回文並修剪尾端：%d 則", len(th.ReplyPosts))
+	}
+	want := fmt.Sprintf("已回傳前 %d 則", len(th.ReplyPosts))
+	if !strings.Contains(th.RepliesHint, want) || !strings.Contains(th.RepliesHint, "MCP 單次輸出上限") {
+		t.Fatalf("提示未反映實際筆數（%s）：%q", want, th.RepliesHint)
+	}
+	// 未給 byte 預算時（CLI 路徑）不受影響。
+	th2, err := a.ForumThread("705", 0, 60000)
+	if err != nil {
+		t.Fatalf("ForumThread: %v", err)
+	}
+	if len(th2.ReplyPosts) != 300 {
+		t.Fatalf("CLI 路徑不應被 byte 預算修剪：%d 則", len(th2.ReplyPosts))
 	}
 }
 

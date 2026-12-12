@@ -24,6 +24,11 @@ var newForumClient = forum.NewClient
 // 實際請求速率加倍且互相搶寫入，違背巴哈的禮貌延遲。
 var forumRefreshMu sync.Mutex
 
+// mcpResultSoftBytes 是 tos_forum_get 的序列化預算：MCP 單次輸出上限 64 KiB，
+// 留 8 KiB 給 JSON 包絡；超過時先自行修剪回文並更新 replies_hint，
+// 避免 transport 在 hint 計算後才把陣列砍到 50 筆（見 toolapi.ForumThreadBounded）。
+const mcpResultSoftBytes = 56 * 1024
+
 // forumMCPTools 回傳巴哈社群知識相關的 MCP 工具。
 func forumMCPTools(api *toolapi.API) []mcp.Tool {
 	return []mcp.Tool{
@@ -54,7 +59,7 @@ func forumMCPTools(api *toolapi.API) []mcp.Tool {
 			InputSchema: obj(map[string]any{
 				"thread":          strProp("討論串編號、巴哈網址或標題關鍵字"),
 				"max_chars":       intProp("第一樓最多回傳幾個字（預設 6000，上限 20000）"),
-				"max_reply_chars": intProp("回文總字數上限（預設 20000，上限 60000；回文最多回傳 1000 則）"),
+				"max_reply_chars": intProp("回文總字數上限（預設 20000，上限 60000；回文最多回傳 1000 則；MCP 單次輸出 64KiB，超過時自動減少並在 replies_hint 說明）"),
 			}, "thread"),
 			Handler: func(args map[string]any) (any, error) {
 				return mcpForumGet(api, args)
@@ -137,7 +142,7 @@ func mcpForumGet(api *toolapi.API, args map[string]any) (any, error) {
 	if ident == "" {
 		return nil, fmt.Errorf("請提供討論串編號、網址或標題關鍵字")
 	}
-	th, err := api.ForumThread(ident, argInt(args, "max_chars", 6000), argInt(args, "max_reply_chars", 20000))
+	th, err := api.ForumThreadBounded(ident, argInt(args, "max_chars", 6000), argInt(args, "max_reply_chars", 20000), mcpResultSoftBytes)
 	if err != nil {
 		return nil, err
 	}

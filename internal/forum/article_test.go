@@ -62,6 +62,22 @@ func TestParseArticle(t *testing.T) {
 	}
 }
 
+// 手機版實際版面的 GP 在文章之後的互動區：不能只找 header（第一篇之前）。
+func TestParseArticleGPAfterArticle(t *testing.T) {
+	page := `<html><head><title>【討論】測試 - 巴哈姆特</title></head><body>
+<div class="cbox_man"><a href="home.php?owner=tester">作者</a><span>2026-12-01 10:00:00</span></div>
+<article class="cbox_txt" id="cf1">內文</article>
+<div class="toolbar"><span class="tool-num gp-count" id="gp_1">476</span></div>
+</body></html>`
+	a, err := ParseArticle(3, page)
+	if err != nil {
+		t.Fatalf("ParseArticle: %v", err)
+	}
+	if a.GP != 476 {
+		t.Fatalf("GP = %d，預期 476（互動區在文章之後）", a.GP)
+	}
+}
+
 func TestParseArticleRejectsEmpty(t *testing.T) {
 	if _, err := ParseArticle(1, "<html><body>沒有文章</body></html>"); err == nil {
 		t.Fatal("沒有標題與內文時應回錯誤")

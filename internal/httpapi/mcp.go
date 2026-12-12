@@ -25,8 +25,10 @@ import (
 )
 
 const (
-	mcpBodyLimit   = 1 << 20 // 1 MiB
-	mcpToolTimeout = 90 * time.Second
+	mcpBodyLimit = 1 << 20 // 1 MiB
+	// 請求層逾時是外層保險；實際上限由各工具的 Timeout 決定（serveToolsFor：
+	// 一般工具 90 秒，tos_forum_refresh／tos_extreme_refresh 10 分鐘）。
+	mcpToolTimeout = 10*time.Minute + 30*time.Second
 	sseIdlePing    = 15 * time.Second
 	sseFastPath    = 2 * time.Second
 )

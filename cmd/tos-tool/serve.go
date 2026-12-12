@@ -239,7 +239,14 @@ func serveToolsFor(api *toolapi.API, admin bool) []mcp.Tool {
 				}
 			}
 		}
-		tools[i].Timeout = 90 * time.Second
+		// 批次抓取（多頁列表、彙整串全頁回文）常超過 90 秒；與 handler 內部的
+		// 10 分鐘上限對齊，避免 transport 在批次中途取消（HTTP 層另留餘裕）。
+		timeout := 90 * time.Second
+		switch tools[i].Name {
+		case "tos_extreme_refresh", "tos_forum_refresh":
+			timeout = 10 * time.Minute
+		}
+		tools[i].Timeout = timeout
 	}
 	return mcp.FilterVisible(tools, admin)
 }

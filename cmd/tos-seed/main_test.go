@@ -136,6 +136,50 @@ func TestSeedCopiesContentOnly(t *testing.T) {
 	}
 }
 
+// TestSeedOldSourceWithoutForumReplies 驗證較舊來源（v21 之前，例如 v10 純淨種子）
+// 沒有 forum_replies 時，非 --skip-forum 模式仍可完成 seed（該表視為可選）。
+func TestSeedOldSourceWithoutForumReplies(t *testing.T) {
+	dir := t.TempDir()
+	src := filepath.Join(dir, "old21.db")
+	s, err := db.Open(src)
+	if err != nil {
+		t.Fatalf("建立來源資料庫: %v", err)
+	}
+	if _, err := s.SQL().Exec(`INSERT INTO cards(id, name) VALUES(1, '莫莉')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SQL().Exec(`DROP TABLE forum_replies`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SQL().Exec(`UPDATE meta SET value = '21' WHERE key = 'schema_version'`); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+
+	to := filepath.Join(dir, "to.db")
+	sum, err := seed(context.Background(), src, to, false)
+	if err != nil {
+		t.Fatalf("seed v21 來源: %v", err)
+	}
+	for _, tr := range sum.Tables {
+		if tr.Name == "forum_replies" {
+			t.Fatalf("v21 來源不應有 forum_replies 複製結果")
+		}
+	}
+	q, err := db.OpenQuery(to)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer q.Close()
+	var n int
+	if err := q.SQL().QueryRow(`SELECT COUNT(*) FROM forum_replies`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("forum_replies = %d, %v（want 0）", n, err)
+	}
+	if err := q.SQL().QueryRow(`SELECT COUNT(*) FROM cards`).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("cards = %d, %v（want 1）", n, err)
+	}
+}
+
 // TestSeedSameFileHardlink 驗證字串不同但實體相同的路徑（硬連結）
 // 也會被 os.SameFile 擋下。
 func TestSeedSameFileHardlink(t *testing.T) {

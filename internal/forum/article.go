@@ -99,7 +99,10 @@ func ParseArticle(id int64, page string) (*Article, error) {
 	if t := postedAtRe.FindString(header); t != "" {
 		a.PostedAt = t
 	}
-	if m := gpCountRe.FindStringSubmatch(header); len(m) > 1 {
+	// GP 位於第一篇 article 之後的互動按鈕區（不在 header 內）：對整頁取第一個
+	// gp-count。實測線上頁面（732325/697991/732368）第一個 gp-count 都是本文的 GP，
+	// 只找 header 會永遠解析成 0。
+	if m := gpCountRe.FindStringSubmatch(page); len(m) > 1 {
 		a.GP, _ = strconv.Atoi(m[1])
 	}
 	// 沒有第一樓區塊就不是文章頁（可能是轉址後的看板頁、刪文頁或維修頁）；
@@ -284,7 +287,6 @@ func dedupeReplies(replies []Reply) []Reply {
 	sort.Slice(out, func(i, j int) bool { return out[i].Floor < out[j].Floor })
 	return out
 }
-
 
 // htmlToText 把 HTML 內文轉為純文字：保留段落換行，圖片與影片以標記表示，
 // 連續圖片壓縮為一個標記（原圖數量計入 images）。
