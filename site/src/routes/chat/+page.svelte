@@ -77,6 +77,10 @@
   // 伺服器每 15 秒送一次 keepalive；25 秒沒有任何位元組視為本次連線停滯。
   const resumeIdleMs = 25_000;
   const persistedTurnMaxAgeMs = 9 * 60_000;
+  // 用戶端與伺服器時鐘的容忍偏差（會再以回應的 Date 標頭校正）：比對
+  // 歷史訊息時間戳時，只接受回合開始前後這個範圍內的訊息，避免把上一次
+  // 相同提問的舊訊息當成本回合的。
+  const recoveryClockSkewMs = 10_000;
   const runeElements = ['水', '火', '木', '光', '暗'] as const;
 
   let tab: 'chat' | 'tools' = $state('chat');
@@ -104,7 +108,8 @@
   // 圖片解碼完成前按 Enter 時，讓送出行為等待解碼，而不是漏掉圖片。
   let sendGate = false;
   // 每輪串流／每次切換對話遞增；舊回合的 finally 與 recovery 只在 epoch
-  // 未變時才能改寫共享狀態，避免蓋掉使用者已開始的新回合。
+  // 未變時才能改寫共享狀態，避免蓋掉使用者已開始的新回合。切換對話只在
+  // 真正成功時才遞增（失敗的導覽不能讓仍在串流的回合失去 recovery）。
   let turnEpoch = 0;
   // 使用者是否按了「停止產生」；watchdog 中止不算，recovery 要能分辨。
   let stopRequested = false;
@@ -131,17 +136,23 @@
     updatedAt: number;
     /** 原提問帶圖片：圖片不持久化，續接失敗時不能讓「重新送出」靜默丟圖。 */
     images?: boolean;
+    /** 回合開始前已知的對話 id：新對話回合用它認出「這次建立的那一筆」。 */
+    knownConvIds?: string[];
   }
   // 串流事件狀態：lastSeq 是最後收到的事件序號，同頁續傳時作為 after 參數。
   interface StreamState {
     lastSeq: number;
-    turnId: string | null;
     onSeq?: (seq: number) => void;
   }
   let persistedTurn: PersistedTurn | null = null;
   let persistSavedAt = 0;
   // 離線掛載時等待恢復連線的監聽器（onMount cleanup 要移除）。
   let resumeOnOnline: (() => void) | null = null;
+  // 標頭未到時按下停止：先等 /api/ask 回應帶回 turn id 再 cancel，
+  // 這段時間內沒有 id 可用；超過短暫寬限才直接中止連線。
+  let stopAbortTimer: ReturnType<typeof setTimeout> | undefined;
+  // 計時器屬於哪一輪（turnEpoch）：舊回合的 finally 不能清掉新回合的。
+  let stopAbortTimerEpoch = -1;
   let messagesViewport: HTMLDivElement | undefined = $state();
   let composerTextarea: HTMLTextAreaElement | undefined = $state();
   let fileInput: HTMLInputElement | undefined = $state();
@@ -184,6 +195,9 @@
   const hasComposerContent = $derived(Boolean(input.trim()) || attachments.length > 0);
 
   onMount(() => {
+    // 元件卸載後非同步流程必須停手：cleanup 只 abort 當下的 controller，
+    // 續接流程之後才建立的 controller 沒有東西會中止它。
+    let disposed = false;
     let restoredId = '';
     try {
       const saved = localStorage.getItem(convStorageKey);
@@ -212,38 +226,54 @@
     // 重新載入頁面時，進行中的回合還活在伺服器上（事件日誌保留到完成後
     // 10 分鐘）：等歷史載入後把串流接回去，而不是讓回覆憑空消失。
     const restoredTurn = readPersistedTurn();
+    // 先把紀錄放進記憶體：續接還沒開始前（例如歷史載入中）若使用者先送出
+    // 新訊息而被 busy 拒絕，位移／還原邏輯才看得到這筆仍在跑的回合。
+    if (restoredTurn) persistedTurn = restoredTurn;
     void (async () => {
       if (restoredId) {
-        const detailPromise = fetchConversationDetail(restoredId, { silentNotFound: true });
-        // detail 載入本身會遞增 turnEpoch；之後若又被遞增，代表使用者在
-        // 載入期間切換了對話或按了新對話，續接必須放棄。
-        const navEpoch = turnEpoch;
-        await detailPromise;
-        if (turnEpoch !== navEpoch) return;
+        await fetchConversationDetail(restoredId, { silentNotFound: true });
+        if (disposed) return;
+        // 使用者在歷史載入期間開始切換對話：等這次導覽有結果再續接，
+        // 否則續接會先啟動，導覽成功時反過來取消剛接回的回合。
+        const waitStart = Date.now();
+        while (!disposed && loadingConversationId && Date.now() - waitStart < 20_000) {
+          await new Promise((resolve) => setTimeout(resolve, 200));
+        }
+        if (disposed) return;
       }
-      if (!restoredTurn || sending) return;
+      if (disposed || !restoredTurn || sending) return;
       const resumeEpoch = turnEpoch;
       const tryResume = () => {
-        if (sending || turnEpoch !== resumeEpoch) return;
-        void resumePersistedTurn(restoredTurn);
+        if (disposed || sending || turnEpoch !== resumeEpoch) return;
+        // 續接前再確認紀錄還在（歷史載入期間可能因對話刪除、切換或被
+        // 新回合接手而改變）。導覽失敗時 conversationId 不變，續接照常；
+        // 導覽成功換到別的對話時，resumePersistedTurn 的守衛會跳過（保留
+        // 紀錄，遇 busy 或回到該對話時還能接回）。
+        const current = readPersistedTurn();
+        if (!current || current.turnId !== restoredTurn.turnId) return;
+        void resumePersistedTurn(current);
       };
       if (typeof navigator !== 'undefined' && !navigator.onLine) {
         // 離線：等連線恢復再續接，避免一整串注定失敗的嘗試。
         resumeOnOnline = () => {
           if (resumeOnOnline) window.removeEventListener('online', resumeOnOnline);
           resumeOnOnline = null;
+          if (disposed) return;
           tryResume();
         };
+        if (disposed) return;
         window.addEventListener('online', resumeOnOnline);
         return;
       }
       tryResume();
     })();
     return () => {
+      disposed = true;
       abortController?.abort();
       detailAbortController?.abort();
       if (resumeOnOnline) window.removeEventListener('online', resumeOnOnline);
       resumeOnOnline = null;
+      clearStopAbortTimer();
       clearInterval(clockTimer);
       clearTimeout(copyTimer);
       window.removeEventListener('online', onOnline);
@@ -303,7 +333,10 @@
         conversationId: typeof parsed.conversationId === 'string' ? parsed.conversationId : '',
         startedAt: Number.isFinite(parsed.startedAt) ? parsed.startedAt : Date.now(),
         updatedAt: parsed.updatedAt,
-        images: parsed.images === true ? true : undefined
+        images: parsed.images === true ? true : undefined,
+        knownConvIds: Array.isArray(parsed.knownConvIds)
+          ? parsed.knownConvIds.filter((v): v is string => typeof v === 'string' && Boolean(v))
+          : undefined
       };
     } catch {
       return null;
@@ -329,16 +362,26 @@
     }
   }
 
-  // 伺服器保存含圖提問時會附加「[attached image: 檔名]」；對位歷史前先剝掉，
+  // normalizePromptText 剝掉伺服器附加的圖片標記，對位歷史前先處理，
   // 否則含圖提問永遠比不中、續接時會重複插入使用者訊息。
   function normalizePromptText(text: string): string {
     return text.replace(/\n?\[attached image:[^\]]*\]/gi, '').trim();
   }
 
+  // serverClockSkew 以回應的 Date 標頭估算伺服器與本機的時鐘差
+  // （毫秒，伺服器較快為正）：歷史訊息的 created_at 是伺服器時間，
+  // 不能直接和用戶端的 Date.now() 相減。
+  function serverClockSkew(res: Response): number {
+    const serverNow = Date.parse(res.headers.get('date') || '');
+    return Number.isFinite(serverNow) ? serverNow - Date.now() : 0;
+  }
+
   // trackTurnSeq 記住最後事件序號，斷線或重新載入後從這裡續傳；
   // 寫入 sessionStorage 以 500ms 節流，避免每個 delta 都做一次序列化。
-  function trackTurnSeq(seq: number) {
-    if (!persistedTurn || !(seq > 0)) return;
+  // 只更新同一回合的紀錄：另一個回合（例如 busy 的請求）不能覆寫。
+  function trackTurnSeq(seq: number, turnId: string | null) {
+    if (!turnId || !persistedTurn || persistedTurn.turnId !== turnId) return;
+    if (!(seq > 0)) return;
     persistedTurn.lastSeq = seq;
     const now = Date.now();
     if (now - persistSavedAt >= 500) {
@@ -364,14 +407,24 @@
     });
   }
 
+  function clearStopAbortTimer() {
+    clearTimeout(stopAbortTimer);
+    stopAbortTimer = undefined;
+    stopAbortTimerEpoch = -1;
+  }
+
   // abortActiveTurn 中止本地的串流；有進行中回合時一併 cancel 伺服器回合。
   // 沒有進行中回合時保留持久化紀錄：掛載流程會先載入歷史再續接，這裡若清掉，
   // 弱網下第二次重新載入就失去續接機會。
   function abortActiveTurn() {
+    clearStopAbortTimer();
     if (activeTurnId) {
-      cancelServerTurn(activeTurnId);
+      const turnId = activeTurnId;
+      cancelServerTurn(turnId);
       activeTurnId = null;
-      clearPersistedTurn();
+      // 只清掉這個回合自己的續接紀錄：別的回合（例如先前失敗、仍在伺服器
+      // 上跑的回合）不能被後來的請求連帶抹掉。
+      if (persistedTurn?.turnId === turnId) clearPersistedTurn();
     }
     abortController?.abort();
     abortController = null;
@@ -379,6 +432,7 @@
 
   // abandonTurn 明確放棄目前回合（新對話／封存／刪除）：一律清掉持久化紀錄。
   function abandonTurn() {
+    clearStopAbortTimer();
     if (activeTurnId) {
       cancelServerTurn(activeTurnId);
       activeTurnId = null;
@@ -820,6 +874,7 @@
 
   async function sendMessage() {
     if (sendGate) return;
+    if (loadingConversationId) return; // 切換對話載入中：等切換完成再送
     let text = input.trim();
     if ((!text && attachments.length === 0) || sending || metaState === 'loading') return;
     if (!online) return; // 離線橫幅已說明，避免清空輸入後才失敗
@@ -835,13 +890,16 @@
 
     // 圖片還在解碼：等它完成再送出，避免只送出文字或漏圖。
     if (preparingCount > 0) {
+      const epochAtPrepare = attachmentsEpoch;
       sendGate = true;
       try {
         await prepareTask;
       } finally {
         sendGate = false;
       }
-      if (sending) return;
+      // 解碼期間使用者可能切換了對話、按了新對話或封存對話：附件已被清空、
+      // 送出的目標也變了，不能再沿用這次的輸入啟動回合。
+      if (sending || epochAtPrepare !== attachmentsEpoch || loadingConversationId) return;
       text = input.trim();
       if ((!text && attachments.length === 0) || !online) return;
     }
@@ -870,7 +928,7 @@
 
   async function retryMessage(msg: ChatMessage) {
     if (!msg.prompt && !msg.retryImages?.length) return;
-    if (sending || sendGate || !online) return;
+    if (sending || sendGate || !online || loadingConversationId) return;
     const promptText = msg.prompt ?? '';
     const retryImgs = msg.retryImages ?? [];
     const last = messages[messages.length - 1];
@@ -895,6 +953,8 @@
     const epoch = ++turnEpoch;
     const wasNewConv = pendingNewConversation;
     pendingNewConversation = false;
+    // 送出當下的對話（標頭回來前使用者可能已切換，不能到時再讀）。
+    const sentConversationId = conversationId;
     // 新對話若在 done 前斷線，conversationId 還是空的；記下送出前已知的
     // 對話清單，失敗後才能從清單認出「這次新建的那一筆」。
     const knownConvIds = new Set(
@@ -907,8 +967,10 @@
       reuseAnswer.streamTrace = undefined;
       reuseAnswer.cards = undefined;
       reuseAnswer.error = undefined;
+      reuseAnswer.errorCode = undefined;
       reuseAnswer.stopped = false;
       reuseAnswer.recovered = false;
+      reuseAnswer.historyDuplicateId = undefined;
       reuseAnswer.status = '連線並確認提問條件…';
       reuseAnswer.prompt = text;
       reuseAnswer.retryImages = outgoingImages.length ? outgoingImages : undefined;
@@ -940,7 +1002,10 @@
     let activeController = controller;
     // 伺服器回合：turn id 由 /api/ask 回應標頭帶回，事件序號供續傳定位。
     let turnId: string | null = null;
-    const streamState: StreamState = { lastSeq: 0, turnId: null, onSeq: trackTurnSeq };
+    // 被新回合接手、但可能還在伺服器上跑的舊回合紀錄：請求被 busy 拒絕時
+    // 要還原，否則重送會讓原回合失去接回機會。
+    let displacedPersisted: PersistedTurn | null = null;
+    const streamState: StreamState = { lastSeq: 0, onSeq: (seq) => trackTurnSeq(seq, turnId) };
     // 上一輪助理回覆：取回歷史時用來確認拿到的是「這次的新回覆」而非舊內容。
     let priorLastAssistant = '';
     for (let i = messages.length - 1; i >= 0; i--) {
@@ -1011,16 +1076,33 @@
         const headerTurnId = res.headers.get('x-turn-id');
         if (headerTurnId) {
           turnId = headerTurnId;
-          streamState.turnId = headerTurnId;
+          if (stopRequested) {
+            // 標頭到達前就按了停止：現在有 id 了，立刻取消伺服器回合並中止，
+            // 不讓生成在伺服器上無人接手地跑完。
+            clearStopAbortTimer();
+            cancelServerTurn(headerTurnId);
+            controller.abort();
+            throw new DOMException('Aborted', 'AbortError');
+          }
           activeTurnId = headerTurnId;
+          // 新回合一律接手續接紀錄：伺服器已回覆標頭。若請求其實會被 busy
+          // 拒絕（舊回合仍在跑），終端錯誤時再還原舊紀錄。舊紀錄可能只剩
+          // 在 sessionStorage（掛載後尚未續接），不能只看記憶體。
+          const previousPersisted = persistedTurn ?? readPersistedTurn();
+          if (previousPersisted && previousPersisted.turnId !== headerTurnId) {
+            displacedPersisted = { ...previousPersisted };
+          }
           persistedTurn = {
             turnId: headerTurnId,
             lastSeq: 0,
             prompt: text,
-            conversationId: conversationId || '',
+            conversationId: sentConversationId || '',
             startedAt,
             updatedAt: Date.now(),
-            images: outgoingImages.length ? true : undefined
+            images: outgoingImages.length ? true : undefined,
+            // 新對話回合：記下送出前已知的清單，重新載入後才能從歷史清單
+            // 認出這個回合建立的那一筆（只當提示用，仍會核對建立時間）。
+            knownConvIds: !sentConversationId ? [...knownConvIds] : undefined
           };
           persistSavedAt = 0;
           savePersistedTurn(persistedTurn);
@@ -1037,13 +1119,28 @@
             },
             streamState
           );
-          if (completed) clearPersistedTurn();
+          if (completed) {
+            if (answer.errorCode === 'busy' && displacedPersisted) {
+              // 請求被 busy 拒絕：舊回合可能還在伺服器上跑，恢復它的紀錄。
+              persistedTurn = displacedPersisted;
+              displacedPersisted = null;
+              savePersistedTurn(persistedTurn);
+            }
+            // 成功（done）一定清；錯誤事件只清自己回合的紀錄。
+            if (
+              !answer.error ||
+              (persistedTurn && turnId && persistedTurn.turnId === turnId)
+            ) {
+              clearPersistedTurn();
+            }
+          }
           if (!completed && !answer.error) {
             networkFailure = '連線中斷，沒有收到完整回覆，請重試。';
           }
         } else {
           const data = await res.json().catch(() => ({}));
           if (!res.ok || data.code) {
+            answer.errorCode = typeof data.code === 'string' ? data.code : '';
             answer.error = describeError(
               data.code || '',
               data.message || `HTTP ${res.status}`,
@@ -1077,32 +1174,44 @@
         activeController = recoveryController;
         abortController = recoveryController;
         let settled = false;
+        let outcome: 'settled' | 'gone' | 'failed' | null = null;
         if (turnId) {
           answer.status = '連線中斷，正在重新接上伺服器串流…';
           pushProgress(answer, '重新接上伺服器串流…');
-          settled =
-            (await resumeTurnStream(answer, {
-              turnId,
-              epoch,
-              signal: recoveryController.signal,
-              state: streamState
-            })) === 'settled';
-        }
-        if (!settled && !stopRequested && turnEpoch === epoch) {
-          // 回合若已完成並寫入歷史，直接取回完整回覆，避免整段重跑。
-          answer.status = '連線中斷，正在向伺服器確認是否已完成回覆…';
-          pushProgress(answer, '連線中斷，確認回覆是否完成…');
-          const recovered = await recoverCompletedAnswer(answer, {
-            prompt: text,
-            priorText: priorLastAssistant,
-            knownConvIds,
+          outcome = await resumeTurnStream(answer, {
+            turnId,
             epoch,
             signal: recoveryController.signal,
-            skipCurrentText: Boolean(turnId)
+            state: streamState
           });
-          if (recovered) {
-            settled = true;
-            pushProgress(answer, '已取回伺服器回覆');
+          settled = outcome === 'settled';
+        }
+        if (!settled && !stopRequested && turnEpoch === epoch) {
+          if (!turnId || outcome === 'gone') {
+            // 回合確定不在伺服器上（舊版伺服器，或 404／410）：不會再有新
+            // 內容，歷史中本回合最後一則回覆就是最終結果。turnId 為 null
+            // 時（舊版伺服器）無法確認回合是否還在跑，要求內容必須是新的。
+            answer.status = '連線中斷，正在向伺服器確認是否已完成回覆…';
+            pushProgress(answer, '連線中斷，確認回覆是否完成…');
+            const recovered = await recoverCompletedAnswer(answer, {
+              prompt: text,
+              priorText: turnId ? undefined : priorLastAssistant,
+              knownConvIds,
+              sinceMs: startedAt,
+              epoch,
+              signal: recoveryController.signal
+            });
+            if (recovered) {
+              settled = true;
+              pushProgress(answer, '已取回伺服器回覆');
+            }
+          } else {
+            // 'failed'：回合可能還在伺服器上跑。歷史中的工具回合旁白不能
+            // 當成最終回覆，也不提供會撞上 busy 的重送；保留續接紀錄，
+            // 重新整理頁面即可再試著接回。
+            networkFailure = '連線中斷，回覆仍在伺服器產生中；稍後重新整理頁面即可接回。';
+            answer.prompt = undefined;
+            answer.retryImages = undefined;
           }
         }
         if (settled) {
@@ -1110,7 +1219,14 @@
             answer.recovered = true;
             answer.retryImages = undefined;
           }
-          clearPersistedTurn();
+          if (answer.errorCode === 'busy' && displacedPersisted) {
+            // busy 終端事件經 recovery 重播回來：舊回合可能還在伺服器上跑，
+            // 恢復它的紀錄（與直連 SSE 的處理一致）。
+            persistedTurn = displacedPersisted;
+            displacedPersisted = null;
+            savePersistedTurn(persistedTurn);
+          }
+          if (!persistedTurn || !turnId || persistedTurn.turnId === turnId) clearPersistedTurn();
         } else if (stopRequested) {
           // 使用者在 recovery 期間按了停止：不要改跳錯誤卡。
           answer.stopped = true;
@@ -1122,6 +1238,8 @@
       }
     } finally {
       clearInterval(watchdog);
+      // 只清自己回合的停止計時器：舊回合收尾不能讓新回合的停止失效。
+      if (stopAbortTimerEpoch === epoch) clearStopAbortTimer();
       // 舊回合的 finally 不能清掉新回合剛啟動的計時器。
       if (clockEpoch === clockToken) {
         clearInterval(clockTimer);
@@ -1131,8 +1249,9 @@
       // 只有還擁有共享串流狀態時才重設：recovery 期間使用者可能已切換
       // 對話或開始新回合，舊回合不能把新回合的 sending／停止鈕清掉。
       if (abortController === activeController) abortController = null;
-      // 只有還擁有目前回合時才清 turn id：切換對話時 abortActiveTurn 已先清掉。
-      if (turnEpoch === epoch) activeTurnId = null;
+      // 以 id 對位清除（而不是只看 epoch）：導覽失敗等情況下 epoch 可能已
+      // 被遞增，但這個回合仍是 activeTurnId 的持有者。
+      if (turnId && activeTurnId === turnId) activeTurnId = null;
       if (streamingMessageId === answer.id) {
         streamingMessageId = null;
         sending = false;
@@ -1146,20 +1265,26 @@
   }
 
   // recoverCompletedAnswer 在串流中斷後向伺服器確認該回合是否已完成：
-  // 以「最後一則 user 訊息＝本次提問」對位，且回覆不是上一輪內容才採用。
-  // 新對話（done 前 conversationId 仍為空）會先從對話清單找出唯一新增的一筆。
-  // 伺服器可能晚幾秒才寫入歷史，因此分次重試而不是只查一次。
+  // 以「最後一則符合本次提問的 user 訊息」對位，只採用它之後的助理訊息——
+  // 回合之前的舊回覆不可能是這次的答案。伺服器每個工具回合的中間旁白也會
+  // 各自寫入歷史，取最後一則非空 assistant 即目前為止的最終內容。
+  // 新對話（done 前 conversationId 仍為空）會先從對話清單認出這次建立的
+  // 那一筆。伺服器可能晚幾秒才寫入歷史，因此分次重試而不是只查一次。
   async function recoverCompletedAnswer(
     answer: ChatMessage,
     opts: {
       prompt: string;
-      priorText: string;
+      // 舊版伺服器（沒有 turn id）無法確認回合是否還在跑：要求回覆必須
+      // 與中斷前的上一則助理訊息不同，避免把舊答案當成這次的結果。
+      priorText?: string;
       knownConvIds: Set<string>;
+      // 回合開始時間（用戶端毫秒）：用來認出回合期間新建的對話。
+      sinceMs: number;
       epoch: number;
       signal: AbortSignal;
-      // 伺服器回合可能仍在跑：與目前串出內容相同的歷史訊息只是中間旁白，
-      // 不能當成最終回覆（呼叫端確定回合已不在時才可關閉）。
-      skipCurrentText?: boolean;
+      // 重新載入後續接（快照不完整）才允許以建立時間認出新對話；
+      // 進行中的請求快照是完整的，用時間備援會誤認剛建立的舊對話。
+      allowRecentDiscovery?: boolean;
     }
   ): Promise<boolean> {
     let convId = conversationId;
@@ -1173,7 +1298,12 @@
       const signal = withTimeoutSignal(opts.signal, 10_000);
       try {
         if (!convId) {
-          const foundConv = await discoverNewConversation(opts.knownConvIds, signal);
+          const foundConv = await discoverNewConversation(
+            opts.knownConvIds,
+            opts.sinceMs,
+            opts.allowRecentDiscovery === true,
+            signal
+          );
           if (!foundConv) continue;
           convId = foundConv;
           discovered = true;
@@ -1184,35 +1314,44 @@
           signal
         });
         if (!res.ok) continue;
+        const skew = serverClockSkew(res);
         const data = await res.json();
         if (turnEpoch !== opts.epoch) return false;
         if (!discovered && conversationId !== convId) return false;
         const list: ConversationDetailMessage[] = Array.isArray(data?.messages) ? data.messages : [];
-        // 找最後一則 user，以及它之後最後一則非空 assistant。
+        // 找最後一則符合本次提問、且建立時間不早於回合開始的 user 訊息：
+        // 本回合的訊息一定在 startedAt 前後才建立；比對失敗代表那是上一次
+        // 相同的提問（本回合的訊息可能已被 busy／timeout 的清理刪掉）。
+        const cutoff = opts.sinceMs + skew - recoveryClockSkewMs;
         let lastUser = -1;
-        let lastAssistant = -1;
         for (let i = list.length - 1; i >= 0; i--) {
           const item = list[i];
+          if (!item || item.role !== 'user') continue;
+          const text = normalizePromptText(typeof item.content === 'string' ? item.content : '');
+          if (promptText && text !== normalizePromptText(promptText)) continue;
+          const ts = Date.parse(item.created_at || '');
+          if (Number.isFinite(ts) && ts < cutoff) continue;
+          lastUser = i;
+          break;
+        }
+        if (lastUser < 0) continue;
+        // 純圖片提問沒有文字可對位：只有在新對話情境才採用。
+        if (!promptText && !discovered) return false;
+        // 只採用它與下一則 user 之間最後一則非空 assistant：跨越到後續
+        // 提問之後的訊息屬於別的回合，不能當成這次的回覆。
+        let lastAssistant = -1;
+        for (let i = lastUser + 1; i < list.length; i++) {
+          const item = list[i];
           if (!item) continue;
-          if (lastAssistant < 0 && item.role === 'assistant') {
-            const text = typeof item.content === 'string' ? item.content.trim() : '';
-            if (text) lastAssistant = i;
-          }
-          if (lastUser < 0 && item.role === 'user') lastUser = i;
-          if (lastUser >= 0 && lastAssistant >= 0) break;
+          if (item.role === 'user') break;
+          if (item.role !== 'assistant') continue;
+          const text = typeof item.content === 'string' ? item.content.trim() : '';
+          if (text) lastAssistant = i;
         }
-        if (lastAssistant < 0 || lastUser < 0 || lastUser > lastAssistant) continue;
+        if (lastAssistant < 0) continue;
         const content = (list[lastAssistant].content || '').trim();
-        if (!content || content === opts.priorText) continue;
-        if (opts.skipCurrentText && content === answer.text.trim()) continue;
-        // 有文字時必須對上本次提問（剝掉伺服器的圖片標記）；
-        // 純圖片提問只在「新對話」情境採用。
-        if (promptText) {
-          const lastUserText = normalizePromptText(list[lastUser].content || '');
-          if (lastUserText !== normalizePromptText(promptText)) continue;
-        } else if (!discovered) {
-          return false;
-        }
+        if (!content) continue;
+        if (opts.priorText && content === opts.priorText) continue;
         if (turnEpoch !== opts.epoch) return false;
         answer.text = content;
         if (discovered) {
@@ -1230,19 +1369,37 @@
     return false;
   }
 
-  async function discoverNewConversation(knownIds: Set<string>, signal: AbortSignal): Promise<string | null> {
+  async function discoverNewConversation(
+    knownIds: Set<string>,
+    sinceMs: number,
+    allowRecentFallback: boolean,
+    signal: AbortSignal
+  ): Promise<string | null> {
     try {
       const res = await fetch('/api/conversations', {
         headers: { Accept: 'application/json' },
         signal
       });
       if (!res.ok) return null;
+      const skew = serverClockSkew(res);
       const data = await res.json();
       const list: ConversationSummary[] = Array.isArray(data?.conversations) ? data.conversations : [];
+      // 送出前提問時的快照差集：唯一新增的一筆就是這個回合建立的對話。
       const fresh = list.filter(
         (item) => typeof item?.id === 'string' && item.id && !knownIds.has(item.id)
       );
-      return fresh.length === 1 ? fresh[0].id : null;
+      if (fresh.length === 1) return fresh[0].id;
+      if (!allowRecentFallback) return null;
+      // 重新載入後快照已包含該對話（差集為空）：改以建立時間認出回合期間
+      // 新建的唯一一筆。只限掛載續接（快照本來就不完整）；進行中的請求
+      // 若用時間備援，會把回合前剛建立的舊對話誤認成這次新建的。
+      const cutoff = sinceMs + skew - recoveryClockSkewMs;
+      const created = list.filter((item) => {
+        if (typeof item?.id !== 'string' || !item.id) return false;
+        const ts = Date.parse(item.created_at || '');
+        return Number.isFinite(ts) && ts >= cutoff;
+      });
+      return created.length === 1 ? created[0].id : null;
     } catch {
       return null;
     }
@@ -1342,9 +1499,10 @@
       clearPersistedTurn();
       return;
     }
-    if (entry.conversationId && conversationId && entry.conversationId !== conversationId) {
-      // 使用者已切到別的對話：不要把回合接回錯的地方。
-      clearPersistedTurn();
+    if (conversationId && conversationId !== entry.conversationId) {
+      // 已選取別的對話：不要把回合接錯地方。entry.conversationId 為空表示
+      // 這是「新對話」的回合，只允許在頁面仍為新對話狀態時續接。紀錄先
+      // 保留（回到該對話或送出遇 busy 時還能接回），過期後自然失效。
       return;
     }
     const promptText = entry.prompt.trim();
@@ -1401,9 +1559,9 @@
     const controller = new AbortController();
     abortController = controller;
     // 重新載入後本地緩衝是空的：一律從 after=0 重放整份事件日誌（日誌曾
-    // 摺疊時伺服器會先送 snapshot），不能沿用持久化的 lastSeq，否則回覆
-    // 前段與先前的圖卡都不會重現。
-    const state: StreamState = { lastSeq: 0, turnId: entry.turnId, onSeq: trackTurnSeq };
+    // 摺疊時伺服器會先送 snapshot 還原文字）。注意摺疊前的 status／image
+    // 事件不在重播日誌裡，只有摺疊後送出的圖卡才會重現。
+    const state: StreamState = { lastSeq: 0, onSeq: (seq) => trackTurnSeq(seq, entry.turnId) };
     scrollToBottom('instant', true);
     try {
       const outcome = await resumeTurnStream(answer, {
@@ -1428,18 +1586,24 @@
         );
         settled = await recoverCompletedAnswer(answer, {
           prompt: promptText,
-          priorText: priorAssistantText,
           knownConvIds,
+          sinceMs: entry.startedAt,
           epoch,
-          signal: controller.signal
+          signal: controller.signal,
+          allowRecentDiscovery: true
         });
         if (settled) pushProgress(answer, '已取回伺服器回覆');
       }
       if (settled) {
         if (!answer.error) {
           if (priorAssistantText && answer.text.trim() === priorAssistantText) {
-            // 回合其實在關頁前就完成了、歷史已有同一則回覆：移除佔位訊息。
-            messages = messages.filter((m) => m.id !== answer.id);
+            if (answer.cards?.length) {
+              // 歷史不保存圖卡：保留重播得到的圖卡，只清掉與歷史重複的文字。
+              answer.text = '';
+            } else {
+              // 回合其實在關頁前就完成了、歷史已有同一則回覆：移除佔位訊息。
+              messages = messages.filter((m) => m.id !== answer.id);
+            }
           } else {
             answer.recovered = true;
             answer.retryImages = undefined;
@@ -1451,10 +1615,18 @@
         if (!answer.text.trim()) answer.text = '（已停止產生）';
         pushProgress(answer, '已停止產生');
       } else if (!controller.signal.aborted && turnEpoch === epoch) {
-        answer.error =
-          outcome === 'gone' ? '先前的回覆已無法接回，請重試。' : '無法重新接上先前的回覆，請重試。';
-        // 'gone'：回合確定不在了，清掉；'failed'：保留紀錄，下次載入再試。
-        if (outcome === 'gone') clearPersistedTurn();
+        if (outcome === 'gone') {
+          // 回合確定不在了：可安全重試。
+          answer.error = '先前的回覆已無法接回，請重試。';
+          clearPersistedTurn();
+        } else {
+          // 回合可能仍在伺服器上跑：不提供會撞上 busy／造成重複提問的重試，
+          // 保留續接紀錄，重新整理頁面即可再試著接回。
+          answer.error =
+            '無法重新接上先前的回覆；回合可能仍在伺服器產生中，稍後重新整理頁面即可接回。';
+          answer.prompt = undefined;
+          answer.retryImages = undefined;
+        }
       }
     } finally {
       if (clockEpoch === clockToken) {
@@ -1532,7 +1704,7 @@
         state.lastSeq = frameSeq;
         state.onSeq?.(frameSeq);
       }
-      return handleEvent(event, payload, answer, state);
+      return handleEvent(event, payload, answer);
     } catch {
       return false;
     }
@@ -1541,8 +1713,7 @@
   function handleEvent(
     event: string,
     data: Record<string, unknown>,
-    answer: ChatMessage,
-    state?: StreamState
+    answer: ChatMessage
   ): boolean {
     if (event === 'snapshot' && typeof data.t === 'string') {
       // 續傳時伺服器把摺疊後的完整回覆一次送來：取代目前緩衝，不能追加。
@@ -1574,8 +1745,8 @@
       return false;
     }
     if (event === 'done') {
-      // done 也帶 turn id：回應標頭若被中介層吃掉，仍能在之後的續傳定位。
-      if (state && typeof data.turn_id === 'string' && data.turn_id) state.turnId = data.turn_id;
+      // done 是終端事件：收到即完成，之後不會再有可續傳的內容；
+      // 續傳用的 turn id 只能來自 /api/ask 的回應標頭。
       applyDone(answer, {
         reply: typeof data.reply === 'string' ? data.reply : answer.text,
         conversation_id: typeof data.conversation_id === 'string' ? data.conversation_id : '',
@@ -1587,6 +1758,7 @@
     }
     if (event === 'error') {
       pushProgress(answer, '伺服器回報錯誤');
+      answer.errorCode = typeof data.code === 'string' ? data.code : '';
       answer.error = describeError(
         typeof data.code === 'string' ? data.code : '',
         typeof data.message === 'string' ? data.message : '',
@@ -1611,9 +1783,26 @@
       }
     }
     if (done.reply) answer.text = done.reply;
+    // 合併歷史時留下的重複候選：done 後文字相同且緊鄰在回答前才移除
+    // （若串流結果與歷史不同，該歷史訊息是別的內容，保留）。
+    if (answer.historyDuplicateId != null) {
+      const answerIdx = messages.findIndex((m) => m.id === answer.id);
+      const prev = answerIdx > 0 ? messages[answerIdx - 1] : undefined;
+      if (prev && prev.id === answer.historyDuplicateId) {
+        const prevText = (prev.text || '').trim();
+        const nextText = (answer.text || '').trim();
+        if (prevText && prevText === nextText) messages.splice(answerIdx - 1, 1);
+      }
+      answer.historyDuplicateId = undefined;
+    }
     // 成功後不會再顯示重試鈕：釋放整組圖片的 base64，長對話才不會囤積記憶體。
     answer.retryImages = undefined;
-    if (done.conversation_id) rememberConversation(done.conversation_id);
+    if (done.conversation_id) {
+      rememberConversation(done.conversation_id);
+      // 回合已完成：之後的訊息延續這個對話，不該再以「新對話」送出
+      // （例如掛載時點到已刪除的對話把頁面重置成新對話後又續接成功）。
+      pendingNewConversation = false;
+    }
     if (done.requests_left_today !== null) requestsLeft = done.requests_left_today;
     if (meta && done.logged_in !== meta.logged_in) meta.logged_in = done.logged_in;
     const wasArchived = conversationArchived;
@@ -1627,12 +1816,31 @@
 
   function stopStreaming() {
     stopRequested = true;
-    // 伺服器持有的回合不會因斷線停止：明確 cancel，停止鈕才真的停止生成。
-    if (activeTurnId) {
-      cancelServerTurn(activeTurnId);
+    const turnId = activeTurnId;
+    if (turnId) {
+      // 伺服器持有的回合不會因斷線停止：明確 cancel，停止鈕才真的停止生成。
+      cancelServerTurn(turnId);
       activeTurnId = null;
+      if (persistedTurn?.turnId === turnId) clearPersistedTurn();
+      abortController?.abort();
+      return;
     }
-    clearPersistedTurn();
+    if (sending) {
+      // /api/ask 的回應標頭還沒到，還不知道 turn id：先等一小段時間讓
+      // 標頭回來、立刻 cancel 伺服器回合；逾時才直接中止連線（此時無從
+      // 得知 id，回合只能自行走到終點）。計時器只中止按下停止時的那個
+      // controller，不能波及之後才開始的回合。
+      const controller = abortController;
+      const epoch = turnEpoch;
+      clearStopAbortTimer();
+      stopAbortTimerEpoch = epoch;
+      stopAbortTimer = setTimeout(() => {
+        stopAbortTimer = undefined;
+        stopAbortTimerEpoch = -1;
+        if (turnEpoch === epoch) controller?.abort();
+      }, 800);
+      return;
+    }
     abortController?.abort();
   }
 
@@ -1711,17 +1919,116 @@
     }
   }
 
-  async function fetchConversationDetail(id: string, opts?: { silentNotFound?: boolean }) {
+  // firstUserMessageText 回傳詳情中第一則 user 訊息（正規化後）；純圖片
+  // 提問是空字串，沒有 user 訊息則是 null。
+  function firstUserMessageText(data: unknown): string | null {
+    const list = (data as { messages?: unknown } | null)?.messages;
+    if (!Array.isArray(list)) return null;
+    for (const item of list) {
+      const msg = item as ConversationDetailMessage;
+      if (!msg || msg.role !== 'user') continue;
+      return normalizePromptText(typeof msg.content === 'string' ? msg.content : '');
+    }
+    return null;
+  }
+
+  // matchesNewConversationTurn 判斷載入到的對話是不是「這個新對話回合」
+  // 建立的那一筆：不在送出前的清單快照裡、建立時間吻合、第一則提問相符。
+  // 純圖片提問的提問文字是空字串，第一則 user 訊息正規化後也是空字串。
+  function matchesNewConversationTurn(
+    record: PersistedTurn,
+    id: string,
+    data: unknown,
+    res: Response
+  ): boolean {
+    const detail = data as { created_at?: unknown } | null;
+    const createdTs = Date.parse(typeof detail?.created_at === 'string' ? detail.created_at : '');
+    if (!Number.isFinite(createdTs)) return false;
+    if (createdTs < record.startedAt + serverClockSkew(res) - recoveryClockSkewMs) return false;
+    if (firstUserMessageText(data) !== normalizePromptText(record.prompt)) return false;
+    return !(Array.isArray(record.knownConvIds) && record.knownConvIds.includes(id));
+  }
+
+  // mergeHistoryKeepingTurn 套用伺服器歷史，同時保留正在串流的回答：
+  // 歷史尚不含最終回覆，直接覆蓋會讓 done 更新到已不在畫面上的物件。
+  // 使用者訊息若已在歷史中就不重複插入（含圖提問以正規化文字比對）；
+  // 歷史若已含同一段助理旁白／最終回覆，只保留串流中的那一則。
+  // 找不到串流中的回答時回傳 false，交由呼叫端照一般切換處理。
+  function mergeHistoryKeepingTurn(id: string, data: unknown): boolean {
+    const detail = data as { messages?: unknown; archived_at?: unknown } | null;
+    const liveAnswer =
+      streamingMessageId != null ? messages.find((m) => m.id === streamingMessageId) : undefined;
+    if (!liveAnswer) return false;
+    const idx = messages.findIndex((m) => m.id === liveAnswer.id);
+    const prev = idx > 0 ? messages[idx - 1] : undefined;
+    let tail: ChatMessage[] = prev && prev.role === 'user' ? [prev, liveAnswer] : [liveAnswer];
+    const mapped = mapConversationMessages(detail?.messages, nextId);
+    // 本地若有歷史沒有的訊息（例如失敗回合的提問與重試卡），不要用伺服器
+    // 快照覆蓋掉；這種情況本地本來就已有歷史，保留現況即可。
+    const keyOf = (m: ChatMessage) =>
+      `${m.role}\u0000${
+        m.role === 'user' ? normalizePromptText(m.text || '') : (m.text || '').trim()
+      }`;
+    const historyKeys = new Set(mapped.messages.map(keyOf));
+    const tailIds = new Set(tail.map((m) => m.id));
+    const hasLocalOnly = messages.some((m) => !tailIds.has(m.id) && !historyKeys.has(keyOf(m)));
+    if (hasLocalOnly) {
+      rememberConversation(id);
+      pendingNewConversation = false;
+      return true;
+    }
+    nextId = mapped.nextId;
+    if (tail.length === 2) {
+      let lastUserText: string | null = null;
+      for (let i = mapped.messages.length - 1; i >= 0; i--) {
+        if (mapped.messages[i].role === 'user') {
+          lastUserText = normalizePromptText(mapped.messages[i].text || '');
+          break;
+        }
+      }
+      if (lastUserText !== null && lastUserText === normalizePromptText(tail[0].text || '')) {
+        tail = tail.slice(1);
+      }
+    }
+    // 歷史最後一則若是助理訊息，且與串流內容相同（互為前綴），只留串流版。
+    const liveText = liveAnswer.text.trim();
+    if (liveText && mapped.messages.length) {
+      const last = mapped.messages[mapped.messages.length - 1];
+      if (last.role === 'assistant') {
+        const histText = (last.text || '').trim();
+        if (histText && (liveText.startsWith(histText) || histText.startsWith(liveText))) {
+          mapped.messages.pop();
+        }
+      }
+    } else if (!liveText && mapped.messages.length) {
+      // 串流還沒吐字（續接等待中）：歷史中的最終回覆稍後可能與 done 的
+      // 回覆相同；先記下候選，done 時若文字相同且緊鄰在回答前才移除。
+      const last = mapped.messages[mapped.messages.length - 1];
+      liveAnswer.historyDuplicateId = last.role === 'assistant' ? last.id : undefined;
+    }
+    messages = [...mapped.messages, ...tail];
+    conversationArchived =
+      typeof detail?.archived_at === 'string' && detail.archived_at.length > 0;
+    rememberConversation(id);
+    pendingNewConversation = false;
+    scrollToBottom('instant', true);
+    return true;
+  }
+
+  async function fetchConversationDetail(id: string, opts?: { silentNotFound?: boolean; force?: boolean }) {
     if (!id) return;
-    abortActiveTurn();
+    // 先中止上一個還沒回來的 detail 請求：即使這次點的是目前對話（要保留
+    // 回合），也不能讓先前點的另一個對話稍後把畫面切走。
     detailAbortController?.abort();
-    turnEpoch++;
+    // 點選目前正在串流的同一個對話（例如手機上想關抽屜）：不要取消回合。
+    // force 用在錯誤橫幅的「重試」：即使回合正在串流也要重新載入歷史。
+    if (!opts?.force && sending && id === conversationId) return;
     attachmentsEpoch++;
     const controller = new AbortController();
     detailAbortController = controller;
 
-    sending = false;
-    streamingMessageId = null;
+    // 回合的取消延後到切換確定成功：導覽失敗（斷網）時原回合仍在跑，
+    // 不該已經先被取消、訊息也被刪掉。
     loadingConversationId = id;
     conversationLoadError = '';
     failedConversationId = '';
@@ -1732,9 +2039,20 @@
     try {
       const res = await fetch(`/api/conversations/${encodeURIComponent(id)}`, {
         headers: { Accept: 'application/json' },
-        signal: controller.signal
+        // 行動網路停滯時 fetch 可能永遠不 settle：逾時就當載入失敗，
+        // 不要讓載入骨架與停用的輸入框無限卡住。
+        signal: withTimeoutSignal(controller.signal, 15_000)
       });
+      if (detailAbortController !== controller) return;
       if (res.status === 404) {
+        abortActiveTurn();
+        turnEpoch++;
+        sending = false;
+        streamingMessageId = null;
+        // 對話已刪除：屬於它的續接紀錄也不可能再有意義（掛載時全域
+        // persistedTurn 還是空的，要直接檢查 sessionStorage 裡的那筆）。
+        const staleTurn = readPersistedTurn();
+        if (staleTurn?.conversationId === id) clearPersistedTurn();
         conversations = conversations.filter((item) => item.id !== id);
         archivedConversations = archivedConversations.filter((item) => item.id !== id);
         messages = [];
@@ -1751,6 +2069,38 @@
       const data = await res.json();
       if (detailAbortController !== controller) return;
 
+      // 回合所屬的對話被重新開啟（例如載入期間使用者又點了同一筆）：
+      // 保留串流中的訊息與進度，不要把回合取消；已抓到的歷史仍然套用。
+      if (sending) {
+        const activeRecord =
+          activeTurnId && persistedTurn && persistedTurn.turnId === activeTurnId
+            ? persistedTurn
+            : null;
+        if (id === conversationId || (activeRecord && activeRecord.conversationId === id)) {
+          if (mergeHistoryKeepingTurn(id, data)) return;
+        }
+        if (activeRecord && !activeRecord.conversationId) {
+          // 新對話回合進行中：conversationId 還是空的。用身分條件認出
+          // 「這個回合建立的那一筆」（見 matchesNewConversationTurn）。
+          // 認不出來就照一般切換處理，不憑時間猜。
+          if (
+            matchesNewConversationTurn(activeRecord, id, data, res) &&
+            mergeHistoryKeepingTurn(id, data)
+          ) {
+            if (persistedTurn) {
+              persistedTurn.conversationId = id;
+              savePersistedTurn(persistedTurn);
+            }
+            return;
+          }
+        }
+      }
+
+      // 切換確定成功才放棄原回合：取消伺服器生成並讓串流收尾。
+      abortActiveTurn();
+      turnEpoch++;
+      sending = false;
+      streamingMessageId = null;
       const mapped = mapConversationMessages(data?.messages, nextId);
       messages = mapped.messages;
       nextId = mapped.nextId;
@@ -1758,16 +2108,26 @@
       confirmingBannerDelete = false;
       rememberConversation(typeof data?.id === 'string' && data.id ? data.id : id);
       pendingNewConversation = false;
+      // 續接紀錄還不知道這個新對話的 id（回合在 done 前中斷）：載入到的
+      // 對話若符合身分條件就補回 id，之後重新整理才接得回。
+      if (
+        persistedTurn &&
+        !persistedTurn.conversationId &&
+        matchesNewConversationTurn(persistedTurn, id, data, res)
+      ) {
+        persistedTurn.conversationId = id;
+        savePersistedTurn(persistedTurn);
+      }
       tab = 'chat';
       scrollToBottom('instant', true);
     } catch (err) {
-      if ((err as Error).name === 'AbortError') return;
-      if (opts?.silentNotFound) {
-        rememberConversation('');
-      } else {
-        conversationLoadError = '無法載入這筆歷史對話，請重試。';
-        failedConversationId = id;
-      }
+      // 自己中止（切換導覽、元件卸載）才靜默；逾時與網路錯誤要讓使用者看到。
+      if (controller.signal.aborted) return;
+      // silentNotFound 只用在掛載還原：404 已在上方處理，但網路錯誤／逾時
+      // 不能把使用者上次的對話清掉，也要給重試入口——否則畫面空白，之後
+      // 送出的訊息會接進看不見的歷史。
+      conversationLoadError = '無法載入這筆歷史對話，請重試。';
+      failedConversationId = id;
     } finally {
       if (detailAbortController === controller) {
         loadingConversationId = '';
@@ -2228,7 +2588,7 @@
           {#if failedConversationId}
             <button
               type="button"
-              onclick={() => selectConversation(failedConversationId)}
+              onclick={() => fetchConversationDetail(failedConversationId, { force: true })}
               class="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-destructive/40 bg-background/80 px-3 text-xs font-medium text-destructive transition-colors hover:bg-destructive hover:text-destructive-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               <RotateCcw class="size-3.5" />

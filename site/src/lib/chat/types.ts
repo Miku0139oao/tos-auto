@@ -66,6 +66,10 @@ export interface ChatMessage {
   prompt?: string;
   /** Original outgoing images for retry when a request with attachments fails. */
   retryImages?: AskImage[];
+  /** 伺服器回傳的錯誤代碼（例如 busy），用於區分可否安全重試。 */
+  errorCode?: string;
+  /** 合併歷史時緊接在前的歷史助理訊息 id；done 後若文字相同就移除它。 */
+  historyDuplicateId?: number;
 }
 
 export interface AskDone {
