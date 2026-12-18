@@ -1,0 +1,24 @@
+# 資料庫產物（由爬蟲產生，不進版控）
+/data/
+*.db
+*.db-wal
+*.db-shm
+
+# 研究用 clone（僅供開發參考）
+/.research/
+
+# 建置產物
+/bin/
+*.exe
+*.exe.tmp
+
+# 生成圖卡（由 tos-tool image 產生，manifest 記錄版本）
+/assets/generated/
+
+# 雜項
+*.log
+Thumbs.db
+.DS_Store
+
+# 前端已移至獨立私有 repo（本 repo 不再包含 site/）
+/site/

@@ -1,0 +1,5337 @@
+{
+  "version": 1,
+  "entries": {
+    "active||Final Attackride": {
+      "key": "active||Final Attackride",
+      "kind": "active",
+      "name": "Final Attackride",
+      "note": "[Fable 5.2] 所有符石兼具 200% 其他符石效果；依成員屬性追打；【假面騎士】CD-2、EP+2",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "attr-share-dark",
+        "attr-share-earth",
+        "attr-share-fire",
+        "attr-share-heart",
+        "attr-share-light",
+        "attr-share-water",
+        "cd-reduce",
+        "ep-recover",
+        "extra-hit-self"
+      ]
+    },
+    "active||V 字殺手": {
+      "key": "active||V 字殺手",
+      "kind": "active",
+      "name": "V 字殺手",
+      "note": "[Fable 5.2] 敵方全體轉火屬性，並將 V 型固定位置 10 粒符石轉為水符石",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "rune-convert"
+      ]
+    },
+    "active||三原利刃 ‧ 人族": {
+      "key": "active||三原利刃 ‧ 人族",
+      "kind": "active",
+      "name": "三原利刃 ‧ 人族",
+      "note": "[Fable 5.2] 首批 30 粒掉落必定為水、火、木人族符石",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "guaranteed-drop-earth",
+        "guaranteed-drop-fire",
+        "guaranteed-drop-water"
+      ]
+    },
+    "active||亡命感應 ‧ 木": {
+      "key": "active||亡命感應 ‧ 木",
+      "kind": "active",
+      "name": "亡命感應 ‧ 木",
+      "note": "[Fable 5.2] 心（或暗）符石掉落率降至 0，機率轉移至指定屬性",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "drop-ban",
+        "drop-increase"
+      ]
+    },
+    "active||亡命感應 ‧ 水": {
+      "key": "active||亡命感應 ‧ 水",
+      "kind": "active",
+      "name": "亡命感應 ‧ 水",
+      "note": "[Fable 5.2] 心（或暗）符石掉落率降至 0，機率轉移至指定屬性",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "drop-ban",
+        "drop-increase"
+      ]
+    },
+    "active||亡命感應 ‧ 火": {
+      "key": "active||亡命感應 ‧ 火",
+      "kind": "active",
+      "name": "亡命感應 ‧ 火",
+      "note": "[Fable 5.2] 心（或暗）符石掉落率降至 0，機率轉移至指定屬性",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "drop-ban",
+        "drop-increase"
+      ]
+    },
+    "active||來、再一次奮起吧": {
+      "key": "active||來、再一次奮起吧",
+      "kind": "active",
+      "name": "來、再一次奮起吧",
+      "note": "[Fable 5.2] 直接或依條件回復生命力",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "heal"
+      ]
+    },
+    "active||偷天換日 ‧ 心": {
+      "key": "active||偷天換日 ‧ 心",
+      "kind": "active",
+      "name": "偷天換日 ‧ 心",
+      "note": "[Fable 5.2] 所有符石隨機轉換且心符石出現率上升",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "drop-increase",
+        "mass-board-convert"
+      ]
+    },
+    "active||元素轉移 ‧ 光": {
+      "key": "active||元素轉移 ‧ 光",
+      "kind": "active",
+      "name": "元素轉移 ‧ 光",
+      "note": "[Fable 5.2] 消除 1 組 5 粒以上非光符石必定產生 5 粒光符石",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "guaranteed-drop-light"
+      ]
+    },
+    "active||光刃暴擊": {
+      "key": "active||光刃暴擊",
+      "kind": "active",
+      "name": "光刃暴擊",
+      "note": "[Fable 5.2] 對敵方進行 N 次屬性攻擊，屬多段直傷",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "direct-damage"
+      ]
+    },
+    "active||光刃狂擊": {
+      "key": "active||光刃狂擊",
+      "kind": "active",
+      "name": "光刃狂擊",
+      "note": "[Fable 5.2] 對敵方進行 N 次屬性攻擊，屬多段直傷",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "direct-damage"
+      ]
+    },
+    "active||光刃猛擊": {
+      "key": "active||光刃猛擊",
+      "kind": "active",
+      "name": "光刃猛擊",
+      "note": "[Fable 5.2] 對敵方進行 N 次屬性攻擊，屬多段直傷",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "direct-damage"
+      ]
+    },
+    "active||光刃連擊": {
+      "key": "active||光刃連擊",
+      "kind": "active",
+      "name": "光刃連擊",
+      "note": "[Fable 5.2] 對敵方進行 N 次屬性攻擊，屬多段直傷",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "direct-damage"
+      ]
+    },
+    "active||光屬印記": {
+      "key": "active||光屬印記",
+      "kind": "active",
+      "name": "光屬印記",
+      "note": "[Fable 5.2] 屬性印記使該屬傷害持續提升",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "damage-up"
+      ]
+    },
+    "active||光暗靈 ‧ 元素擴散": {
+      "key": "active||光暗靈 ‧ 元素擴散",
+      "kind": "active",
+      "name": "光暗靈 ‧ 元素擴散",
+      "note": "[Fable 5.2] 光、暗及心符石兼具 50% 水、火及木符石效果",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "attr-share-dark",
+        "attr-share-heart",
+        "attr-share-light"
+      ]
+    },
+    "active||冥流氣罩": {
+      "key": "active||冥流氣罩",
+      "kind": "active",
+      "name": "冥流氣罩",
+      "note": "[Fable 5.2] 明確比例減傷（部分依消除符石或成員數累積）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "damage-reduction"
+      ]
+    },
+    "active||凝光之印": {
+      "key": "active||凝光之印",
+      "kind": "active",
+      "name": "凝光之印",
+      "note": "[Fable 5.2] 印記傷害加乘提升至最大；掉落符石必定相連",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "damage-up"
+      ]
+    },
+    "active||凝暗之印": {
+      "key": "active||凝暗之印",
+      "kind": "active",
+      "name": "凝暗之印",
+      "note": "[Fable 5.2] 印記傷害加乘提升至最大；掉落符石必定相連",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "damage-up"
+      ]
+    },
+    "active||凝木之印": {
+      "key": "active||凝木之印",
+      "kind": "active",
+      "name": "凝木之印",
+      "note": "[Fable 5.2] 印記傷害加乘提升至最大；掉落符石必定相連",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "damage-up"
+      ]
+    },
+    "active||凝水之印": {
+      "key": "active||凝水之印",
+      "kind": "active",
+      "name": "凝水之印",
+      "note": "[Fable 5.2] 印記傷害加乘提升至最大；掉落符石必定相連",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "damage-up"
+      ]
+    },
+    "active||凝火之印": {
+      "key": "active||凝火之印",
+      "kind": "active",
+      "name": "凝火之印",
+      "note": "[Fable 5.2] 印記傷害加乘提升至最大；掉落符石必定相連",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "damage-up"
+      ]
+    },
+    "active||凝煉之印 ‧ 光": {
+      "key": "active||凝煉之印 ‧ 光",
+      "kind": "active",
+      "name": "凝煉之印 ‧ 光",
+      "note": "[Fable 5.2] 印記傷害加乘提升至最大；掉落符石必定相連",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "damage-up"
+      ]
+    },
+    "active||凝煉之印 ‧ 暗": {
+      "key": "active||凝煉之印 ‧ 暗",
+      "kind": "active",
+      "name": "凝煉之印 ‧ 暗",
+      "note": "[Fable 5.2] 印記傷害加乘提升至最大；掉落符石必定相連",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "damage-up"
+      ]
+    },
+    "active||凝煉之印 ‧ 木": {
+      "key": "active||凝煉之印 ‧ 木",
+      "kind": "active",
+      "name": "凝煉之印 ‧ 木",
+      "note": "[Fable 5.2] 印記傷害加乘提升至最大；掉落符石必定相連",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "damage-up"
+      ]
+    },
+    "active||凝煉之印 ‧ 水": {
+      "key": "active||凝煉之印 ‧ 水",
+      "kind": "active",
+      "name": "凝煉之印 ‧ 水",
+      "note": "[Fable 5.2] 印記傷害加乘提升至最大；掉落符石必定相連",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "damage-up"
+      ]
+    },
+    "active||凝煉之印 ‧ 火": {
+      "key": "active||凝煉之印 ‧ 火",
+      "kind": "active",
+      "name": "凝煉之印 ‧ 火",
+      "note": "[Fable 5.2] 印記傷害加乘提升至最大；掉落符石必定相連",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "damage-up"
+      ]
+    },
+    "active||創元屏": {
+      "key": "active||創元屏",
+      "kind": "active",
+      "name": "創元屏",
+      "note": "[Fable 5.2] 獲得「強減傷」至 0（傷害無效）；Combo 固定為 100",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "add-combo",
+        "hard-reduction"
+      ]
+    },
+    "active||印記之念 ‧ 光": {
+      "key": "active||印記之念 ‧ 光",
+      "kind": "active",
+      "name": "印記之念 ‧ 光",
+      "note": "[Fable 5.2] 印記之念使該屬傷害持續提升（每波重置）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "damage-up"
+      ]
+    },
+    "active||印記之念 ‧ 光華": {
+      "key": "active||印記之念 ‧ 光華",
+      "kind": "active",
+      "name": "印記之念 ‧ 光華",
+      "note": "[Fable 5.2] 印記之念使該屬傷害持續提升（每波重置）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "damage-up"
+      ]
+    },
+    "active||印記之念 ‧ 暗": {
+      "key": "active||印記之念 ‧ 暗",
+      "kind": "active",
+      "name": "印記之念 ‧ 暗",
+      "note": "[Fable 5.2] 印記之念使該屬傷害持續提升（每波重置）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "damage-up"
+      ]
+    },
+    "active||印記之念 ‧ 暗流": {
+      "key": "active||印記之念 ‧ 暗流",
+      "kind": "active",
+      "name": "印記之念 ‧ 暗流",
+      "note": "[Fable 5.2] 印記之念使該屬傷害持續提升（每波重置）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "damage-up"
+      ]
+    },
+    "active||印記之念 ‧ 木": {
+      "key": "active||印記之念 ‧ 木",
+      "kind": "active",
+      "name": "印記之念 ‧ 木",
+      "note": "[Fable 5.2] 印記之念使該屬傷害持續提升（每波重置）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "damage-up"
+      ]
+    },
+    "active||印記之念 ‧ 木葉": {
+      "key": "active||印記之念 ‧ 木葉",
+      "kind": "active",
+      "name": "印記之念 ‧ 木葉",
+      "note": "[Fable 5.2] 印記之念使該屬傷害持續提升（每波重置）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "damage-up"
+      ]
+    },
+    "active||印記之念 ‧ 水": {
+      "key": "active||印記之念 ‧ 水",
+      "kind": "active",
+      "name": "印記之念 ‧ 水",
+      "note": "[Fable 5.2] 印記之念使該屬傷害持續提升（每波重置）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "damage-up"
+      ]
+    },
+    "active||印記之念 ‧ 水月": {
+      "key": "active||印記之念 ‧ 水月",
+      "kind": "active",
+      "name": "印記之念 ‧ 水月",
+      "note": "[Fable 5.2] 印記之念使該屬傷害持續提升（每波重置）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "damage-up"
+      ]
+    },
+    "active||印記之念 ‧ 火": {
+      "key": "active||印記之念 ‧ 火",
+      "kind": "active",
+      "name": "印記之念 ‧ 火",
+      "note": "[Fable 5.2] 印記之念使該屬傷害持續提升（每波重置）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "damage-up"
+      ]
+    },
+    "active||印記之念 ‧ 火影": {
+      "key": "active||印記之念 ‧ 火影",
+      "kind": "active",
+      "name": "印記之念 ‧ 火影",
+      "note": "[Fable 5.2] 印記之念使該屬傷害持續提升（每波重置）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "damage-up"
+      ]
+    },
+    "active||反擊護牆": {
+      "key": "active||反擊護牆",
+      "kind": "active",
+      "name": "反擊護牆",
+      "note": "[Fable 5.2] 所受敵人反擊傷害減少 100%",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "counter-protect"
+      ]
+    },
+    "active||喝口茶吃個包": {
+      "key": "active||喝口茶吃個包",
+      "kind": "active",
+      "name": "喝口茶吃個包",
+      "note": "[Fable 5.2] 直接或依條件回復生命力",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "heal"
+      ]
+    },
+    "active||噬魂滅": {
+      "key": "active||噬魂滅",
+      "kind": "active",
+      "name": "噬魂滅",
+      "note": "[Fable 5.2] Ex.Combo 固定為 100（隊長為指定角色時）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "add-ex-combo"
+      ]
+    },
+    "active||回復效應": {
+      "key": "active||回復效應",
+      "kind": "active",
+      "name": "回復效應",
+      "note": "[Fable 5.2] 移除 2 橫行符石、回復 60% 生命力；隊長為「次元英雄」時延遲敵方",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "delay",
+        "heal",
+        "rune-remove"
+      ]
+    },
+    "active||堅守": {
+      "key": "active||堅守",
+      "kind": "active",
+      "name": "堅守",
+      "note": "[Fable 5.2] 減少 80% 所受傷害；回合結束生命力 ≥50% 時獸類 CD-2",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "cd-reduce",
+        "damage-reduction"
+      ]
+    },
+    "active||夜言鳴曲": {
+      "key": "active||夜言鳴曲",
+      "kind": "active",
+      "name": "夜言鳴曲",
+      "note": "[Fable 5.2] 心（或暗）符石掉落率降至 0，機率轉移至指定屬性",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "drop-ban",
+        "drop-increase"
+      ]
+    },
+    "active||夢中結界": {
+      "key": "active||夢中結界",
+      "kind": "active",
+      "name": "夢中結界",
+      "note": "[Fable 5.2] 2 粒符石相連即可消除（持續至消除 30 粒）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "dissolve-two"
+      ]
+    },
+    "active||大地怒擊": {
+      "key": "active||大地怒擊",
+      "kind": "active",
+      "name": "大地怒擊",
+      "note": "[Fable 5.2] 對敵方造成 N 倍屬性傷害，屬直傷型技能傷害",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "direct-damage"
+      ]
+    },
+    "active||大地攻擊": {
+      "key": "active||大地攻擊",
+      "kind": "active",
+      "name": "大地攻擊",
+      "note": "[Fable 5.2] 對敵方造成 N 倍屬性傷害，屬直傷型技能傷害",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "direct-damage"
+      ]
+    },
+    "active||大地猛擊": {
+      "key": "active||大地猛擊",
+      "kind": "active",
+      "name": "大地猛擊",
+      "note": "[Fable 5.2] 對敵方造成 N 倍屬性傷害，屬直傷型技能傷害",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "direct-damage"
+      ]
+    },
+    "active||大地猛擊 ‧ 強": {
+      "key": "active||大地猛擊 ‧ 強",
+      "kind": "active",
+      "name": "大地猛擊 ‧ 強",
+      "note": "[Fable 5.2] 對敵方造成 N 倍屬性傷害，屬直傷型技能傷害",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "direct-damage"
+      ]
+    },
+    "active||大地轟擊": {
+      "key": "active||大地轟擊",
+      "kind": "active",
+      "name": "大地轟擊",
+      "note": "[Fable 5.2] 對敵方造成 N 倍屬性傷害，屬直傷型技能傷害",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "direct-damage"
+      ]
+    },
+    "active||大地進擊": {
+      "key": "active||大地進擊",
+      "kind": "active",
+      "name": "大地進擊",
+      "note": "[Fable 5.2] 造成 3 倍屬性傷害且擊斃可再次發動，屬直傷",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "direct-damage"
+      ]
+    },
+    "active||大海之壁": {
+      "key": "active||大海之壁",
+      "kind": "active",
+      "name": "大海之壁",
+      "note": "[Fable 5.2] 明確比例減傷（部分依消除符石或成員數累積）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "damage-reduction"
+      ]
+    },
+    "active||天海之濤": {
+      "key": "active||天海之濤",
+      "kind": "active",
+      "name": "天海之濤",
+      "note": "[Fable 5.2] 每消除 2 粒水符石產生 1 粒水神族符石",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "guaranteed-drop-water"
+      ]
+    },
+    "active||天降甘露 ‧ 木": {
+      "key": "active||天降甘露 ‧ 木",
+      "kind": "active",
+      "name": "天降甘露 ‧ 木",
+      "note": "[Fable 5.2] 首批掉落的符石必定為木符石",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "guaranteed-drop-earth"
+      ]
+    },
+    "active||完全回復": {
+      "key": "active||完全回復",
+      "kind": "active",
+      "name": "完全回復",
+      "note": "[Fable 5.2] 直接或依條件回復生命力",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "heal"
+      ]
+    },
+    "active||寒冰一擊": {
+      "key": "active||寒冰一擊",
+      "kind": "active",
+      "name": "寒冰一擊",
+      "note": "[Fable 5.2] 對敵方造成 N 倍屬性傷害，屬直傷型技能傷害",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "direct-damage"
+      ]
+    },
+    "active||寒冰崩擊": {
+      "key": "active||寒冰崩擊",
+      "kind": "active",
+      "name": "寒冰崩擊",
+      "note": "[Fable 5.2] 對敵方造成 N 倍屬性傷害，屬直傷型技能傷害",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "direct-damage"
+      ]
+    },
+    "active||寒冰強擊": {
+      "key": "active||寒冰強擊",
+      "kind": "active",
+      "name": "寒冰強擊",
+      "note": "[Fable 5.2] 對敵方造成 N 倍屬性傷害，屬直傷型技能傷害",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "direct-damage"
+      ]
+    },
+    "active||小妹亂撞": {
+      "key": "active||小妹亂撞",
+      "kind": "active",
+      "name": "小妹亂撞",
+      "note": "[Fable 5.2] 所有符石隨機轉換，屬大範圍轉版",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "mass-board-convert"
+      ]
+    },
+    "active||屏氣養息": {
+      "key": "active||屏氣養息",
+      "kind": "active",
+      "name": "屏氣養息",
+      "note": "[Fable 5.2] 直接或依條件回復生命力",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "heal"
+      ]
+    },
+    "active||山崩石裂": {
+      "key": "active||山崩石裂",
+      "kind": "active",
+      "name": "山崩石裂",
+      "note": "[Fable 5.2] 解除石化符石；所有符石隨機轉換（木出現率 0、光以光人族符石代替）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "drop-ban",
+        "mass-board-convert",
+        "petrified-rune-handle"
+      ]
+    },
+    "active||巨獸暴擊": {
+      "key": "active||巨獸暴擊",
+      "kind": "active",
+      "name": "巨獸暴擊",
+      "note": "[Fable 5.2] 延遲全體敵人 1 回合；依首批 Combo 增加相同 Combo",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "add-combo",
+        "delay"
+      ]
+    },
+    "active||幻影流星": {
+      "key": "active||幻影流星",
+      "kind": "active",
+      "name": "幻影流星",
+      "note": "[Fable 5.2] 消除屬性符石時個人追打同屬性攻擊",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "extra-hit-self"
+      ]
+    },
+    "active||延緩": {
+      "key": "active||延緩",
+      "kind": "active",
+      "name": "延緩",
+      "note": "[Fable 5.2] 延遲全體敵人行動（掩眼幻術依敵人數增加回合）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "delay"
+      ]
+    },
+    "active||怒吼": {
+      "key": "active||怒吼",
+      "kind": "active",
+      "name": "怒吼",
+      "note": "[Fable 5.2] 延遲全體敵人；全隊回復力減至 0；所有符石分別兼具水、光、暗效果",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "attr-share-dark",
+        "attr-share-earth",
+        "attr-share-fire",
+        "attr-share-heart",
+        "attr-share-light",
+        "attr-share-water",
+        "delay",
+        "self-recovery-down"
+      ]
+    },
+    "active||怒空摘星": {
+      "key": "active||怒空摘星",
+      "kind": "active",
+      "name": "怒空摘星",
+      "note": "[Fable 5.2] 明確比例減傷（部分依消除符石或成員數累積）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "damage-reduction"
+      ]
+    },
+    "active||悟道靈智": {
+      "key": "active||悟道靈智",
+      "kind": "active",
+      "name": "悟道靈智",
+      "note": "[Fable 5.2] 首 9 粒掉落必定為光獸族符石",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "guaranteed-drop-light"
+      ]
+    },
+    "active||惑": {
+      "key": "active||惑",
+      "kind": "active",
+      "name": "惑",
+      "note": "[Fable 5.2] 敵方互相或自我進行 1 次攻擊（魅惑）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "charm-enemy"
+      ]
+    },
+    "active||惡魔的幻象 ‧ 凝": {
+      "key": "active||惡魔的幻象 ‧ 凝",
+      "kind": "active",
+      "name": "惡魔的幻象 ‧ 凝",
+      "note": "[Fable 5.2] 生命力變為總生命力 100%；全隊回復力減至 0",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "heal",
+        "self-recovery-down"
+      ]
+    },
+    "active||抹消": {
+      "key": "active||抹消",
+      "kind": "active",
+      "name": "抹消",
+      "note": "[Fable 5.2] 全體敵人攻擊力弱化 70%，持續 2 回合（雄英高校隊長 4 回合）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "enemy-attack-down"
+      ]
+    },
+    "active||捨生換夕": {
+      "key": "active||捨生換夕",
+      "kind": "active",
+      "name": "捨生換夕",
+      "note": "[Fable 5.2] 敵方無法行動；每回合扣除自身 15% 生命力",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "immobilize",
+        "self-hp-drain"
+      ]
+    },
+    "active||捨生換夕 ‧ 強": {
+      "key": "active||捨生換夕 ‧ 強",
+      "kind": "active",
+      "name": "捨生換夕 ‧ 強",
+      "note": "[Fable 5.2] 敵方無法行動；每回合扣除自身 15% 生命力",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "immobilize",
+        "self-hp-drain"
+      ]
+    },
+    "active||捨生換日": {
+      "key": "active||捨生換日",
+      "kind": "active",
+      "name": "捨生換日",
+      "note": "[Fable 5.2] 敵方無法行動；每回合扣除自身 15% 生命力",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "immobilize",
+        "self-hp-drain"
+      ]
+    },
+    "active||控壓": {
+      "key": "active||控壓",
+      "kind": "active",
+      "name": "控壓",
+      "note": "[Fable 5.2] 全體敵人攻擊力弱化 20%",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "enemy-attack-down"
+      ]
+    },
+    "active||掩眼幻術": {
+      "key": "active||掩眼幻術",
+      "kind": "active",
+      "name": "掩眼幻術",
+      "note": "[Fable 5.2] 延遲全體敵人行動（掩眼幻術依敵人數增加回合）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "delay"
+      ]
+    },
+    "active||旋風一擊": {
+      "key": "active||旋風一擊",
+      "kind": "active",
+      "name": "旋風一擊",
+      "note": "[Fable 5.2] 對敵方造成 N 倍屬性傷害，屬直傷型技能傷害",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "direct-damage"
+      ]
+    },
+    "active||旋風崩擊": {
+      "key": "active||旋風崩擊",
+      "kind": "active",
+      "name": "旋風崩擊",
+      "note": "[Fable 5.2] 對敵方造成 N 倍屬性傷害，屬直傷型技能傷害",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "direct-damage"
+      ]
+    },
+    "active||旋風強擊": {
+      "key": "active||旋風強擊",
+      "kind": "active",
+      "name": "旋風強擊",
+      "note": "[Fable 5.2] 對敵方造成 N 倍屬性傷害，屬直傷型技能傷害",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "direct-damage"
+      ]
+    },
+    "active||旋風斬": {
+      "key": "active||旋風斬",
+      "kind": "active",
+      "name": "旋風斬",
+      "note": "[Fable 5.2] 對敵方全體造成 200 萬木傷；2 回合減少 70% 所受傷害",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "damage-reduction",
+        "direct-damage"
+      ]
+    },
+    "active||暗屬印記": {
+      "key": "active||暗屬印記",
+      "kind": "active",
+      "name": "暗屬印記",
+      "note": "[Fable 5.2] 屬性印記使該屬傷害持續提升",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "damage-up"
+      ]
+    },
+    "active||暗影怒擊": {
+      "key": "active||暗影怒擊",
+      "kind": "active",
+      "name": "暗影怒擊",
+      "note": "[Fable 5.2] 對敵方造成 N 倍屬性傷害，屬直傷型技能傷害",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "direct-damage"
+      ]
+    },
+    "active||暗影攻擊": {
+      "key": "active||暗影攻擊",
+      "kind": "active",
+      "name": "暗影攻擊",
+      "note": "[Fable 5.2] 對敵方造成 N 倍屬性傷害，屬直傷型技能傷害",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "direct-damage"
+      ]
+    },
+    "active||暗影猛擊": {
+      "key": "active||暗影猛擊",
+      "kind": "active",
+      "name": "暗影猛擊",
+      "note": "[Fable 5.2] 對敵方造成 N 倍屬性傷害，屬直傷型技能傷害",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "direct-damage"
+      ]
+    },
+    "active||暗影猛擊 ‧ 強": {
+      "key": "active||暗影猛擊 ‧ 強",
+      "kind": "active",
+      "name": "暗影猛擊 ‧ 強",
+      "note": "[Fable 5.2] 對敵方造成 N 倍屬性傷害，屬直傷型技能傷害",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "direct-damage"
+      ]
+    },
+    "active||暗影轟擊": {
+      "key": "active||暗影轟擊",
+      "kind": "active",
+      "name": "暗影轟擊",
+      "note": "[Fable 5.2] 對敵方造成 N 倍屬性傷害，屬直傷型技能傷害",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "direct-damage"
+      ]
+    },
+    "active||暗影進擊": {
+      "key": "active||暗影進擊",
+      "kind": "active",
+      "name": "暗影進擊",
+      "note": "[Fable 5.2] 造成 3 倍暗傷且擊斃可再次發動，屬直傷",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "direct-damage"
+      ]
+    },
+    "active||暗戈暴擊": {
+      "key": "active||暗戈暴擊",
+      "kind": "active",
+      "name": "暗戈暴擊",
+      "note": "[Fable 5.2] 對敵方進行 N 次屬性攻擊，屬多段直傷",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "direct-damage"
+      ]
+    },
+    "active||暗戈狂擊": {
+      "key": "active||暗戈狂擊",
+      "kind": "active",
+      "name": "暗戈狂擊",
+      "note": "[Fable 5.2] 對敵方進行 N 次屬性攻擊，屬多段直傷",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "direct-damage"
+      ]
+    },
+    "active||暗戈猛擊": {
+      "key": "active||暗戈猛擊",
+      "kind": "active",
+      "name": "暗戈猛擊",
+      "note": "[Fable 5.2] 對敵方進行 N 次屬性攻擊，屬多段直傷",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "direct-damage"
+      ]
+    },
+    "active||暗戈連擊": {
+      "key": "active||暗戈連擊",
+      "kind": "active",
+      "name": "暗戈連擊",
+      "note": "[Fable 5.2] 對敵方進行 N 次屬性攻擊，屬多段直傷",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "direct-damage"
+      ]
+    },
+    "active||暗色一擊": {
+      "key": "active||暗色一擊",
+      "kind": "active",
+      "name": "暗色一擊",
+      "note": "[Fable 5.2] 對敵方造成 N 倍屬性傷害，屬直傷型技能傷害",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "direct-damage"
+      ]
+    },
+    "active||暗色崩擊": {
+      "key": "active||暗色崩擊",
+      "kind": "active",
+      "name": "暗色崩擊",
+      "note": "[Fable 5.2] 對敵方造成 N 倍屬性傷害，屬直傷型技能傷害",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "direct-damage"
+      ]
+    },
+    "active||暗色強擊": {
+      "key": "active||暗色強擊",
+      "kind": "active",
+      "name": "暗色強擊",
+      "note": "[Fable 5.2] 對敵方造成 N 倍屬性傷害，屬直傷型技能傷害",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "direct-damage"
+      ]
+    },
+    "active||暴食": {
+      "key": "active||暴食",
+      "kind": "active",
+      "name": "暴食",
+      "note": "[Fable 5.2] 將我方所受傷害轉化為我方生命力",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "lifesteal"
+      ]
+    },
+    "active||木屬印記": {
+      "key": "active||木屬印記",
+      "kind": "active",
+      "name": "木屬印記",
+      "note": "[Fable 5.2] 屬性印記使該屬傷害持續提升",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "damage-up"
+      ]
+    },
+    "active||械能之護": {
+      "key": "active||械能之護",
+      "kind": "active",
+      "name": "械能之護",
+      "note": "[Fable 5.2] 依機械族成員數減少所受傷害，最高 100%（比例式，非明確減至 0）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "damage-reduction"
+      ]
+    },
+    "active||橫掃怒擊 ‧ 光": {
+      "key": "active||橫掃怒擊 ‧ 光",
+      "kind": "active",
+      "name": "橫掃怒擊 ‧ 光",
+      "note": "[Fable 5.2] 對敵方進行 N 次屬性攻擊，屬多段直傷",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "direct-damage"
+      ]
+    },
+    "active||橫掃怒擊 ‧ 暗": {
+      "key": "active||橫掃怒擊 ‧ 暗",
+      "kind": "active",
+      "name": "橫掃怒擊 ‧ 暗",
+      "note": "[Fable 5.2] 對敵方進行 N 次屬性攻擊，屬多段直傷",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "direct-damage"
+      ]
+    },
+    "active||橫掃怒擊 ‧ 木": {
+      "key": "active||橫掃怒擊 ‧ 木",
+      "kind": "active",
+      "name": "橫掃怒擊 ‧ 木",
+      "note": "[Fable 5.2] 對敵方進行 N 次屬性攻擊，屬多段直傷",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "direct-damage"
+      ]
+    },
+    "active||橫掃怒擊 ‧ 水": {
+      "key": "active||橫掃怒擊 ‧ 水",
+      "kind": "active",
+      "name": "橫掃怒擊 ‧ 水",
+      "note": "[Fable 5.2] 對敵方進行 N 次屬性攻擊，屬多段直傷",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "direct-damage"
+      ]
+    },
+    "active||橫掃怒擊 ‧ 火": {
+      "key": "active||橫掃怒擊 ‧ 火",
+      "kind": "active",
+      "name": "橫掃怒擊 ‧ 火",
+      "note": "[Fable 5.2] 對敵方進行 N 次屬性攻擊，屬多段直傷",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "direct-damage"
+      ]
+    },
+    "active||橫掃攻擊 ‧ 光": {
+      "key": "active||橫掃攻擊 ‧ 光",
+      "kind": "active",
+      "name": "橫掃攻擊 ‧ 光",
+      "note": "[Fable 5.2] 對敵方進行 N 次屬性攻擊，屬多段直傷",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "direct-damage"
+      ]
+    },
+    "active||橫掃攻擊 ‧ 暗": {
+      "key": "active||橫掃攻擊 ‧ 暗",
+      "kind": "active",
+      "name": "橫掃攻擊 ‧ 暗",
+      "note": "[Fable 5.2] 對敵方進行 N 次屬性攻擊，屬多段直傷",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "direct-damage"
+      ]
+    },
+    "active||橫掃攻擊 ‧ 木": {
+      "key": "active||橫掃攻擊 ‧ 木",
+      "kind": "active",
+      "name": "橫掃攻擊 ‧ 木",
+      "note": "[Fable 5.2] 對敵方進行 N 次屬性攻擊，屬多段直傷",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "direct-damage"
+      ]
+    },
+    "active||橫掃攻擊 ‧ 水": {
+      "key": "active||橫掃攻擊 ‧ 水",
+      "kind": "active",
+      "name": "橫掃攻擊 ‧ 水",
+      "note": "[Fable 5.2] 對敵方進行 N 次屬性攻擊，屬多段直傷",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "direct-damage"
+      ]
+    },
+    "active||橫掃攻擊 ‧ 火": {
+      "key": "active||橫掃攻擊 ‧ 火",
+      "kind": "active",
+      "name": "橫掃攻擊 ‧ 火",
+      "note": "[Fable 5.2] 對敵方進行 N 次屬性攻擊，屬多段直傷",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "direct-damage"
+      ]
+    },
+    "active||武之控壓": {
+      "key": "active||武之控壓",
+      "kind": "active",
+      "name": "武之控壓",
+      "note": "[Fable 5.2] 全隊攻擊力 1.5 倍；敵人攻擊力弱化 80%",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "damage-up",
+        "enemy-attack-down"
+      ]
+    },
+    "active||武之控壓 ‧ 強": {
+      "key": "active||武之控壓 ‧ 強",
+      "kind": "active",
+      "name": "武之控壓 ‧ 強",
+      "note": "[Fable 5.2] 全隊攻擊力 1.8 倍；敵人攻擊力弱化 85%",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "damage-up",
+        "enemy-attack-down"
+      ]
+    },
+    "active||氣鋼鬥衣": {
+      "key": "active||氣鋼鬥衣",
+      "kind": "active",
+      "name": "氣鋼鬥衣",
+      "note": "[Fable 5.2] 變身；每消除 1 個附加效果減傷 25% 最多 100%",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "damage-reduction",
+        "transform"
+      ]
+    },
+    "active||水之治癒術": {
+      "key": "active||水之治癒術",
+      "kind": "active",
+      "name": "水之治癒術",
+      "note": "[Fable 5.2] 移除 3 橫行符石；每消除 1 組水符石回復 3000 點",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "heal",
+        "rune-remove"
+      ]
+    },
+    "active||水屬印記": {
+      "key": "active||水屬印記",
+      "kind": "active",
+      "name": "水屬印記",
+      "note": "[Fable 5.2] 屬性印記使該屬傷害持續提升",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "damage-up"
+      ]
+    },
+    "active||水波怒擊": {
+      "key": "active||水波怒擊",
+      "kind": "active",
+      "name": "水波怒擊",
+      "note": "[Fable 5.2] 對敵方造成 N 倍屬性傷害，屬直傷型技能傷害",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "direct-damage"
+      ]
+    },
+    "active||水波攻擊": {
+      "key": "active||水波攻擊",
+      "kind": "active",
+      "name": "水波攻擊",
+      "note": "[Fable 5.2] 對敵方造成 N 倍屬性傷害，屬直傷型技能傷害",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "direct-damage"
+      ]
+    },
+    "active||水波猛擊": {
+      "key": "active||水波猛擊",
+      "kind": "active",
+      "name": "水波猛擊",
+      "note": "[Fable 5.2] 對敵方造成 N 倍屬性傷害，屬直傷型技能傷害",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "direct-damage"
+      ]
+    },
+    "active||水波猛擊 ‧ 強": {
+      "key": "active||水波猛擊 ‧ 強",
+      "kind": "active",
+      "name": "水波猛擊 ‧ 強",
+      "note": "[Fable 5.2] 對敵方造成 N 倍屬性傷害，屬直傷型技能傷害",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "direct-damage"
+      ]
+    },
+    "active||水波轟擊": {
+      "key": "active||水波轟擊",
+      "kind": "active",
+      "name": "水波轟擊",
+      "note": "[Fable 5.2] 對敵方造成 N 倍屬性傷害，屬直傷型技能傷害",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "direct-damage"
+      ]
+    },
+    "active||水波進擊": {
+      "key": "active||水波進擊",
+      "kind": "active",
+      "name": "水波進擊",
+      "note": "[Fable 5.2] 造成 3 倍屬性傷害且擊斃可再次發動，屬直傷",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "direct-damage"
+      ]
+    },
+    "active||治癒之心": {
+      "key": "active||治癒之心",
+      "kind": "active",
+      "name": "治癒之心",
+      "note": "[Fable 5.2] 回復效果提升 2 倍（持續至沒有消除心符石）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "recovery-up"
+      ]
+    },
+    "active||治癒之靈": {
+      "key": "active||治癒之靈",
+      "kind": "active",
+      "name": "治癒之靈",
+      "note": "[Fable 5.2] 回復效果提升 2 倍（消除心符石期間）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "recovery-up"
+      ]
+    },
+    "active||流水暴擊": {
+      "key": "active||流水暴擊",
+      "kind": "active",
+      "name": "流水暴擊",
+      "note": "[Fable 5.2] 對敵方進行 N 次屬性攻擊，屬多段直傷",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "direct-damage"
+      ]
+    },
+    "active||流水狂擊": {
+      "key": "active||流水狂擊",
+      "kind": "active",
+      "name": "流水狂擊",
+      "note": "[Fable 5.2] 對敵方進行 N 次屬性攻擊，屬多段直傷",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "direct-damage"
+      ]
+    },
+    "active||流水猛擊": {
+      "key": "active||流水猛擊",
+      "kind": "active",
+      "name": "流水猛擊",
+      "note": "[Fable 5.2] 對敵方進行 N 次屬性攻擊，屬多段直傷",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "direct-damage"
+      ]
+    },
+    "active||流水連擊": {
+      "key": "active||流水連擊",
+      "kind": "active",
+      "name": "流水連擊",
+      "note": "[Fable 5.2] 對敵方進行 N 次屬性攻擊，屬多段直傷",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "direct-damage"
+      ]
+    },
+    "active||混": {
+      "key": "active||混",
+      "kind": "active",
+      "name": "混",
+      "note": "[Fable 5.2] 每消除 1 種屬性必定掉落 6 粒水符石",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "guaranteed-drop-water"
+      ]
+    },
+    "active||火屬印記": {
+      "key": "active||火屬印記",
+      "kind": "active",
+      "name": "火屬印記",
+      "note": "[Fable 5.2] 屬性印記使該屬傷害持續提升",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "damage-up"
+      ]
+    },
+    "active||火焰怒擊": {
+      "key": "active||火焰怒擊",
+      "kind": "active",
+      "name": "火焰怒擊",
+      "note": "[Fable 5.2] 對敵方造成 N 倍屬性傷害，屬直傷型技能傷害",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "direct-damage"
+      ]
+    },
+    "active||火焰攻擊": {
+      "key": "active||火焰攻擊",
+      "kind": "active",
+      "name": "火焰攻擊",
+      "note": "[Fable 5.2] 對敵方造成 N 倍屬性傷害，屬直傷型技能傷害",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "direct-damage"
+      ]
+    },
+    "active||火焰猛擊": {
+      "key": "active||火焰猛擊",
+      "kind": "active",
+      "name": "火焰猛擊",
+      "note": "[Fable 5.2] 對敵方造成 N 倍屬性傷害，屬直傷型技能傷害",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "direct-damage"
+      ]
+    },
+    "active||火焰猛擊 ‧ 強": {
+      "key": "active||火焰猛擊 ‧ 強",
+      "kind": "active",
+      "name": "火焰猛擊 ‧ 強",
+      "note": "[Fable 5.2] 對敵方造成 N 倍屬性傷害，屬直傷型技能傷害",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "direct-damage"
+      ]
+    },
+    "active||火焰轟擊": {
+      "key": "active||火焰轟擊",
+      "kind": "active",
+      "name": "火焰轟擊",
+      "note": "[Fable 5.2] 對敵方造成 N 倍屬性傷害，屬直傷型技能傷害",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "direct-damage"
+      ]
+    },
+    "active||火焰進擊": {
+      "key": "active||火焰進擊",
+      "kind": "active",
+      "name": "火焰進擊",
+      "note": "[Fable 5.2] 造成 3 倍屬性傷害且擊斃可再次發動，屬直傷",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "direct-damage"
+      ]
+    },
+    "active||火龍大進擊": {
+      "key": "active||火龍大進擊",
+      "kind": "active",
+      "name": "火龍大進擊",
+      "note": "[Fable 5.2] 對敵方造成 N 倍屬性傷害，屬直傷型技能傷害",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "direct-damage"
+      ]
+    },
+    "active||烈炎一擊": {
+      "key": "active||烈炎一擊",
+      "kind": "active",
+      "name": "烈炎一擊",
+      "note": "[Fable 5.2] 對敵方造成 N 倍屬性傷害，屬直傷型技能傷害",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "direct-damage"
+      ]
+    },
+    "active||烈炎崩擊": {
+      "key": "active||烈炎崩擊",
+      "kind": "active",
+      "name": "烈炎崩擊",
+      "note": "[Fable 5.2] 對敵方造成 N 倍屬性傷害，屬直傷型技能傷害",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "direct-damage"
+      ]
+    },
+    "active||烈炎強擊": {
+      "key": "active||烈炎強擊",
+      "kind": "active",
+      "name": "烈炎強擊",
+      "note": "[Fable 5.2] 對敵方造成 N 倍屬性傷害，屬直傷型技能傷害",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "direct-damage"
+      ]
+    },
+    "active||烈焰暴擊": {
+      "key": "active||烈焰暴擊",
+      "kind": "active",
+      "name": "烈焰暴擊",
+      "note": "[Fable 5.2] 對敵方進行 N 次屬性攻擊，屬多段直傷",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "direct-damage"
+      ]
+    },
+    "active||烈焰狂擊": {
+      "key": "active||烈焰狂擊",
+      "kind": "active",
+      "name": "烈焰狂擊",
+      "note": "[Fable 5.2] 對敵方進行 N 次屬性攻擊，屬多段直傷",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "direct-damage"
+      ]
+    },
+    "active||烈焰猛擊": {
+      "key": "active||烈焰猛擊",
+      "kind": "active",
+      "name": "烈焰猛擊",
+      "note": "[Fable 5.2] 對敵方進行 N 次屬性攻擊，屬多段直傷",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "direct-damage"
+      ]
+    },
+    "active||烈焰連擊": {
+      "key": "active||烈焰連擊",
+      "kind": "active",
+      "name": "烈焰連擊",
+      "note": "[Fable 5.2] 對敵方進行 N 次屬性攻擊，屬多段直傷",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "direct-damage"
+      ]
+    },
+    "active||烈焰魔彈": {
+      "key": "active||烈焰魔彈",
+      "kind": "active",
+      "name": "烈焰魔彈",
+      "note": "[Fable 5.2] 移除 3 橫行符石；火屬性成員攻擊無視敵人防禦力",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "defense-break",
+        "rune-remove"
+      ]
+    },
+    "active||無價的瑰寶": {
+      "key": "active||無價的瑰寶",
+      "kind": "active",
+      "name": "無價的瑰寶",
+      "note": "[Fable 5.2] 「瘋頭」系列稀有收藏卡，無任何實戰效果",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "skip": true
+    },
+    "active||照亮一切的光": {
+      "key": "active||照亮一切的光",
+      "kind": "active",
+      "name": "照亮一切的光",
+      "note": "[Fable 5.2] 敵人攻擊力減至 50% 並將被減去部分加入自身攻擊力",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "attack-absorption",
+        "enemy-attack-down"
+      ]
+    },
+    "active||片葉暴擊": {
+      "key": "active||片葉暴擊",
+      "kind": "active",
+      "name": "片葉暴擊",
+      "note": "[Fable 5.2] 對敵方進行 N 次屬性攻擊，屬多段直傷",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "direct-damage"
+      ]
+    },
+    "active||片葉狂擊": {
+      "key": "active||片葉狂擊",
+      "kind": "active",
+      "name": "片葉狂擊",
+      "note": "[Fable 5.2] 對敵方進行 N 次屬性攻擊，屬多段直傷",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "direct-damage"
+      ]
+    },
+    "active||片葉猛擊": {
+      "key": "active||片葉猛擊",
+      "kind": "active",
+      "name": "片葉猛擊",
+      "note": "[Fable 5.2] 對敵方進行 N 次屬性攻擊，屬多段直傷",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "direct-damage"
+      ]
+    },
+    "active||片葉連擊": {
+      "key": "active||片葉連擊",
+      "kind": "active",
+      "name": "片葉連擊",
+      "note": "[Fable 5.2] 對敵方進行 N 次屬性攻擊，屬多段直傷",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "direct-damage"
+      ]
+    },
+    "active||猛鷙之焰": {
+      "key": "active||猛鷙之焰",
+      "kind": "active",
+      "name": "猛鷙之焰",
+      "note": "[Fable 5.2] 明確比例減傷（部分依消除符石或成員數累積）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "damage-reduction"
+      ]
+    },
+    "active||玩具修理者": {
+      "key": "active||玩具修理者",
+      "kind": "active",
+      "name": "玩具修理者",
+      "note": "[Fable 5.2] 直接或依條件回復生命力",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "heal"
+      ]
+    },
+    "active||生命吸取": {
+      "key": "active||生命吸取",
+      "kind": "active",
+      "name": "生命吸取",
+      "note": "[Fable 5.2] 敵方所受傷害的一定比例轉化為我方生命力",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "lifesteal"
+      ]
+    },
+    "active||生命吸取 ‧ 連綿": {
+      "key": "active||生命吸取 ‧ 連綿",
+      "kind": "active",
+      "name": "生命吸取 ‧ 連綿",
+      "note": "[Fable 5.2] 敵方所受傷害的一定比例轉化為我方生命力",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "lifesteal"
+      ]
+    },
+    "active||生命採摘": {
+      "key": "active||生命採摘",
+      "kind": "active",
+      "name": "生命採摘",
+      "note": "[Fable 5.2] 敵方所受傷害的一定比例轉化為我方生命力",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "lifesteal"
+      ]
+    },
+    "active||生靈採捕": {
+      "key": "active||生靈採捕",
+      "kind": "active",
+      "name": "生靈採捕",
+      "note": "[Fable 5.2] 敵方所受傷害的一定比例轉化為我方生命力",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "lifesteal"
+      ]
+    },
+    "active||百萬大錘蒸汽": {
+      "key": "active||百萬大錘蒸汽",
+      "kind": "active",
+      "name": "百萬大錘蒸汽",
+      "note": "[Fable 5.2] 依首批消除連擊數增加相同 Combo",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "add-combo"
+      ]
+    },
+    "active||神境月圓": {
+      "key": "active||神境月圓",
+      "kind": "active",
+      "name": "神境月圓",
+      "note": "[Fable 5.2] 直接或依條件回復生命力",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "heal"
+      ]
+    },
+    "active||神聖結界": {
+      "key": "active||神聖結界",
+      "kind": "active",
+      "name": "神聖結界",
+      "note": "[Fable 5.2] 直接或依條件回復生命力",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "heal"
+      ]
+    },
+    "active||種族之喚 ‧ 暗": {
+      "key": "active||種族之喚 ‧ 暗",
+      "kind": "active",
+      "name": "種族之喚 ‧ 暗",
+      "note": "[Fable 5.2] 每消除 1 種屬性必定掉落 5 粒暗符石",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "guaranteed-drop-dark"
+      ]
+    },
+    "active||穹天之光": {
+      "key": "active||穹天之光",
+      "kind": "active",
+      "name": "穹天之光",
+      "note": "[Fable 5.2] 心（或暗）符石掉落率降至 0，機率轉移至指定屬性",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "drop-ban",
+        "drop-increase"
+      ]
+    },
+    "active||符文交疊 ‧ 日": {
+      "key": "active||符文交疊 ‧ 日",
+      "kind": "active",
+      "name": "符文交疊 ‧ 日",
+      "note": "[Fable 5.2] 所有符石分別兼具水、光、心符石效果",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "attr-share-dark",
+        "attr-share-earth",
+        "attr-share-fire",
+        "attr-share-heart",
+        "attr-share-light",
+        "attr-share-water"
+      ]
+    },
+    "active||符文交疊 ‧ 月": {
+      "key": "active||符文交疊 ‧ 月",
+      "kind": "active",
+      "name": "符文交疊 ‧ 月",
+      "note": "[Fable 5.2] 所有符石分別兼具火、木、暗符石效果（每個屬性皆可兼具其他屬性）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "attr-share-dark",
+        "attr-share-earth",
+        "attr-share-fire",
+        "attr-share-heart",
+        "attr-share-light",
+        "attr-share-water"
+      ]
+    },
+    "active||結界術 ‧ 幽冥": {
+      "key": "active||結界術 ‧ 幽冥",
+      "kind": "active",
+      "name": "結界術 ‧ 幽冥",
+      "note": "[Fable 5.2] 每直行消除 1 組 4 粒以上，該直行產生 2 粒暗符石",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "guaranteed-drop-dark"
+      ]
+    },
+    "active||結界術 ‧ 玄光": {
+      "key": "active||結界術 ‧ 玄光",
+      "kind": "active",
+      "name": "結界術 ‧ 玄光",
+      "note": "[Fable 5.2] 每直行消除 1 組 4 粒以上，該直行產生 2 粒光符石",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "guaranteed-drop-light"
+      ]
+    },
+    "active||結界術 ‧ 靈": {
+      "key": "active||結界術 ‧ 靈",
+      "kind": "active",
+      "name": "結界術 ‧ 靈",
+      "note": "[Fable 5.2] 每直行消除 1 組 4 粒以上，該直行產生 2 粒心符石",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "guaranteed-drop-heart"
+      ]
+    },
+    "active||絕命危機": {
+      "key": "active||絕命危機",
+      "kind": "active",
+      "name": "絕命危機",
+      "note": "[Fable 5.2] 生命力扣至 1，並將被扣減的生命力加入自身攻擊力",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "king-fist",
+        "self-hp-drain"
+      ]
+    },
+    "active||絕地反擊 ‧ 水": {
+      "key": "active||絕地反擊 ‧ 水",
+      "kind": "active",
+      "name": "絕地反擊 ‧ 水",
+      "note": "[Fable 5.2] 心（或暗）符石掉落率降至 0，機率轉移至指定屬性",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "drop-ban",
+        "drop-increase"
+      ]
+    },
+    "active||綁架傀儡": {
+      "key": "active||綁架傀儡",
+      "kind": "active",
+      "name": "綁架傀儡",
+      "note": "[Fable 5.2] 敵方互相或自我攻擊；效果期間敵人防禦力變 0",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "charm-enemy",
+        "enemy-defense-down"
+      ]
+    },
+    "active||緊急防禦": {
+      "key": "active||緊急防禦",
+      "kind": "active",
+      "name": "緊急防禦",
+      "note": "[Fable 5.2] 明確比例減傷（部分依消除符石或成員數累積）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "damage-reduction"
+      ]
+    },
+    "active||群起而攻 ‧ 獸": {
+      "key": "active||群起而攻 ‧ 獸",
+      "kind": "active",
+      "name": "群起而攻 ‧ 獸",
+      "note": "[Fable 5.2] 每個獸類成員追打攻擊 1 次",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "extra-hit-team"
+      ]
+    },
+    "active||群龍壓迫": {
+      "key": "active||群龍壓迫",
+      "kind": "active",
+      "name": "群龍壓迫",
+      "note": "[Fable 5.2] 明確比例減傷（部分依消除符石或成員數累積）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "damage-reduction"
+      ]
+    },
+    "active||聖言詠歌": {
+      "key": "active||聖言詠歌",
+      "kind": "active",
+      "name": "聖言詠歌",
+      "note": "[Fable 5.2] 心（或暗）符石掉落率降至 0，機率轉移至指定屬性",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "drop-ban",
+        "drop-increase"
+      ]
+    },
+    "active||能源再生": {
+      "key": "active||能源再生",
+      "kind": "active",
+      "name": "能源再生",
+      "note": "[Fable 5.2] 直接或依條件回復生命力",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "heal"
+      ]
+    },
+    "active||自然之護": {
+      "key": "active||自然之護",
+      "kind": "active",
+      "name": "自然之護",
+      "note": "[Fable 5.2] 明確比例減傷（部分依消除符石或成員數累積）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "damage-reduction"
+      ]
+    },
+    "active||自然之護 ‧ 強": {
+      "key": "active||自然之護 ‧ 強",
+      "kind": "active",
+      "name": "自然之護 ‧ 強",
+      "note": "[Fable 5.2] 明確比例減傷（部分依消除符石或成員數累積）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "damage-reduction"
+      ]
+    },
+    "active||艾莉亞的親和": {
+      "key": "active||艾莉亞的親和",
+      "kind": "active",
+      "name": "艾莉亞的親和",
+      "note": "[Fable 5.2] 明確比例減傷（部分依消除符石或成員數累積）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "damage-reduction"
+      ]
+    },
+    "active||芳香四溢 ‧ 光": {
+      "key": "active||芳香四溢 ‧ 光",
+      "kind": "active",
+      "name": "芳香四溢 ‧ 光",
+      "note": "[Fable 5.2] 直接或依條件回復生命力",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "heal"
+      ]
+    },
+    "active||芳香四溢 ‧ 暗": {
+      "key": "active||芳香四溢 ‧ 暗",
+      "kind": "active",
+      "name": "芳香四溢 ‧ 暗",
+      "note": "[Fable 5.2] 直接或依條件回復生命力",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "heal"
+      ]
+    },
+    "active||芳香四溢 ‧ 木": {
+      "key": "active||芳香四溢 ‧ 木",
+      "kind": "active",
+      "name": "芳香四溢 ‧ 木",
+      "note": "[Fable 5.2] 直接或依條件回復生命力",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "heal"
+      ]
+    },
+    "active||芳香四溢 ‧ 水": {
+      "key": "active||芳香四溢 ‧ 水",
+      "kind": "active",
+      "name": "芳香四溢 ‧ 水",
+      "note": "[Fable 5.2] 直接或依條件回復生命力",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "heal"
+      ]
+    },
+    "active||芳香四溢 ‧ 火": {
+      "key": "active||芳香四溢 ‧ 火",
+      "kind": "active",
+      "name": "芳香四溢 ‧ 火",
+      "note": "[Fable 5.2] 直接或依條件回復生命力",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "heal"
+      ]
+    },
+    "active||蓄能傳承 ‧ 心": {
+      "key": "active||蓄能傳承 ‧ 心",
+      "kind": "active",
+      "name": "蓄能傳承 ‧ 心",
+      "note": "[Fable 5.2] 將與累積回合同等數量的符石轉為心符石（最多 7 粒）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "rune-convert"
+      ]
+    },
+    "active||蝶之翼": {
+      "key": "active||蝶之翼",
+      "kind": "active",
+      "name": "蝶之翼",
+      "note": "[Fable 5.2] 明確比例減傷（部分依消除符石或成員數累積）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "damage-reduction"
+      ]
+    },
+    "active||蠍尾攻擊": {
+      "key": "active||蠍尾攻擊",
+      "kind": "active",
+      "name": "蠍尾攻擊",
+      "note": "[Fable 5.2] 自身攻擊對水屬性目標額外 6 倍",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "damage-up"
+      ]
+    },
+    "active||誓鳥之志": {
+      "key": "active||誓鳥之志",
+      "kind": "active",
+      "name": "誓鳥之志",
+      "note": "[Fable 5.2] 下回合追加上回合的 Ex.Combo 數目",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "add-ex-combo"
+      ]
+    },
+    "active||赤色咬噬": {
+      "key": "active||赤色咬噬",
+      "kind": "active",
+      "name": "赤色咬噬",
+      "note": "[Fable 5.2] 消耗敵方 5% 現有生命力並轉化為我方生命力",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "lifesteal"
+      ]
+    },
+    "active||辣妹": {
+      "key": "active||辣妹",
+      "kind": "active",
+      "name": "辣妹",
+      "note": "[Fable 5.2] 自身 CD-5、轉換替身模式；2 回合敵人攻擊力減少 80%",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "cd-reduce",
+        "enemy-attack-down"
+      ]
+    },
+    "active||迅猛追擊": {
+      "key": "active||迅猛追擊",
+      "kind": "active",
+      "name": "迅猛追擊",
+      "note": "[Fable 5.2] 每首批消除 1 組指定符石追打 1 次（最多 10 次）並回復 10%",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "extra-hit-self",
+        "heal"
+      ]
+    },
+    "active||進擊之癲": {
+      "key": "active||進擊之癲",
+      "kind": "active",
+      "name": "進擊之癲",
+      "note": "[Fable 5.2] 依首批消除連擊數增加相同 Combo",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "add-combo"
+      ]
+    },
+    "active||逼力凝視": {
+      "key": "active||逼力凝視",
+      "kind": "active",
+      "name": "逼力凝視",
+      "note": "[Fable 5.2] 消除心符石時無視全體敵人防禦力",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "defense-break"
+      ]
+    },
+    "active||重力鎮壓": {
+      "key": "active||重力鎮壓",
+      "kind": "active",
+      "name": "重力鎮壓",
+      "note": "[Fable 5.2] 1–2 回合內敵方全體無法行動",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "immobilize"
+      ]
+    },
+    "active||金光一擊": {
+      "key": "active||金光一擊",
+      "kind": "active",
+      "name": "金光一擊",
+      "note": "[Fable 5.2] 對敵方造成 N 倍屬性傷害，屬直傷型技能傷害",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "direct-damage"
+      ]
+    },
+    "active||金光崩擊": {
+      "key": "active||金光崩擊",
+      "kind": "active",
+      "name": "金光崩擊",
+      "note": "[Fable 5.2] 對敵方造成 N 倍屬性傷害，屬直傷型技能傷害",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "direct-damage"
+      ]
+    },
+    "active||金光強擊": {
+      "key": "active||金光強擊",
+      "kind": "active",
+      "name": "金光強擊",
+      "note": "[Fable 5.2] 對敵方造成 N 倍屬性傷害，屬直傷型技能傷害",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "direct-damage"
+      ]
+    },
+    "active||針人": {
+      "key": "active||針人",
+      "kind": "active",
+      "name": "針人",
+      "note": "[Fable 5.2] 1–2 回合內敵方全體無法行動",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "immobilize"
+      ]
+    },
+    "active||閃光怒擊": {
+      "key": "active||閃光怒擊",
+      "kind": "active",
+      "name": "閃光怒擊",
+      "note": "[Fable 5.2] 對敵方造成 N 倍屬性傷害，屬直傷型技能傷害",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "direct-damage"
+      ]
+    },
+    "active||閃光攻擊": {
+      "key": "active||閃光攻擊",
+      "kind": "active",
+      "name": "閃光攻擊",
+      "note": "[Fable 5.2] 對敵方造成 N 倍屬性傷害，屬直傷型技能傷害",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "direct-damage"
+      ]
+    },
+    "active||閃光猛擊": {
+      "key": "active||閃光猛擊",
+      "kind": "active",
+      "name": "閃光猛擊",
+      "note": "[Fable 5.2] 對敵方造成 N 倍屬性傷害，屬直傷型技能傷害",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "direct-damage"
+      ]
+    },
+    "active||閃光猛擊 ‧ 強": {
+      "key": "active||閃光猛擊 ‧ 強",
+      "kind": "active",
+      "name": "閃光猛擊 ‧ 強",
+      "note": "[Fable 5.2] 對敵方造成 N 倍屬性傷害，屬直傷型技能傷害",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "direct-damage"
+      ]
+    },
+    "active||閃光轟擊": {
+      "key": "active||閃光轟擊",
+      "kind": "active",
+      "name": "閃光轟擊",
+      "note": "[Fable 5.2] 對敵方造成 N 倍屬性傷害，屬直傷型技能傷害",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "direct-damage"
+      ]
+    },
+    "active||閃光進擊": {
+      "key": "active||閃光進擊",
+      "kind": "active",
+      "name": "閃光進擊",
+      "note": "[Fable 5.2] 造成 3 倍屬性傷害且擊斃可再次發動，屬直傷",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "direct-damage"
+      ]
+    },
+    "active||防禦鐵壁": {
+      "key": "active||防禦鐵壁",
+      "kind": "active",
+      "name": "防禦鐵壁",
+      "note": "[Fable 5.2] 明確比例減傷（部分依消除符石或成員數累積）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "damage-reduction"
+      ]
+    },
+    "active||靈之泉源": {
+      "key": "active||靈之泉源",
+      "kind": "active",
+      "name": "靈之泉源",
+      "note": "[Fable 5.2] 每回合消除心符石後掉落 1 粒心符石",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "guaranteed-drop-heart"
+      ]
+    },
+    "active||靈之活 ‧ 龍": {
+      "key": "active||靈之活 ‧ 龍",
+      "kind": "active",
+      "name": "靈之活 ‧ 龍",
+      "note": "[Fable 5.2] 直接或依條件回復生命力",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "heal"
+      ]
+    },
+    "active||顧守之約 ‧ 火": {
+      "key": "active||顧守之約 ‧ 火",
+      "kind": "active",
+      "name": "顧守之約 ‧ 火",
+      "note": "[Fable 5.2] 明確比例減傷（部分依消除符石或成員數累積）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "damage-reduction"
+      ]
+    },
+    "active||風華円舞陣": {
+      "key": "active||風華円舞陣",
+      "kind": "active",
+      "name": "風華円舞陣",
+      "note": "[Fable 5.2] 所有符石隨機轉換、木符石出現率上升並以木妖族符石代替",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "drop-increase",
+        "mass-board-convert"
+      ]
+    },
+    "active||驍猛倍擊": {
+      "key": "active||驍猛倍擊",
+      "kind": "active",
+      "name": "驍猛倍擊",
+      "note": "[Fable 5.2] 依首批消除連擊數增加相同 Combo",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "add-combo"
+      ]
+    },
+    "active||魅惑": {
+      "key": "active||魅惑",
+      "kind": "active",
+      "name": "魅惑",
+      "note": "[Fable 5.2] 敵方互相或自我進行 1 次攻擊（魅惑）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "charm-enemy"
+      ]
+    },
+    "active||魅惑之誘": {
+      "key": "active||魅惑之誘",
+      "kind": "active",
+      "name": "魅惑之誘",
+      "note": "[Fable 5.2] 敵方互相或自我進行 1 次攻擊（魅惑）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "charm-enemy"
+      ]
+    },
+    "active||魔力召喚": {
+      "key": "active||魔力召喚",
+      "kind": "active",
+      "name": "魔力召喚",
+      "note": "[Fable 5.2] 魔族攻擊減至 0、光屬成員減至 50%，被減去部分加入自身攻擊力",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "attack-absorption"
+      ]
+    },
+    "active||魔力歸一": {
+      "key": "active||魔力歸一",
+      "kind": "active",
+      "name": "魔力歸一",
+      "note": "[Fable 5.2] 光屬成員攻擊減至 50%、魔族減至 0，被減去部分加入自身攻擊力",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "attack-absorption"
+      ]
+    },
+    "active||魔鑽護盾": {
+      "key": "active||魔鑽護盾",
+      "kind": "active",
+      "name": "魔鑽護盾",
+      "note": "[Fable 5.2] 移除 2 橫行符石；2 回合減少 80% 所受傷害",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "damage-reduction",
+        "rune-remove"
+      ]
+    },
+    "active||麟粉乃愛泉": {
+      "key": "active||麟粉乃愛泉",
+      "kind": "active",
+      "name": "麟粉乃愛泉",
+      "note": "[Fable 5.2] 明確比例減傷（部分依消除符石或成員數累積）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "damage-reduction"
+      ]
+    },
+    "active||黃金護盾": {
+      "key": "active||黃金護盾",
+      "kind": "active",
+      "name": "黃金護盾",
+      "note": "[Fable 5.2] 移除 3 橫行符石；1 回合減少 60% 所受傷害",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "damage-reduction",
+        "rune-remove"
+      ]
+    },
+    "active||龍力招來 ‧ 暗": {
+      "key": "active||龍力招來 ‧ 暗",
+      "kind": "active",
+      "name": "龍力招來 ‧ 暗",
+      "note": "[Fable 5.2] 龍類攻擊力減至 0 並加入自身攻擊力，消除暗符石才攻擊",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "attack-absorption"
+      ]
+    },
+    "active||龍魄鼓舞": {
+      "key": "active||龍魄鼓舞",
+      "kind": "active",
+      "name": "龍魄鼓舞",
+      "note": "[Fable 5.2] 【劍骨龍】成員 CD-1",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "cd-reduce"
+      ]
+    },
+    "combo||凝光之印": {
+      "key": "combo||凝光之印",
+      "kind": "combo",
+      "name": "凝光之印",
+      "note": "[Fable 5.2] 印記傷害加乘提升至最大；掉落符石必定相連",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "damage-up"
+      ]
+    },
+    "combo||凝暗之印": {
+      "key": "combo||凝暗之印",
+      "kind": "combo",
+      "name": "凝暗之印",
+      "note": "[Fable 5.2] 印記傷害加乘提升至最大；掉落符石必定相連",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "damage-up"
+      ]
+    },
+    "combo||凝木之印": {
+      "key": "combo||凝木之印",
+      "kind": "combo",
+      "name": "凝木之印",
+      "note": "[Fable 5.2] 印記傷害加乘提升至最大；掉落符石必定相連",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "damage-up"
+      ]
+    },
+    "combo||凝水之印": {
+      "key": "combo||凝水之印",
+      "kind": "combo",
+      "name": "凝水之印",
+      "note": "[Fable 5.2] 印記傷害加乘提升至最大；掉落符石必定相連",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "damage-up"
+      ]
+    },
+    "combo||凝火之印": {
+      "key": "combo||凝火之印",
+      "kind": "combo",
+      "name": "凝火之印",
+      "note": "[Fable 5.2] 印記傷害加乘提升至最大；掉落符石必定相連",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "damage-up"
+      ]
+    },
+    "combo||凝煉之印 ‧ 光": {
+      "key": "combo||凝煉之印 ‧ 光",
+      "kind": "combo",
+      "name": "凝煉之印 ‧ 光",
+      "note": "[Fable 5.2] 印記傷害加乘提升至最大；掉落符石必定相連",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "damage-up"
+      ]
+    },
+    "combo||凝煉之印 ‧ 暗": {
+      "key": "combo||凝煉之印 ‧ 暗",
+      "kind": "combo",
+      "name": "凝煉之印 ‧ 暗",
+      "note": "[Fable 5.2] 印記傷害加乘提升至最大；掉落符石必定相連",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "damage-up"
+      ]
+    },
+    "combo||凝煉之印 ‧ 木": {
+      "key": "combo||凝煉之印 ‧ 木",
+      "kind": "combo",
+      "name": "凝煉之印 ‧ 木",
+      "note": "[Fable 5.2] 印記傷害加乘提升至最大；掉落符石必定相連",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "damage-up"
+      ]
+    },
+    "combo||凝煉之印 ‧ 水": {
+      "key": "combo||凝煉之印 ‧ 水",
+      "kind": "combo",
+      "name": "凝煉之印 ‧ 水",
+      "note": "[Fable 5.2] 印記傷害加乘提升至最大；掉落符石必定相連",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "damage-up"
+      ]
+    },
+    "combo||凝煉之印 ‧ 火": {
+      "key": "combo||凝煉之印 ‧ 火",
+      "kind": "combo",
+      "name": "凝煉之印 ‧ 火",
+      "note": "[Fable 5.2] 印記傷害加乘提升至最大；掉落符石必定相連",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "damage-up"
+      ]
+    },
+    "enemy|1020|隨機光暗轉三屬": {
+      "key": "enemy|1020|隨機光暗轉三屬",
+      "kind": "enemy",
+      "name": "隨機光暗轉三屬",
+      "note": "[Fable 5.2] 定期將版面轉化為固定屬性符石分佈（每回轉）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "1020",
+      "add_tags": [
+        "rune-conversion"
+      ]
+    },
+    "enemy|1210|水火光盾-限": {
+      "key": "enemy|1210|水火光盾-限",
+      "kind": "enemy",
+      "name": "水火光盾-限",
+      "note": "[Fable 5.2] 需同時消除指定屬性；首批消除其他屬性則傷害變 1",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "1210",
+      "add_tags": [
+        "spec-attr-shield"
+      ]
+    },
+    "enemy|1211|水木光盾-限": {
+      "key": "enemy|1211|水木光盾-限",
+      "kind": "enemy",
+      "name": "水木光盾-限",
+      "note": "[Fable 5.2] 需同時消除指定屬性；首批消除其他屬性則傷害變 1",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "1211",
+      "add_tags": [
+        "spec-attr-shield"
+      ]
+    },
+    "enemy|1212|火木光盾-限": {
+      "key": "enemy|1212|火木光盾-限",
+      "kind": "enemy",
+      "name": "火木光盾-限",
+      "note": "[Fable 5.2] 需同時消除指定屬性；首批消除其他屬性則傷害變 1",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "1212",
+      "add_tags": [
+        "spec-attr-shield"
+      ]
+    },
+    "enemy|1213|火木暗盾-限": {
+      "key": "enemy|1213|火木暗盾-限",
+      "kind": "enemy",
+      "name": "火木暗盾-限",
+      "note": "[Fable 5.2] 需同時消除指定屬性；首批消除其他屬性則傷害變 1",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "1213",
+      "add_tags": [
+        "spec-attr-shield"
+      ]
+    },
+    "enemy|1214|水火盾-限": {
+      "key": "enemy|1214|水火盾-限",
+      "kind": "enemy",
+      "name": "水火盾-限",
+      "note": "[Fable 5.2] 需同時消除指定屬性；首批消除其他屬性則傷害變 1",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "1214",
+      "add_tags": [
+        "spec-attr-shield"
+      ]
+    },
+    "enemy|1215|水木盾-限": {
+      "key": "enemy|1215|水木盾-限",
+      "kind": "enemy",
+      "name": "水木盾-限",
+      "note": "[Fable 5.2] 需同時消除指定屬性；首批消除其他屬性則傷害變 1",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "1215",
+      "add_tags": [
+        "spec-attr-shield"
+      ]
+    },
+    "enemy|1216|水光盾-限": {
+      "key": "enemy|1216|水光盾-限",
+      "kind": "enemy",
+      "name": "水光盾-限",
+      "note": "[Fable 5.2] 需同時消除指定屬性；首批消除其他屬性則傷害變 1",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "1216",
+      "add_tags": [
+        "spec-attr-shield"
+      ]
+    },
+    "enemy|1217|水暗盾-限": {
+      "key": "enemy|1217|水暗盾-限",
+      "kind": "enemy",
+      "name": "水暗盾-限",
+      "note": "[Fable 5.2] 需同時消除指定屬性；首批消除其他屬性則傷害變 1",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "1217",
+      "add_tags": [
+        "spec-attr-shield"
+      ]
+    },
+    "enemy|1218|火木盾-限": {
+      "key": "enemy|1218|火木盾-限",
+      "kind": "enemy",
+      "name": "火木盾-限",
+      "note": "[Fable 5.2] 需同時消除指定屬性；首批消除其他屬性則傷害變 1",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "1218",
+      "add_tags": [
+        "spec-attr-shield"
+      ]
+    },
+    "enemy|1219|火光盾-限": {
+      "key": "enemy|1219|火光盾-限",
+      "kind": "enemy",
+      "name": "火光盾-限",
+      "note": "[Fable 5.2] 需同時消除指定屬性；首批消除其他屬性則傷害變 1",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "1219",
+      "add_tags": [
+        "spec-attr-shield"
+      ]
+    },
+    "enemy|1220|火暗盾-限": {
+      "key": "enemy|1220|火暗盾-限",
+      "kind": "enemy",
+      "name": "火暗盾-限",
+      "note": "[Fable 5.2] 需同時消除指定屬性；首批消除其他屬性則傷害變 1",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "1220",
+      "add_tags": [
+        "spec-attr-shield"
+      ]
+    },
+    "enemy|1221|木光盾-限": {
+      "key": "enemy|1221|木光盾-限",
+      "kind": "enemy",
+      "name": "木光盾-限",
+      "note": "[Fable 5.2] 需同時消除指定屬性；首批消除其他屬性則傷害變 1",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "1221",
+      "add_tags": [
+        "spec-attr-shield"
+      ]
+    },
+    "enemy|1222|木暗盾-限": {
+      "key": "enemy|1222|木暗盾-限",
+      "kind": "enemy",
+      "name": "木暗盾-限",
+      "note": "[Fable 5.2] 需同時消除指定屬性；首批消除其他屬性則傷害變 1",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "1222",
+      "add_tags": [
+        "spec-attr-shield"
+      ]
+    },
+    "enemy|1405|(3回攻擊減半)": {
+      "key": "enemy|1405|(3回攻擊減半)",
+      "kind": "enemy",
+      "name": "(3回攻擊減半)",
+      "note": "[Fable 5.2] N 回合內我方攻擊力減半（減攻）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "1405",
+      "add_tags": [
+        "atk-down"
+      ]
+    },
+    "enemy|1406|(4回攻擊減半)": {
+      "key": "enemy|1406|(4回攻擊減半)",
+      "kind": "enemy",
+      "name": "(4回攻擊減半)",
+      "note": "[Fable 5.2] N 回合內我方攻擊力減半（減攻）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "1406",
+      "add_tags": [
+        "atk-down"
+      ]
+    },
+    "enemy|1407|(5回攻擊減半)": {
+      "key": "enemy|1407|(5回攻擊減半)",
+      "kind": "enemy",
+      "name": "(5回攻擊減半)",
+      "note": "[Fable 5.2] N 回合內我方攻擊力減半（減攻）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "1407",
+      "add_tags": [
+        "atk-down"
+      ]
+    },
+    "enemy|199|水強火木盾": {
+      "key": "enemy|199|水強火木盾",
+      "kind": "enemy",
+      "name": "水強火木盾",
+      "note": "[Fable 5.2] 需同時消除兩屬符石＋指定屬性強化符石才造成傷害",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "199",
+      "add_tags": [
+        "enhanced-shield",
+        "spec-attr-shield"
+      ]
+    },
+    "enemy|200|火強水木盾": {
+      "key": "enemy|200|火強水木盾",
+      "kind": "enemy",
+      "name": "火強水木盾",
+      "note": "[Fable 5.2] 需同時消除兩屬符石＋指定屬性強化符石才造成傷害",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "200",
+      "add_tags": [
+        "enhanced-shield",
+        "spec-attr-shield"
+      ]
+    },
+    "enemy|201|木強水火盾": {
+      "key": "enemy|201|木強水火盾",
+      "kind": "enemy",
+      "name": "木強水火盾",
+      "note": "[Fable 5.2] 需同時消除兩屬符石＋指定屬性強化符石才造成傷害",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "201",
+      "add_tags": [
+        "enhanced-shield",
+        "spec-attr-shield"
+      ]
+    },
+    "enemy|202|光強暗珠盾": {
+      "key": "enemy|202|光強暗珠盾",
+      "kind": "enemy",
+      "name": "光強暗珠盾",
+      "note": "[Fable 5.2] 需同時消除兩屬符石＋指定屬性強化符石才造成傷害",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "202",
+      "add_tags": [
+        "enhanced-shield",
+        "spec-attr-shield"
+      ]
+    },
+    "enemy|203|暗強光珠盾": {
+      "key": "enemy|203|暗強光珠盾",
+      "kind": "enemy",
+      "name": "暗強光珠盾",
+      "note": "[Fable 5.2] 需同時消除兩屬符石＋指定屬性強化符石才造成傷害",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "203",
+      "add_tags": [
+        "enhanced-shield",
+        "spec-attr-shield"
+      ]
+    },
+    "enemy|237|光強水火盾": {
+      "key": "enemy|237|光強水火盾",
+      "kind": "enemy",
+      "name": "光強水火盾",
+      "note": "[Fable 5.2] 需同時消除兩屬符石＋指定屬性強化符石才造成傷害",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "237",
+      "add_tags": [
+        "enhanced-shield",
+        "spec-attr-shield"
+      ]
+    },
+    "enemy|238|光強水木盾": {
+      "key": "enemy|238|光強水木盾",
+      "kind": "enemy",
+      "name": "光強水木盾",
+      "note": "[Fable 5.2] 需同時消除兩屬符石＋指定屬性強化符石才造成傷害",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "238",
+      "add_tags": [
+        "enhanced-shield",
+        "spec-attr-shield"
+      ]
+    },
+    "enemy|239|光強火木盾": {
+      "key": "enemy|239|光強火木盾",
+      "kind": "enemy",
+      "name": "光強火木盾",
+      "note": "[Fable 5.2] 需同時消除兩屬符石＋指定屬性強化符石才造成傷害",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "239",
+      "add_tags": [
+        "enhanced-shield",
+        "spec-attr-shield"
+      ]
+    },
+    "enemy|240|暗強水火盾": {
+      "key": "enemy|240|暗強水火盾",
+      "kind": "enemy",
+      "name": "暗強水火盾",
+      "note": "[Fable 5.2] 需同時消除兩屬符石＋指定屬性強化符石才造成傷害",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "240",
+      "add_tags": [
+        "enhanced-shield",
+        "spec-attr-shield"
+      ]
+    },
+    "enemy|241|暗強水木盾": {
+      "key": "enemy|241|暗強水木盾",
+      "kind": "enemy",
+      "name": "暗強水木盾",
+      "note": "[Fable 5.2] 需同時消除兩屬符石＋指定屬性強化符石才造成傷害",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "241",
+      "add_tags": [
+        "enhanced-shield",
+        "spec-attr-shield"
+      ]
+    },
+    "enemy|242|暗強火木盾": {
+      "key": "enemy|242|暗強火木盾",
+      "kind": "enemy",
+      "name": "暗強火木盾",
+      "note": "[Fable 5.2] 需同時消除兩屬符石＋指定屬性強化符石才造成傷害",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "242",
+      "add_tags": [
+        "enhanced-shield",
+        "spec-attr-shield"
+      ]
+    },
+    "enemy|2472|生命回復": {
+      "key": "enemy|2472|生命回復",
+      "kind": "enemy",
+      "name": "生命回復",
+      "note": "[Fable 5.2] 技能 CD／EP 回復或生命回復，純我方增益",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "2472",
+      "skip": true
+    },
+    "enemy|286|眩惑符石": {
+      "key": "enemy|286|眩惑符石",
+      "kind": "enemy",
+      "name": "眩惑符石",
+      "note": "[Fable 5.2] 開始移動符石時全版符石變成同一形狀（眩惑）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "286",
+      "add_tags": [
+        "illusion"
+      ]
+    },
+    "enemy|296|心外眩惑符石-轉": {
+      "key": "enemy|296|心外眩惑符石-轉",
+      "kind": "enemy",
+      "name": "心外眩惑符石-轉",
+      "note": "[Fable 5.2] 開始移動符石時全版符石變成同一形狀（眩惑）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "296",
+      "add_tags": [
+        "illusion"
+      ]
+    },
+    "enemy|313|隨機強化雙屬盾": {
+      "key": "enemy|313|隨機強化雙屬盾",
+      "kind": "enemy",
+      "name": "隨機強化雙屬盾",
+      "note": "[Fable 5.2] 需同時消除指定的 2 種屬性強化符石才造成傷害",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "313",
+      "add_tags": [
+        "enhanced-shield",
+        "spec-attr-shield"
+      ]
+    },
+    "enemy|314|隨機強化雙屬盾-轉": {
+      "key": "enemy|314|隨機強化雙屬盾-轉",
+      "kind": "enemy",
+      "name": "隨機強化雙屬盾-轉",
+      "note": "[Fable 5.2] 需同時消除指定的 2 種屬性強化符石才造成傷害",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "314",
+      "add_tags": [
+        "enhanced-shield",
+        "spec-attr-shield"
+      ]
+    },
+    "enemy|377|指定符石": {
+      "key": "enemy|377|指定符石",
+      "kind": "enemy",
+      "name": "指定符石",
+      "note": "[Fable 5.2] 未消除指定符石則全版變同一種符石（圍城）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "377",
+      "add_tags": [
+        "siege"
+      ]
+    },
+    "enemy|4025|行動值充滿": {
+      "key": "enemy|4025|行動值充滿",
+      "kind": "enemy",
+      "name": "行動值充滿",
+      "note": "[Fable 5.2] 機械族行動值充滿，純我方增益",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "4025",
+      "skip": true
+    },
+    "enemy|407|指定符石": {
+      "key": "enemy|407|指定符石",
+      "kind": "enemy",
+      "name": "指定符石",
+      "note": "[Fable 5.2] 未消除指定符石則全版變同一種符石（圍城）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "407",
+      "add_tags": [
+        "siege"
+      ]
+    },
+    "enemy|408|雙重指定符石": {
+      "key": "enemy|408|雙重指定符石",
+      "kind": "enemy",
+      "name": "雙重指定符石",
+      "note": "[Fable 5.2] 未消除指定符石則全版變同一種符石（圍城）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "408",
+      "add_tags": [
+        "siege"
+      ]
+    },
+    "enemy|409|三重指定符石": {
+      "key": "enemy|409|三重指定符石",
+      "kind": "enemy",
+      "name": "三重指定符石",
+      "note": "[Fable 5.2] 未消除指定符石則全版變同一種符石（圍城）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "409",
+      "add_tags": [
+        "siege"
+      ]
+    },
+    "enemy|4262|封王核心(封閉)︰首消不同屬性或心珠3~5combo⇒張開核心3回 ‧ 封王核心(張開)︰首消相同屬性或心珠3~5combo盾": {
+      "key": "enemy|4262|封王核心(封閉)︰首消不同屬性或心珠3~5combo⇒張開核心3回 ‧ 封王核心(張開)︰首消相同屬性或心珠3~5combo盾",
+      "kind": "enemy",
+      "name": "封王核心(封閉)︰首消不同屬性或心珠3~5combo⇒張開核心3回 ‧ 封王核心(張開)︰首消相同屬性或心珠3~5combo盾",
+      "note": "[Fable 5.2] 封閉時首消不同屬性 3–5 Combo、張開時首消相同屬性 3–5 Combo",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "4262",
+      "add_tags": [
+        "first-clear-different-type-shield",
+        "first-clear-same-type-shield"
+      ]
+    },
+    "enemy|474|剋人": {
+      "key": "enemy|474|剋人",
+      "kind": "enemy",
+      "name": "剋人",
+      "note": "[Fable 5.2] 依我方種族／屬性成員數增減全隊攻擊或敵人攻擊（剋制／獵殺）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "474",
+      "add_tags": [
+        "race-hunter"
+      ]
+    },
+    "enemy|475|剋龍": {
+      "key": "enemy|475|剋龍",
+      "kind": "enemy",
+      "name": "剋龍",
+      "note": "[Fable 5.2] 依我方種族／屬性成員數增減全隊攻擊或敵人攻擊（剋制／獵殺）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "475",
+      "add_tags": [
+        "race-hunter"
+      ]
+    },
+    "enemy|476|剋神": {
+      "key": "enemy|476|剋神",
+      "kind": "enemy",
+      "name": "剋神",
+      "note": "[Fable 5.2] 依我方種族／屬性成員數增減全隊攻擊或敵人攻擊（剋制／獵殺）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "476",
+      "add_tags": [
+        "race-hunter"
+      ]
+    },
+    "enemy|477|剋妖": {
+      "key": "enemy|477|剋妖",
+      "kind": "enemy",
+      "name": "剋妖",
+      "note": "[Fable 5.2] 依我方種族／屬性成員數增減全隊攻擊或敵人攻擊（剋制／獵殺）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "477",
+      "add_tags": [
+        "race-hunter"
+      ]
+    },
+    "enemy|478|剋獸": {
+      "key": "enemy|478|剋獸",
+      "kind": "enemy",
+      "name": "剋獸",
+      "note": "[Fable 5.2] 依我方種族／屬性成員數增減全隊攻擊或敵人攻擊（剋制／獵殺）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "478",
+      "add_tags": [
+        "race-hunter"
+      ]
+    },
+    "enemy|479|剋魔": {
+      "key": "enemy|479|剋魔",
+      "kind": "enemy",
+      "name": "剋魔",
+      "note": "[Fable 5.2] 依我方種族／屬性成員數增減全隊攻擊或敵人攻擊（剋制／獵殺）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "479",
+      "add_tags": [
+        "race-hunter"
+      ]
+    },
+    "enemy|480|剋水": {
+      "key": "enemy|480|剋水",
+      "kind": "enemy",
+      "name": "剋水",
+      "note": "[Fable 5.2] 依我方種族／屬性成員數增減全隊攻擊或敵人攻擊（剋制／獵殺）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "480",
+      "add_tags": [
+        "race-hunter"
+      ]
+    },
+    "enemy|481|剋火": {
+      "key": "enemy|481|剋火",
+      "kind": "enemy",
+      "name": "剋火",
+      "note": "[Fable 5.2] 依我方種族／屬性成員數增減全隊攻擊或敵人攻擊（剋制／獵殺）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "481",
+      "add_tags": [
+        "race-hunter"
+      ]
+    },
+    "enemy|482|剋木": {
+      "key": "enemy|482|剋木",
+      "kind": "enemy",
+      "name": "剋木",
+      "note": "[Fable 5.2] 依我方種族／屬性成員數增減全隊攻擊或敵人攻擊（剋制／獵殺）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "482",
+      "add_tags": [
+        "race-hunter"
+      ]
+    },
+    "enemy|483|剋光": {
+      "key": "enemy|483|剋光",
+      "kind": "enemy",
+      "name": "剋光",
+      "note": "[Fable 5.2] 依我方種族／屬性成員數增減全隊攻擊或敵人攻擊（剋制／獵殺）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "483",
+      "add_tags": [
+        "race-hunter"
+      ]
+    },
+    "enemy|484|剋暗": {
+      "key": "enemy|484|剋暗",
+      "kind": "enemy",
+      "name": "剋暗",
+      "note": "[Fable 5.2] 依我方種族／屬性成員數增減全隊攻擊或敵人攻擊（剋制／獵殺）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "484",
+      "add_tags": [
+        "race-hunter"
+      ]
+    },
+    "enemy|5086|單擊10億盾": {
+      "key": "enemy|5086|單擊10億盾",
+      "kind": "enemy",
+      "name": "單擊10億盾",
+      "note": "[Fable 5.2] 以單擊傷害門檻（億級）為造成傷害條件（絕對領域）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "5086",
+      "add_tags": [
+        "absolute-domain"
+      ]
+    },
+    "enemy|5126|雙重鎖鏈 ‧ 首消隨機符石解鎖": {
+      "key": "enemy|5126|雙重鎖鏈 ‧ 首消隨機符石解鎖",
+      "kind": "enemy",
+      "name": "雙重鎖鏈 ‧ 首消隨機符石解鎖",
+      "note": "[Fable 5.2] 以鎖鏈封鎖全體技能及攻擊，首消指定數量解一層",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "5126",
+      "add_tags": [
+        "imprison"
+      ]
+    },
+    "enemy|5127|三重鎖鏈 ‧ 首消隨機符石解鎖": {
+      "key": "enemy|5127|三重鎖鏈 ‧ 首消隨機符石解鎖",
+      "kind": "enemy",
+      "name": "三重鎖鏈 ‧ 首消隨機符石解鎖",
+      "note": "[Fable 5.2] 以鎖鏈封鎖全體技能及攻擊，首消指定數量解一層",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "5127",
+      "add_tags": [
+        "imprison"
+      ]
+    },
+    "enemy|5128|四重鎖鏈 ‧ 首消隨機符石解鎖": {
+      "key": "enemy|5128|四重鎖鏈 ‧ 首消隨機符石解鎖",
+      "kind": "enemy",
+      "name": "四重鎖鏈 ‧ 首消隨機符石解鎖",
+      "note": "[Fable 5.2] 以鎖鏈封鎖全體技能及攻擊，首消指定數量解一層",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "5128",
+      "add_tags": [
+        "imprison"
+      ]
+    },
+    "enemy|5197|左方附加⏵【消水禁咒】98回": {
+      "key": "enemy|5197|左方附加⏵【消水禁咒】98回",
+      "kind": "enemy",
+      "name": "左方附加⏵【消水禁咒】98回",
+      "note": "[Fable 5.2] N 回合內無法消除指定屬性符石（禁消）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "5197",
+      "add_tags": [
+        "rune-ban"
+      ]
+    },
+    "enemy|5198|左方附加⏵【消火禁咒】98回": {
+      "key": "enemy|5198|左方附加⏵【消火禁咒】98回",
+      "kind": "enemy",
+      "name": "左方附加⏵【消火禁咒】98回",
+      "note": "[Fable 5.2] N 回合內無法消除指定屬性符石（禁消）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "5198",
+      "add_tags": [
+        "rune-ban"
+      ]
+    },
+    "enemy|5199|左方附加⏵【消木禁咒】98回": {
+      "key": "enemy|5199|左方附加⏵【消木禁咒】98回",
+      "kind": "enemy",
+      "name": "左方附加⏵【消木禁咒】98回",
+      "note": "[Fable 5.2] N 回合內無法消除指定屬性符石（禁消）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "5199",
+      "add_tags": [
+        "rune-ban"
+      ]
+    },
+    "enemy|5200|左方附加⏵【消光禁咒】98回": {
+      "key": "enemy|5200|左方附加⏵【消光禁咒】98回",
+      "kind": "enemy",
+      "name": "左方附加⏵【消光禁咒】98回",
+      "note": "[Fable 5.2] N 回合內無法消除指定屬性符石（禁消）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "5200",
+      "add_tags": [
+        "rune-ban"
+      ]
+    },
+    "enemy|5201|左方附加⏵【消暗禁咒】98回": {
+      "key": "enemy|5201|左方附加⏵【消暗禁咒】98回",
+      "kind": "enemy",
+      "name": "左方附加⏵【消暗禁咒】98回",
+      "note": "[Fable 5.2] N 回合內無法消除指定屬性符石（禁消）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "5201",
+      "add_tags": [
+        "rune-ban"
+      ]
+    },
+    "enemy|5202|左方附加⏵【消心禁咒】98回": {
+      "key": "enemy|5202|左方附加⏵【消心禁咒】98回",
+      "kind": "enemy",
+      "name": "左方附加⏵【消心禁咒】98回",
+      "note": "[Fable 5.2] N 回合內無法消除指定屬性符石（禁消）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "5202",
+      "add_tags": [
+        "rune-ban"
+      ]
+    },
+    "enemy|5446|引爆符石-結": {
+      "key": "enemy|5446|引爆符石-結",
+      "kind": "enemy",
+      "name": "引爆符石-結",
+      "note": "[Fable 5.2] 敵人死亡後引爆全版，effect 無傷害描述，無對策需求",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "5446",
+      "skip": true
+    },
+    "enemy|5635|每回⇒五屬均分": {
+      "key": "enemy|5635|每回⇒五屬均分",
+      "kind": "enemy",
+      "name": "每回⇒五屬均分",
+      "note": "[Fable 5.2] 定期將版面轉化為固定屬性符石分佈（每回轉）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "5635",
+      "add_tags": [
+        "rune-conversion"
+      ]
+    },
+    "enemy|5645|單擊10億盾": {
+      "key": "enemy|5645|單擊10億盾",
+      "kind": "enemy",
+      "name": "單擊10億盾",
+      "note": "[Fable 5.2] 以單擊傷害門檻（億級）為造成傷害條件（絕對領域）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "5645",
+      "add_tags": [
+        "absolute-domain"
+      ]
+    },
+    "enemy|5747|每回⇒符石轉換-心10顆-五屬各4顆": {
+      "key": "enemy|5747|每回⇒符石轉換-心10顆-五屬各4顆",
+      "kind": "enemy",
+      "name": "每回⇒符石轉換-心10顆-五屬各4顆",
+      "note": "[Fable 5.2] 定期將版面轉化為固定屬性符石分佈（每回轉）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "5747",
+      "add_tags": [
+        "rune-conversion"
+      ]
+    },
+    "enemy|5754|符石淨化": {
+      "key": "enemy|5754|符石淨化",
+      "kind": "enemy",
+      "src_id": "5754",
+      "name": "符石淨化",
+      "skip": true,
+      "note": "[User] 符石淨化免標",
+      "updated_at": "2026-12-12T08:05:38Z"
+    },
+    "enemy|5849|左方附加⏵【消水禁咒】1回": {
+      "key": "enemy|5849|左方附加⏵【消水禁咒】1回",
+      "kind": "enemy",
+      "name": "左方附加⏵【消水禁咒】1回",
+      "note": "[Fable 5.2] N 回合內無法消除指定屬性符石（禁消）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "5849",
+      "add_tags": [
+        "rune-ban"
+      ]
+    },
+    "enemy|5850|左方附加⏵【消火禁咒】1回": {
+      "key": "enemy|5850|左方附加⏵【消火禁咒】1回",
+      "kind": "enemy",
+      "name": "左方附加⏵【消火禁咒】1回",
+      "note": "[Fable 5.2] N 回合內無法消除指定屬性符石（禁消）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "5850",
+      "add_tags": [
+        "rune-ban"
+      ]
+    },
+    "enemy|5851|左方附加⏵【消木禁咒】1回": {
+      "key": "enemy|5851|左方附加⏵【消木禁咒】1回",
+      "kind": "enemy",
+      "name": "左方附加⏵【消木禁咒】1回",
+      "note": "[Fable 5.2] N 回合內無法消除指定屬性符石（禁消）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "5851",
+      "add_tags": [
+        "rune-ban"
+      ]
+    },
+    "enemy|5852|左方附加⏵【消光禁咒】1回": {
+      "key": "enemy|5852|左方附加⏵【消光禁咒】1回",
+      "kind": "enemy",
+      "name": "左方附加⏵【消光禁咒】1回",
+      "note": "[Fable 5.2] N 回合內無法消除指定屬性符石（禁消）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "5852",
+      "add_tags": [
+        "rune-ban"
+      ]
+    },
+    "enemy|5853|左方附加⏵【消暗禁咒】1回": {
+      "key": "enemy|5853|左方附加⏵【消暗禁咒】1回",
+      "kind": "enemy",
+      "name": "左方附加⏵【消暗禁咒】1回",
+      "note": "[Fable 5.2] N 回合內無法消除指定屬性符石（禁消）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "5853",
+      "add_tags": [
+        "rune-ban"
+      ]
+    },
+    "enemy|5854|左方附加⏵【消心禁咒】1回": {
+      "key": "enemy|5854|左方附加⏵【消心禁咒】1回",
+      "kind": "enemy",
+      "name": "左方附加⏵【消心禁咒】1回",
+      "note": "[Fable 5.2] N 回合內無法消除指定屬性符石（禁消）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "5854",
+      "add_tags": [
+        "rune-ban"
+      ]
+    },
+    "enemy|5855|左方附加⏵【消水禁咒】2回": {
+      "key": "enemy|5855|左方附加⏵【消水禁咒】2回",
+      "kind": "enemy",
+      "name": "左方附加⏵【消水禁咒】2回",
+      "note": "[Fable 5.2] N 回合內無法消除指定屬性符石（禁消）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "5855",
+      "add_tags": [
+        "rune-ban"
+      ]
+    },
+    "enemy|5856|左方附加⏵【消火禁咒】2回": {
+      "key": "enemy|5856|左方附加⏵【消火禁咒】2回",
+      "kind": "enemy",
+      "name": "左方附加⏵【消火禁咒】2回",
+      "note": "[Fable 5.2] N 回合內無法消除指定屬性符石（禁消）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "5856",
+      "add_tags": [
+        "rune-ban"
+      ]
+    },
+    "enemy|5857|左方附加⏵【消木禁咒】2回": {
+      "key": "enemy|5857|左方附加⏵【消木禁咒】2回",
+      "kind": "enemy",
+      "name": "左方附加⏵【消木禁咒】2回",
+      "note": "[Fable 5.2] N 回合內無法消除指定屬性符石（禁消）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "5857",
+      "add_tags": [
+        "rune-ban"
+      ]
+    },
+    "enemy|5858|左方附加⏵【消光禁咒】2回": {
+      "key": "enemy|5858|左方附加⏵【消光禁咒】2回",
+      "kind": "enemy",
+      "name": "左方附加⏵【消光禁咒】2回",
+      "note": "[Fable 5.2] N 回合內無法消除指定屬性符石（禁消）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "5858",
+      "add_tags": [
+        "rune-ban"
+      ]
+    },
+    "enemy|5859|左方附加⏵【消暗禁咒】2回": {
+      "key": "enemy|5859|左方附加⏵【消暗禁咒】2回",
+      "kind": "enemy",
+      "name": "左方附加⏵【消暗禁咒】2回",
+      "note": "[Fable 5.2] N 回合內無法消除指定屬性符石（禁消）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "5859",
+      "add_tags": [
+        "rune-ban"
+      ]
+    },
+    "enemy|5860|左方附加⏵【消心禁咒】2回": {
+      "key": "enemy|5860|左方附加⏵【消心禁咒】2回",
+      "kind": "enemy",
+      "name": "左方附加⏵【消心禁咒】2回",
+      "note": "[Fable 5.2] N 回合內無法消除指定屬性符石（禁消）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "5860",
+      "add_tags": [
+        "rune-ban"
+      ]
+    },
+    "enemy|5861|左方附加⏵【消水禁咒】3回": {
+      "key": "enemy|5861|左方附加⏵【消水禁咒】3回",
+      "kind": "enemy",
+      "name": "左方附加⏵【消水禁咒】3回",
+      "note": "[Fable 5.2] N 回合內無法消除指定屬性符石（禁消）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "5861",
+      "add_tags": [
+        "rune-ban"
+      ]
+    },
+    "enemy|5862|左方附加⏵【消火禁咒】3回": {
+      "key": "enemy|5862|左方附加⏵【消火禁咒】3回",
+      "kind": "enemy",
+      "name": "左方附加⏵【消火禁咒】3回",
+      "note": "[Fable 5.2] N 回合內無法消除指定屬性符石（禁消）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "5862",
+      "add_tags": [
+        "rune-ban"
+      ]
+    },
+    "enemy|5863|左方附加⏵【消木禁咒】3回": {
+      "key": "enemy|5863|左方附加⏵【消木禁咒】3回",
+      "kind": "enemy",
+      "name": "左方附加⏵【消木禁咒】3回",
+      "note": "[Fable 5.2] N 回合內無法消除指定屬性符石（禁消）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "5863",
+      "add_tags": [
+        "rune-ban"
+      ]
+    },
+    "enemy|5864|左方附加⏵【消光禁咒】3回": {
+      "key": "enemy|5864|左方附加⏵【消光禁咒】3回",
+      "kind": "enemy",
+      "name": "左方附加⏵【消光禁咒】3回",
+      "note": "[Fable 5.2] N 回合內無法消除指定屬性符石（禁消）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "5864",
+      "add_tags": [
+        "rune-ban"
+      ]
+    },
+    "enemy|5865|左方附加⏵【消暗禁咒】3回": {
+      "key": "enemy|5865|左方附加⏵【消暗禁咒】3回",
+      "kind": "enemy",
+      "name": "左方附加⏵【消暗禁咒】3回",
+      "note": "[Fable 5.2] N 回合內無法消除指定屬性符石（禁消）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "5865",
+      "add_tags": [
+        "rune-ban"
+      ]
+    },
+    "enemy|5866|左方附加⏵【消心禁咒】3回": {
+      "key": "enemy|5866|左方附加⏵【消心禁咒】3回",
+      "kind": "enemy",
+      "name": "左方附加⏵【消心禁咒】3回",
+      "note": "[Fable 5.2] N 回合內無法消除指定屬性符石（禁消）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "5866",
+      "add_tags": [
+        "rune-ban"
+      ]
+    },
+    "enemy|6109|進場⇒1人侵蝕狀態80000": {
+      "key": "enemy|6109|進場⇒1人侵蝕狀態80000",
+      "kind": "enemy",
+      "name": "進場⇒1人侵蝕狀態80000",
+      "note": "[Fable 5.2] 隨機成員陷入侵蝕狀態並擴散，存在時敵攻前扣 80000",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "6109",
+      "add_tags": [
+        "status-ailment"
+      ]
+    },
+    "enemy|6110|回結⇒1人侵蝕狀態80000": {
+      "key": "enemy|6110|回結⇒1人侵蝕狀態80000",
+      "kind": "enemy",
+      "name": "回結⇒1人侵蝕狀態80000",
+      "note": "[Fable 5.2] 隨機成員陷入侵蝕狀態並擴散，存在時敵攻前扣 80000",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "6110",
+      "add_tags": [
+        "status-ailment"
+      ]
+    },
+    "enemy|6111|攻後⇒1人侵蝕狀態80000": {
+      "key": "enemy|6111|攻後⇒1人侵蝕狀態80000",
+      "kind": "enemy",
+      "name": "攻後⇒1人侵蝕狀態80000",
+      "note": "[Fable 5.2] 隨機成員陷入侵蝕狀態並擴散，存在時敵攻前扣 80000",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "6111",
+      "add_tags": [
+        "status-ailment"
+      ]
+    },
+    "enemy|6112|受攻⇒1人侵蝕狀態80000": {
+      "key": "enemy|6112|受攻⇒1人侵蝕狀態80000",
+      "kind": "enemy",
+      "name": "受攻⇒1人侵蝕狀態80000",
+      "note": "[Fable 5.2] 隨機成員陷入侵蝕狀態並擴散，存在時敵攻前扣 80000",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "6112",
+      "add_tags": [
+        "status-ailment"
+      ]
+    },
+    "enemy|6306|獵【英雄協會】": {
+      "key": "enemy|6306|獵【英雄協會】",
+      "kind": "enemy",
+      "name": "獵【英雄協會】",
+      "note": "[Fable 5.2] 依我方種族／屬性成員數增減全隊攻擊或敵人攻擊（剋制／獵殺）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "6306",
+      "add_tags": [
+        "race-hunter"
+      ]
+    },
+    "enemy|6388|單擊少於100億盾": {
+      "key": "enemy|6388|單擊少於100億盾",
+      "kind": "enemy",
+      "name": "單擊少於100億盾",
+      "note": "[Fable 5.2] 以單擊傷害門檻（億級）為造成傷害條件（絕對領域）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "6388",
+      "add_tags": [
+        "absolute-domain"
+      ]
+    },
+    "enemy|6389|單擊少於10億盾": {
+      "key": "enemy|6389|單擊少於10億盾",
+      "kind": "enemy",
+      "name": "單擊少於10億盾",
+      "note": "[Fable 5.2] 以單擊傷害門檻（億級）為造成傷害條件（絕對領域）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "6389",
+      "add_tags": [
+        "absolute-domain"
+      ]
+    },
+    "enemy|6390|單擊少於1億盾": {
+      "key": "enemy|6390|單擊少於1億盾",
+      "kind": "enemy",
+      "name": "單擊少於1億盾",
+      "note": "[Fable 5.2] 以單擊傷害門檻（億級）為造成傷害條件（絕對領域）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "6390",
+      "add_tags": [
+        "absolute-domain"
+      ]
+    },
+    "enemy|6398|進場⇒符石淨化": {
+      "key": "enemy|6398|進場⇒符石淨化",
+      "kind": "enemy",
+      "src_id": "6398",
+      "name": "進場⇒符石淨化",
+      "skip": true,
+      "note": "[User] 符石淨化免標",
+      "updated_at": "2026-12-12T08:05:38Z"
+    },
+    "enemy|6423|亡命⏵刷新護盾": {
+      "key": "enemy|6423|亡命⏵刷新護盾",
+      "kind": "enemy",
+      "name": "亡命⏵刷新護盾",
+      "note": "[Fable 5.2] 敵人死亡後提升／刷新我方護盾，純我方增益",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "6423",
+      "skip": true
+    },
+    "enemy|6424|亡命⏵護盾+3萬點": {
+      "key": "enemy|6424|亡命⏵護盾+3萬點",
+      "kind": "enemy",
+      "name": "亡命⏵護盾+3萬點",
+      "note": "[Fable 5.2] 敵人死亡後提升／刷新我方護盾，純我方增益",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "6424",
+      "skip": true
+    },
+    "enemy|6425|亡命⏵護盾+6萬點": {
+      "key": "enemy|6425|亡命⏵護盾+6萬點",
+      "kind": "enemy",
+      "name": "亡命⏵護盾+6萬點",
+      "note": "[Fable 5.2] 敵人死亡後提升／刷新我方護盾，純我方增益",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "6425",
+      "skip": true
+    },
+    "enemy|6426|亡命⏵護盾+10萬點": {
+      "key": "enemy|6426|亡命⏵護盾+10萬點",
+      "kind": "enemy",
+      "name": "亡命⏵護盾+10萬點",
+      "note": "[Fable 5.2] 敵人死亡後提升／刷新我方護盾，純我方增益",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "6426",
+      "skip": true
+    },
+    "enemy|6427|50步紙皮狀態": {
+      "key": "enemy|6427|50步紙皮狀態",
+      "kind": "enemy",
+      "name": "50步紙皮狀態",
+      "note": "[Fable 5.2] 敵人死亡後施予我方紙皮狀態（行走保護），純我方增益",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "6427",
+      "skip": true
+    },
+    "enemy|6428|100步紙皮狀態": {
+      "key": "enemy|6428|100步紙皮狀態",
+      "kind": "enemy",
+      "name": "100步紙皮狀態",
+      "note": "[Fable 5.2] 敵人死亡後施予我方紙皮狀態（行走保護），純我方增益",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "6428",
+      "skip": true
+    },
+    "enemy|6429|200步紙皮狀態": {
+      "key": "enemy|6429|200步紙皮狀態",
+      "kind": "enemy",
+      "name": "200步紙皮狀態",
+      "note": "[Fable 5.2] 敵人死亡後施予我方紙皮狀態（行走保護），純我方增益",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "6429",
+      "skip": true
+    },
+    "enemy|6624|進場⇒「調查兵團」成員綑綁敵人": {
+      "key": "enemy|6624|進場⇒「調查兵團」成員綑綁敵人",
+      "kind": "enemy",
+      "name": "進場⇒「調查兵團」成員綑綁敵人",
+      "note": "[Fable 5.2] 隊中有【調查兵團】成員時綑綁敵人，純我方增益",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "6624",
+      "skip": true
+    },
+    "enemy|6628|進場⇒《進擊的巨人》CD&EP回復": {
+      "key": "enemy|6628|進場⇒《進擊的巨人》CD&EP回復",
+      "kind": "enemy",
+      "name": "進場⇒《進擊的巨人》CD&EP回復",
+      "note": "[Fable 5.2] 指定系列／合作角色 CD、EP 回復（部分含亢奮），純我方增益",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "6628",
+      "skip": true
+    },
+    "enemy|6629|進場⇒《進擊的巨人》CD&EP回復 ‧ 7回亢奮": {
+      "key": "enemy|6629|進場⇒《進擊的巨人》CD&EP回復 ‧ 7回亢奮",
+      "kind": "enemy",
+      "name": "進場⇒《進擊的巨人》CD&EP回復 ‧ 7回亢奮",
+      "note": "[Fable 5.2] 指定系列／合作角色 CD、EP 回復（部分含亢奮），純我方增益",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "6629",
+      "skip": true
+    },
+    "enemy|6699|CD回復": {
+      "key": "enemy|6699|CD回復",
+      "kind": "enemy",
+      "name": "CD回復",
+      "note": "[Fable 5.2] 技能 CD／EP 回復或生命回復，純我方增益",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "6699",
+      "skip": true
+    },
+    "enemy|6700|CD&EP回復": {
+      "key": "enemy|6700|CD&EP回復",
+      "kind": "enemy",
+      "name": "CD&EP回復",
+      "note": "[Fable 5.2] 技能 CD／EP 回復或生命回復，純我方增益",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "6700",
+      "skip": true
+    },
+    "enemy|6714|進場&每回⇒轉化五屬均分6顆": {
+      "key": "enemy|6714|進場&每回⇒轉化五屬均分6顆",
+      "kind": "enemy",
+      "name": "進場&每回⇒轉化五屬均分6顆",
+      "note": "[Fable 5.2] 定期將版面轉化為固定屬性符石分佈（每回轉）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "6714",
+      "add_tags": [
+        "rune-conversion"
+      ]
+    },
+    "enemy|6721|進場&每回⇒轉化五屬及心": {
+      "key": "enemy|6721|進場&每回⇒轉化五屬及心",
+      "kind": "enemy",
+      "name": "進場&每回⇒轉化五屬及心",
+      "note": "[Fable 5.2] 定期將版面轉化為固定屬性符石分佈（每回轉）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "6721",
+      "add_tags": [
+        "rune-conversion"
+      ]
+    },
+    "enemy|6722|進場&每回⇒轉化五屬及心": {
+      "key": "enemy|6722|進場&每回⇒轉化五屬及心",
+      "kind": "enemy",
+      "name": "進場&每回⇒轉化五屬及心",
+      "note": "[Fable 5.2] 定期將版面轉化為固定屬性符石分佈（每回轉）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "6722",
+      "add_tags": [
+        "rune-conversion"
+      ]
+    },
+    "enemy|6723|進場&每回⇒轉化五屬及心": {
+      "key": "enemy|6723|進場&每回⇒轉化五屬及心",
+      "kind": "enemy",
+      "name": "進場&每回⇒轉化五屬及心",
+      "note": "[Fable 5.2] 定期將版面轉化為固定屬性符石分佈（每回轉）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "6723",
+      "add_tags": [
+        "rune-conversion"
+      ]
+    },
+    "enemy|6724|進場&每回⇒轉化五屬及心": {
+      "key": "enemy|6724|進場&每回⇒轉化五屬及心",
+      "kind": "enemy",
+      "name": "進場&每回⇒轉化五屬及心",
+      "note": "[Fable 5.2] 定期將版面轉化為固定屬性符石分佈（每回轉）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "6724",
+      "add_tags": [
+        "rune-conversion"
+      ]
+    },
+    "enemy|6725|進場&每回⇒轉化五屬及心": {
+      "key": "enemy|6725|進場&每回⇒轉化五屬及心",
+      "kind": "enemy",
+      "name": "進場&每回⇒轉化五屬及心",
+      "note": "[Fable 5.2] 定期將版面轉化為固定屬性符石分佈（每回轉）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "6725",
+      "add_tags": [
+        "rune-conversion"
+      ]
+    },
+    "enemy|6726|進場&每回⇒轉化五屬及心": {
+      "key": "enemy|6726|進場&每回⇒轉化五屬及心",
+      "kind": "enemy",
+      "name": "進場&每回⇒轉化五屬及心",
+      "note": "[Fable 5.2] 定期將版面轉化為固定屬性符石分佈（每回轉）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "6726",
+      "add_tags": [
+        "rune-conversion"
+      ]
+    },
+    "enemy|6764|EP回復": {
+      "key": "enemy|6764|EP回復",
+      "kind": "enemy",
+      "name": "EP回復",
+      "note": "[Fable 5.2] 技能 CD／EP 回復或生命回復，純我方增益",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "6764",
+      "skip": true
+    },
+    "enemy|6765|【棋魂】CD&EP回復": {
+      "key": "enemy|6765|【棋魂】CD&EP回復",
+      "kind": "enemy",
+      "name": "【棋魂】CD&EP回復",
+      "note": "[Fable 5.2] 指定系列／合作角色 CD、EP 回復（部分含亢奮），純我方增益",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "6765",
+      "skip": true
+    },
+    "enemy|7339|左方附加⏵【水掉落0%】1回": {
+      "key": "enemy|7339|左方附加⏵【水掉落0%】1回",
+      "kind": "enemy",
+      "name": "左方附加⏵【水掉落0%】1回",
+      "note": "[Fable 5.2] N 回合內指定屬性符石掉落率降至 0（掉落限制）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "7339",
+      "add_tags": [
+        "drop-lock"
+      ]
+    },
+    "enemy|7340|左方附加⏵【水掉落0%】2回": {
+      "key": "enemy|7340|左方附加⏵【水掉落0%】2回",
+      "kind": "enemy",
+      "name": "左方附加⏵【水掉落0%】2回",
+      "note": "[Fable 5.2] N 回合內指定屬性符石掉落率降至 0（掉落限制）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "7340",
+      "add_tags": [
+        "drop-lock"
+      ]
+    },
+    "enemy|7341|左方附加⏵【水掉落0%】3回": {
+      "key": "enemy|7341|左方附加⏵【水掉落0%】3回",
+      "kind": "enemy",
+      "name": "左方附加⏵【水掉落0%】3回",
+      "note": "[Fable 5.2] N 回合內指定屬性符石掉落率降至 0（掉落限制）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "7341",
+      "add_tags": [
+        "drop-lock"
+      ]
+    },
+    "enemy|7342|左方附加⏵【火掉落0%】1回": {
+      "key": "enemy|7342|左方附加⏵【火掉落0%】1回",
+      "kind": "enemy",
+      "name": "左方附加⏵【火掉落0%】1回",
+      "note": "[Fable 5.2] N 回合內指定屬性符石掉落率降至 0（掉落限制）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "7342",
+      "add_tags": [
+        "drop-lock"
+      ]
+    },
+    "enemy|7343|左方附加⏵【火掉落0%】2回": {
+      "key": "enemy|7343|左方附加⏵【火掉落0%】2回",
+      "kind": "enemy",
+      "name": "左方附加⏵【火掉落0%】2回",
+      "note": "[Fable 5.2] N 回合內指定屬性符石掉落率降至 0（掉落限制）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "7343",
+      "add_tags": [
+        "drop-lock"
+      ]
+    },
+    "enemy|7344|左方附加⏵【火掉落0%】3回": {
+      "key": "enemy|7344|左方附加⏵【火掉落0%】3回",
+      "kind": "enemy",
+      "name": "左方附加⏵【火掉落0%】3回",
+      "note": "[Fable 5.2] N 回合內指定屬性符石掉落率降至 0（掉落限制）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "7344",
+      "add_tags": [
+        "drop-lock"
+      ]
+    },
+    "enemy|7345|左方附加⏵【木掉落0%】1回": {
+      "key": "enemy|7345|左方附加⏵【木掉落0%】1回",
+      "kind": "enemy",
+      "name": "左方附加⏵【木掉落0%】1回",
+      "note": "[Fable 5.2] N 回合內指定屬性符石掉落率降至 0（掉落限制）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "7345",
+      "add_tags": [
+        "drop-lock"
+      ]
+    },
+    "enemy|7346|左方附加⏵【木掉落0%】2回": {
+      "key": "enemy|7346|左方附加⏵【木掉落0%】2回",
+      "kind": "enemy",
+      "name": "左方附加⏵【木掉落0%】2回",
+      "note": "[Fable 5.2] N 回合內指定屬性符石掉落率降至 0（掉落限制）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "7346",
+      "add_tags": [
+        "drop-lock"
+      ]
+    },
+    "enemy|7347|左方附加⏵【木掉落0%】3回": {
+      "key": "enemy|7347|左方附加⏵【木掉落0%】3回",
+      "kind": "enemy",
+      "name": "左方附加⏵【木掉落0%】3回",
+      "note": "[Fable 5.2] N 回合內指定屬性符石掉落率降至 0（掉落限制）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "7347",
+      "add_tags": [
+        "drop-lock"
+      ]
+    },
+    "enemy|7348|左方附加⏵【光掉落0%】1回": {
+      "key": "enemy|7348|左方附加⏵【光掉落0%】1回",
+      "kind": "enemy",
+      "name": "左方附加⏵【光掉落0%】1回",
+      "note": "[Fable 5.2] N 回合內指定屬性符石掉落率降至 0（掉落限制）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "7348",
+      "add_tags": [
+        "drop-lock"
+      ]
+    },
+    "enemy|7349|左方附加⏵【光掉落0%】2回": {
+      "key": "enemy|7349|左方附加⏵【光掉落0%】2回",
+      "kind": "enemy",
+      "name": "左方附加⏵【光掉落0%】2回",
+      "note": "[Fable 5.2] N 回合內指定屬性符石掉落率降至 0（掉落限制）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "7349",
+      "add_tags": [
+        "drop-lock"
+      ]
+    },
+    "enemy|7350|左方附加⏵【光掉落0%】3回": {
+      "key": "enemy|7350|左方附加⏵【光掉落0%】3回",
+      "kind": "enemy",
+      "name": "左方附加⏵【光掉落0%】3回",
+      "note": "[Fable 5.2] N 回合內指定屬性符石掉落率降至 0（掉落限制）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "7350",
+      "add_tags": [
+        "drop-lock"
+      ]
+    },
+    "enemy|7351|左方附加⏵【暗掉落0%】1回": {
+      "key": "enemy|7351|左方附加⏵【暗掉落0%】1回",
+      "kind": "enemy",
+      "name": "左方附加⏵【暗掉落0%】1回",
+      "note": "[Fable 5.2] N 回合內指定屬性符石掉落率降至 0（掉落限制）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "7351",
+      "add_tags": [
+        "drop-lock"
+      ]
+    },
+    "enemy|7352|左方附加⏵【暗掉落0%】2回": {
+      "key": "enemy|7352|左方附加⏵【暗掉落0%】2回",
+      "kind": "enemy",
+      "name": "左方附加⏵【暗掉落0%】2回",
+      "note": "[Fable 5.2] N 回合內指定屬性符石掉落率降至 0（掉落限制）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "7352",
+      "add_tags": [
+        "drop-lock"
+      ]
+    },
+    "enemy|7353|左方附加⏵【暗掉落0%】3回": {
+      "key": "enemy|7353|左方附加⏵【暗掉落0%】3回",
+      "kind": "enemy",
+      "name": "左方附加⏵【暗掉落0%】3回",
+      "note": "[Fable 5.2] N 回合內指定屬性符石掉落率降至 0（掉落限制）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "7353",
+      "add_tags": [
+        "drop-lock"
+      ]
+    },
+    "enemy|7354|左方附加⏵【心掉落0%】1回": {
+      "key": "enemy|7354|左方附加⏵【心掉落0%】1回",
+      "kind": "enemy",
+      "name": "左方附加⏵【心掉落0%】1回",
+      "note": "[Fable 5.2] N 回合內指定屬性符石掉落率降至 0（掉落限制）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "7354",
+      "add_tags": [
+        "drop-lock"
+      ]
+    },
+    "enemy|7355|左方附加⏵【心掉落0%】2回": {
+      "key": "enemy|7355|左方附加⏵【心掉落0%】2回",
+      "kind": "enemy",
+      "name": "左方附加⏵【心掉落0%】2回",
+      "note": "[Fable 5.2] N 回合內指定屬性符石掉落率降至 0（掉落限制）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "7355",
+      "add_tags": [
+        "drop-lock"
+      ]
+    },
+    "enemy|7356|左方附加⏵【心掉落0%】3回": {
+      "key": "enemy|7356|左方附加⏵【心掉落0%】3回",
+      "kind": "enemy",
+      "name": "左方附加⏵【心掉落0%】3回",
+      "note": "[Fable 5.2] N 回合內指定屬性符石掉落率降至 0（掉落限制）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "7356",
+      "add_tags": [
+        "drop-lock"
+      ]
+    },
+    "enemy|7368|首消粒數相等盾【水火】": {
+      "key": "enemy|7368|首消粒數相等盾【水火】",
+      "kind": "enemy",
+      "name": "首消粒數相等盾【水火】",
+      "note": "[Fable 5.2] 首批消除多種屬性相同粒數才造成傷害（粒數盾）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "7368",
+      "add_tags": [
+        "number-shield"
+      ]
+    },
+    "enemy|7369|首消粒數相等盾【水木】": {
+      "key": "enemy|7369|首消粒數相等盾【水木】",
+      "kind": "enemy",
+      "name": "首消粒數相等盾【水木】",
+      "note": "[Fable 5.2] 首批消除多種屬性相同粒數才造成傷害（粒數盾）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "7369",
+      "add_tags": [
+        "number-shield"
+      ]
+    },
+    "enemy|7370|首消粒數相等盾【水光】": {
+      "key": "enemy|7370|首消粒數相等盾【水光】",
+      "kind": "enemy",
+      "name": "首消粒數相等盾【水光】",
+      "note": "[Fable 5.2] 首批消除多種屬性相同粒數才造成傷害（粒數盾）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "7370",
+      "add_tags": [
+        "number-shield"
+      ]
+    },
+    "enemy|7371|首消粒數相等盾【水暗】": {
+      "key": "enemy|7371|首消粒數相等盾【水暗】",
+      "kind": "enemy",
+      "name": "首消粒數相等盾【水暗】",
+      "note": "[Fable 5.2] 首批消除多種屬性相同粒數才造成傷害（粒數盾）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "7371",
+      "add_tags": [
+        "number-shield"
+      ]
+    },
+    "enemy|7372|首消粒數相等盾【火木】": {
+      "key": "enemy|7372|首消粒數相等盾【火木】",
+      "kind": "enemy",
+      "name": "首消粒數相等盾【火木】",
+      "note": "[Fable 5.2] 首批消除多種屬性相同粒數才造成傷害（粒數盾）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "7372",
+      "add_tags": [
+        "number-shield"
+      ]
+    },
+    "enemy|7373|首消粒數相等盾【火光】": {
+      "key": "enemy|7373|首消粒數相等盾【火光】",
+      "kind": "enemy",
+      "name": "首消粒數相等盾【火光】",
+      "note": "[Fable 5.2] 首批消除多種屬性相同粒數才造成傷害（粒數盾）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "7373",
+      "add_tags": [
+        "number-shield"
+      ]
+    },
+    "enemy|7374|首消粒數相等盾【火暗】": {
+      "key": "enemy|7374|首消粒數相等盾【火暗】",
+      "kind": "enemy",
+      "name": "首消粒數相等盾【火暗】",
+      "note": "[Fable 5.2] 首批消除多種屬性相同粒數才造成傷害（粒數盾）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "7374",
+      "add_tags": [
+        "number-shield"
+      ]
+    },
+    "enemy|7375|首消粒數相等盾【木光】": {
+      "key": "enemy|7375|首消粒數相等盾【木光】",
+      "kind": "enemy",
+      "name": "首消粒數相等盾【木光】",
+      "note": "[Fable 5.2] 首批消除多種屬性相同粒數才造成傷害（粒數盾）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "7375",
+      "add_tags": [
+        "number-shield"
+      ]
+    },
+    "enemy|7376|首消粒數相等盾【木暗】": {
+      "key": "enemy|7376|首消粒數相等盾【木暗】",
+      "kind": "enemy",
+      "name": "首消粒數相等盾【木暗】",
+      "note": "[Fable 5.2] 首批消除多種屬性相同粒數才造成傷害（粒數盾）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "7376",
+      "add_tags": [
+        "number-shield"
+      ]
+    },
+    "enemy|7377|首消粒數相等盾【光暗】": {
+      "key": "enemy|7377|首消粒數相等盾【光暗】",
+      "kind": "enemy",
+      "name": "首消粒數相等盾【光暗】",
+      "note": "[Fable 5.2] 首批消除多種屬性相同粒數才造成傷害（粒數盾）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "7377",
+      "add_tags": [
+        "number-shield"
+      ]
+    },
+    "enemy|7378|首消粒數相等盾【水火木】": {
+      "key": "enemy|7378|首消粒數相等盾【水火木】",
+      "kind": "enemy",
+      "name": "首消粒數相等盾【水火木】",
+      "note": "[Fable 5.2] 首批消除多種屬性相同粒數才造成傷害（粒數盾）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "7378",
+      "add_tags": [
+        "number-shield"
+      ]
+    },
+    "enemy|7379|首消粒數相等盾【水火光】": {
+      "key": "enemy|7379|首消粒數相等盾【水火光】",
+      "kind": "enemy",
+      "name": "首消粒數相等盾【水火光】",
+      "note": "[Fable 5.2] 首批消除多種屬性相同粒數才造成傷害（粒數盾）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "7379",
+      "add_tags": [
+        "number-shield"
+      ]
+    },
+    "enemy|7380|首消粒數相等盾【水火暗】": {
+      "key": "enemy|7380|首消粒數相等盾【水火暗】",
+      "kind": "enemy",
+      "name": "首消粒數相等盾【水火暗】",
+      "note": "[Fable 5.2] 首批消除多種屬性相同粒數才造成傷害（粒數盾）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "7380",
+      "add_tags": [
+        "number-shield"
+      ]
+    },
+    "enemy|7381|首消粒數相等盾【水木光】": {
+      "key": "enemy|7381|首消粒數相等盾【水木光】",
+      "kind": "enemy",
+      "name": "首消粒數相等盾【水木光】",
+      "note": "[Fable 5.2] 首批消除多種屬性相同粒數才造成傷害（粒數盾）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "7381",
+      "add_tags": [
+        "number-shield"
+      ]
+    },
+    "enemy|7382|首消粒數相等盾【水木暗】": {
+      "key": "enemy|7382|首消粒數相等盾【水木暗】",
+      "kind": "enemy",
+      "name": "首消粒數相等盾【水木暗】",
+      "note": "[Fable 5.2] 首批消除多種屬性相同粒數才造成傷害（粒數盾）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "7382",
+      "add_tags": [
+        "number-shield"
+      ]
+    },
+    "enemy|7383|首消粒數相等盾【水光暗】": {
+      "key": "enemy|7383|首消粒數相等盾【水光暗】",
+      "kind": "enemy",
+      "name": "首消粒數相等盾【水光暗】",
+      "note": "[Fable 5.2] 首批消除多種屬性相同粒數才造成傷害（粒數盾）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "7383",
+      "add_tags": [
+        "number-shield"
+      ]
+    },
+    "enemy|7384|首消粒數相等盾【火木光】": {
+      "key": "enemy|7384|首消粒數相等盾【火木光】",
+      "kind": "enemy",
+      "name": "首消粒數相等盾【火木光】",
+      "note": "[Fable 5.2] 首批消除多種屬性相同粒數才造成傷害（粒數盾）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "7384",
+      "add_tags": [
+        "number-shield"
+      ]
+    },
+    "enemy|7385|首消粒數相等盾【火木暗】": {
+      "key": "enemy|7385|首消粒數相等盾【火木暗】",
+      "kind": "enemy",
+      "name": "首消粒數相等盾【火木暗】",
+      "note": "[Fable 5.2] 首批消除多種屬性相同粒數才造成傷害（粒數盾）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "7385",
+      "add_tags": [
+        "number-shield"
+      ]
+    },
+    "enemy|7386|首消粒數相等盾【火光暗】": {
+      "key": "enemy|7386|首消粒數相等盾【火光暗】",
+      "kind": "enemy",
+      "name": "首消粒數相等盾【火光暗】",
+      "note": "[Fable 5.2] 首批消除多種屬性相同粒數才造成傷害（粒數盾）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "7386",
+      "add_tags": [
+        "number-shield"
+      ]
+    },
+    "enemy|7387|首消粒數相等盾【木光暗】": {
+      "key": "enemy|7387|首消粒數相等盾【木光暗】",
+      "kind": "enemy",
+      "name": "首消粒數相等盾【木光暗】",
+      "note": "[Fable 5.2] 首批消除多種屬性相同粒數才造成傷害（粒數盾）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "7387",
+      "add_tags": [
+        "number-shield"
+      ]
+    },
+    "enemy|7388|首消粒數相等盾【水火木光】": {
+      "key": "enemy|7388|首消粒數相等盾【水火木光】",
+      "kind": "enemy",
+      "name": "首消粒數相等盾【水火木光】",
+      "note": "[Fable 5.2] 首批消除多種屬性相同粒數才造成傷害（粒數盾）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "7388",
+      "add_tags": [
+        "number-shield"
+      ]
+    },
+    "enemy|7389|首消粒數相等盾【水火木暗】": {
+      "key": "enemy|7389|首消粒數相等盾【水火木暗】",
+      "kind": "enemy",
+      "name": "首消粒數相等盾【水火木暗】",
+      "note": "[Fable 5.2] 首批消除多種屬性相同粒數才造成傷害（粒數盾）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "7389",
+      "add_tags": [
+        "number-shield"
+      ]
+    },
+    "enemy|7390|首消粒數相等盾【水火光暗】": {
+      "key": "enemy|7390|首消粒數相等盾【水火光暗】",
+      "kind": "enemy",
+      "name": "首消粒數相等盾【水火光暗】",
+      "note": "[Fable 5.2] 首批消除多種屬性相同粒數才造成傷害（粒數盾）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "7390",
+      "add_tags": [
+        "number-shield"
+      ]
+    },
+    "enemy|7391|首消粒數相等盾【水木光暗】": {
+      "key": "enemy|7391|首消粒數相等盾【水木光暗】",
+      "kind": "enemy",
+      "name": "首消粒數相等盾【水木光暗】",
+      "note": "[Fable 5.2] 首批消除多種屬性相同粒數才造成傷害（粒數盾）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "7391",
+      "add_tags": [
+        "number-shield"
+      ]
+    },
+    "enemy|7392|首消粒數相等盾【火木光暗】": {
+      "key": "enemy|7392|首消粒數相等盾【火木光暗】",
+      "kind": "enemy",
+      "name": "首消粒數相等盾【火木光暗】",
+      "note": "[Fable 5.2] 首批消除多種屬性相同粒數才造成傷害（粒數盾）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "7392",
+      "add_tags": [
+        "number-shield"
+      ]
+    },
+    "enemy|7393|首消粒數相等盾【五屬】": {
+      "key": "enemy|7393|首消粒數相等盾【五屬】",
+      "kind": "enemy",
+      "name": "首消粒數相等盾【五屬】",
+      "note": "[Fable 5.2] 首批消除多種屬性相同粒數才造成傷害（粒數盾）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "7393",
+      "add_tags": [
+        "number-shield"
+      ]
+    },
+    "enemy|7573|左方附加⏵【消水禁咒】4回": {
+      "key": "enemy|7573|左方附加⏵【消水禁咒】4回",
+      "kind": "enemy",
+      "name": "左方附加⏵【消水禁咒】4回",
+      "note": "[Fable 5.2] N 回合內無法消除指定屬性符石（禁消）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "7573",
+      "add_tags": [
+        "rune-ban"
+      ]
+    },
+    "enemy|7574|左方附加⏵【消火禁咒】4回": {
+      "key": "enemy|7574|左方附加⏵【消火禁咒】4回",
+      "kind": "enemy",
+      "name": "左方附加⏵【消火禁咒】4回",
+      "note": "[Fable 5.2] N 回合內無法消除指定屬性符石（禁消）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "7574",
+      "add_tags": [
+        "rune-ban"
+      ]
+    },
+    "enemy|7575|左方附加⏵【消木禁咒】4回": {
+      "key": "enemy|7575|左方附加⏵【消木禁咒】4回",
+      "kind": "enemy",
+      "name": "左方附加⏵【消木禁咒】4回",
+      "note": "[Fable 5.2] N 回合內無法消除指定屬性符石（禁消）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "7575",
+      "add_tags": [
+        "rune-ban"
+      ]
+    },
+    "enemy|7576|左方附加⏵【消光禁咒】4回": {
+      "key": "enemy|7576|左方附加⏵【消光禁咒】4回",
+      "kind": "enemy",
+      "name": "左方附加⏵【消光禁咒】4回",
+      "note": "[Fable 5.2] N 回合內無法消除指定屬性符石（禁消）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "7576",
+      "add_tags": [
+        "rune-ban"
+      ]
+    },
+    "enemy|7577|左方附加⏵【消暗禁咒】4回": {
+      "key": "enemy|7577|左方附加⏵【消暗禁咒】4回",
+      "kind": "enemy",
+      "name": "左方附加⏵【消暗禁咒】4回",
+      "note": "[Fable 5.2] N 回合內無法消除指定屬性符石（禁消）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "7577",
+      "add_tags": [
+        "rune-ban"
+      ]
+    },
+    "enemy|7578|左方附加⏵【消心禁咒】4回": {
+      "key": "enemy|7578|左方附加⏵【消心禁咒】4回",
+      "kind": "enemy",
+      "name": "左方附加⏵【消心禁咒】4回",
+      "note": "[Fable 5.2] N 回合內無法消除指定屬性符石（禁消）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "7578",
+      "add_tags": [
+        "rune-ban"
+      ]
+    },
+    "enemy|7579|左方附加⏵【消水禁咒】5回": {
+      "key": "enemy|7579|左方附加⏵【消水禁咒】5回",
+      "kind": "enemy",
+      "name": "左方附加⏵【消水禁咒】5回",
+      "note": "[Fable 5.2] N 回合內無法消除指定屬性符石（禁消）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "7579",
+      "add_tags": [
+        "rune-ban"
+      ]
+    },
+    "enemy|7580|左方附加⏵【消火禁咒】5回": {
+      "key": "enemy|7580|左方附加⏵【消火禁咒】5回",
+      "kind": "enemy",
+      "name": "左方附加⏵【消火禁咒】5回",
+      "note": "[Fable 5.2] N 回合內無法消除指定屬性符石（禁消）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "7580",
+      "add_tags": [
+        "rune-ban"
+      ]
+    },
+    "enemy|7581|左方附加⏵【消木禁咒】5回": {
+      "key": "enemy|7581|左方附加⏵【消木禁咒】5回",
+      "kind": "enemy",
+      "name": "左方附加⏵【消木禁咒】5回",
+      "note": "[Fable 5.2] N 回合內無法消除指定屬性符石（禁消）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "7581",
+      "add_tags": [
+        "rune-ban"
+      ]
+    },
+    "enemy|7582|左方附加⏵【消光禁咒】5回": {
+      "key": "enemy|7582|左方附加⏵【消光禁咒】5回",
+      "kind": "enemy",
+      "name": "左方附加⏵【消光禁咒】5回",
+      "note": "[Fable 5.2] N 回合內無法消除指定屬性符石（禁消）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "7582",
+      "add_tags": [
+        "rune-ban"
+      ]
+    },
+    "enemy|7583|左方附加⏵【消暗禁咒】5回": {
+      "key": "enemy|7583|左方附加⏵【消暗禁咒】5回",
+      "kind": "enemy",
+      "name": "左方附加⏵【消暗禁咒】5回",
+      "note": "[Fable 5.2] N 回合內無法消除指定屬性符石（禁消）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "7583",
+      "add_tags": [
+        "rune-ban"
+      ]
+    },
+    "enemy|7584|左方附加⏵【消心禁咒】5回": {
+      "key": "enemy|7584|左方附加⏵【消心禁咒】5回",
+      "kind": "enemy",
+      "name": "左方附加⏵【消心禁咒】5回",
+      "note": "[Fable 5.2] N 回合內無法消除指定屬性符石（禁消）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "7584",
+      "add_tags": [
+        "rune-ban"
+      ]
+    },
+    "enemy|7643|開技⏵0.5倍EP優待": {
+      "key": "enemy|7643|開技⏵0.5倍EP優待",
+      "kind": "enemy",
+      "name": "開技⏵0.5倍EP優待",
+      "note": "[Fable 5.2] EP 技能消耗減半，純我方增益",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "7643",
+      "skip": true
+    },
+    "enemy|7750|【北域之詩】系列⏵CD&EP回復": {
+      "key": "enemy|7750|【北域之詩】系列⏵CD&EP回復",
+      "kind": "enemy",
+      "name": "【北域之詩】系列⏵CD&EP回復",
+      "note": "[Fable 5.2] 指定系列／合作角色 CD、EP 回復（部分含亢奮），純我方增益",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "7750",
+      "skip": true
+    },
+    "enemy|7751|【第七王子】系列⏵CD&EP回復": {
+      "key": "enemy|7751|【第七王子】系列⏵CD&EP回復",
+      "kind": "enemy",
+      "name": "【第七王子】系列⏵CD&EP回復",
+      "note": "[Fable 5.2] 指定系列／合作角色 CD、EP 回復（部分含亢奮），純我方增益",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "7751",
+      "skip": true
+    },
+    "enemy|7762|進場⏵EP-1": {
+      "key": "enemy|7762|進場⏵EP-1",
+      "kind": "enemy",
+      "name": "進場⏵EP-1",
+      "note": "[Fable 5.2] 進場扣除全體技能 EP（技能資源干擾）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "7762",
+      "add_tags": [
+        "cd-increase"
+      ]
+    },
+    "enemy|7763|進場⏵EP-2": {
+      "key": "enemy|7763|進場⏵EP-2",
+      "kind": "enemy",
+      "name": "進場⏵EP-2",
+      "note": "[Fable 5.2] 進場扣除全體技能 EP（技能資源干擾）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "7763",
+      "add_tags": [
+        "cd-increase"
+      ]
+    },
+    "enemy|7764|進場⏵EP-3": {
+      "key": "enemy|7764|進場⏵EP-3",
+      "kind": "enemy",
+      "name": "進場⏵EP-3",
+      "note": "[Fable 5.2] 進場扣除全體技能 EP（技能資源干擾）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "7764",
+      "add_tags": [
+        "cd-increase"
+      ]
+    },
+    "enemy|7765|進場⏵EP-4": {
+      "key": "enemy|7765|進場⏵EP-4",
+      "kind": "enemy",
+      "name": "進場⏵EP-4",
+      "note": "[Fable 5.2] 進場扣除全體技能 EP（技能資源干擾）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "7765",
+      "add_tags": [
+        "cd-increase"
+      ]
+    },
+    "enemy|7766|進場⏵EP-5": {
+      "key": "enemy|7766|進場⏵EP-5",
+      "kind": "enemy",
+      "name": "進場⏵EP-5",
+      "note": "[Fable 5.2] 進場扣除全體技能 EP（技能資源干擾）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "7766",
+      "add_tags": [
+        "cd-increase"
+      ]
+    },
+    "enemy|7767|進場⏵EP-6": {
+      "key": "enemy|7767|進場⏵EP-6",
+      "kind": "enemy",
+      "name": "進場⏵EP-6",
+      "note": "[Fable 5.2] 進場扣除全體技能 EP（技能資源干擾）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "7767",
+      "add_tags": [
+        "cd-increase"
+      ]
+    },
+    "enemy|7768|進場⏵EP-7": {
+      "key": "enemy|7768|進場⏵EP-7",
+      "kind": "enemy",
+      "name": "進場⏵EP-7",
+      "note": "[Fable 5.2] 進場扣除全體技能 EP（技能資源干擾）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "7768",
+      "add_tags": [
+        "cd-increase"
+      ]
+    },
+    "enemy|7769|進場⏵EP-8": {
+      "key": "enemy|7769|進場⏵EP-8",
+      "kind": "enemy",
+      "name": "進場⏵EP-8",
+      "note": "[Fable 5.2] 進場扣除全體技能 EP（技能資源干擾）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "7769",
+      "add_tags": [
+        "cd-increase"
+      ]
+    },
+    "enemy|7770|進場⏵EP-9": {
+      "key": "enemy|7770|進場⏵EP-9",
+      "kind": "enemy",
+      "name": "進場⏵EP-9",
+      "note": "[Fable 5.2] 進場扣除全體技能 EP（技能資源干擾）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "7770",
+      "add_tags": [
+        "cd-increase"
+      ]
+    },
+    "enemy|7771|進場⏵EP-10": {
+      "key": "enemy|7771|進場⏵EP-10",
+      "kind": "enemy",
+      "name": "進場⏵EP-10",
+      "note": "[Fable 5.2] 進場扣除全體技能 EP（技能資源干擾）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "7771",
+      "add_tags": [
+        "cd-increase"
+      ]
+    },
+    "enemy|7928|限制形狀盾": {
+      "key": "enemy|7928|限制形狀盾",
+      "kind": "enemy",
+      "name": "限制形狀盾",
+      "note": "[Fable 5.2] 需在指定位置消除符石且不可連同旁邊（拼圖盾-限同型）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "7928",
+      "add_tags": [
+        "puzzle-shield"
+      ]
+    },
+    "enemy|7941|逆傷為命": {
+      "key": "enemy|7941|逆傷為命",
+      "kind": "enemy",
+      "name": "逆傷為命",
+      "note": "[Fable 5.2] 敵方攻擊轉化為我方回復直至滿血，純我方增益",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "7941",
+      "skip": true
+    },
+    "enemy|7942|溢怒加攻【&lt;10%⏵2倍】": {
+      "key": "enemy|7942|溢怒加攻【&lt;10%⏵2倍】",
+      "kind": "enemy",
+      "name": "溢怒加攻【&lt;10%⏵2倍】",
+      "note": "[Fable 5.2] 敵人生命低於閾值時攻擊力 ×N（越戰越強動態倍率）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "7942",
+      "add_tags": [
+        "scaling-attack"
+      ]
+    },
+    "enemy|7943|溢怒加攻【&lt;20%⏵2倍】": {
+      "key": "enemy|7943|溢怒加攻【&lt;20%⏵2倍】",
+      "kind": "enemy",
+      "name": "溢怒加攻【&lt;20%⏵2倍】",
+      "note": "[Fable 5.2] 敵人生命低於閾值時攻擊力 ×N（越戰越強動態倍率）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "7943",
+      "add_tags": [
+        "scaling-attack"
+      ]
+    },
+    "enemy|7944|溢怒加攻【&lt;30%⏵2倍】": {
+      "key": "enemy|7944|溢怒加攻【&lt;30%⏵2倍】",
+      "kind": "enemy",
+      "name": "溢怒加攻【&lt;30%⏵2倍】",
+      "note": "[Fable 5.2] 敵人生命低於閾值時攻擊力 ×N（越戰越強動態倍率）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "7944",
+      "add_tags": [
+        "scaling-attack"
+      ]
+    },
+    "enemy|7945|溢怒加攻【&lt;40%⏵2倍】": {
+      "key": "enemy|7945|溢怒加攻【&lt;40%⏵2倍】",
+      "kind": "enemy",
+      "name": "溢怒加攻【&lt;40%⏵2倍】",
+      "note": "[Fable 5.2] 敵人生命低於閾值時攻擊力 ×N（越戰越強動態倍率）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "7945",
+      "add_tags": [
+        "scaling-attack"
+      ]
+    },
+    "enemy|7946|溢怒加攻【&lt;50%⏵2倍】": {
+      "key": "enemy|7946|溢怒加攻【&lt;50%⏵2倍】",
+      "kind": "enemy",
+      "name": "溢怒加攻【&lt;50%⏵2倍】",
+      "note": "[Fable 5.2] 敵人生命低於閾值時攻擊力 ×N（越戰越強動態倍率）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "7946",
+      "add_tags": [
+        "scaling-attack"
+      ]
+    },
+    "enemy|7947|溢怒加攻【&lt;60%⏵2倍】": {
+      "key": "enemy|7947|溢怒加攻【&lt;60%⏵2倍】",
+      "kind": "enemy",
+      "name": "溢怒加攻【&lt;60%⏵2倍】",
+      "note": "[Fable 5.2] 敵人生命低於閾值時攻擊力 ×N（越戰越強動態倍率）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "7947",
+      "add_tags": [
+        "scaling-attack"
+      ]
+    },
+    "enemy|7948|溢怒加攻【&lt;70%⏵2倍】": {
+      "key": "enemy|7948|溢怒加攻【&lt;70%⏵2倍】",
+      "kind": "enemy",
+      "name": "溢怒加攻【&lt;70%⏵2倍】",
+      "note": "[Fable 5.2] 敵人生命低於閾值時攻擊力 ×N（越戰越強動態倍率）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "7948",
+      "add_tags": [
+        "scaling-attack"
+      ]
+    },
+    "enemy|7949|溢怒加攻【&lt;80%⏵2倍】": {
+      "key": "enemy|7949|溢怒加攻【&lt;80%⏵2倍】",
+      "kind": "enemy",
+      "name": "溢怒加攻【&lt;80%⏵2倍】",
+      "note": "[Fable 5.2] 敵人生命低於閾值時攻擊力 ×N（越戰越強動態倍率）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "7949",
+      "add_tags": [
+        "scaling-attack"
+      ]
+    },
+    "enemy|7950|溢怒加攻【&lt;90%⏵2倍】": {
+      "key": "enemy|7950|溢怒加攻【&lt;90%⏵2倍】",
+      "kind": "enemy",
+      "name": "溢怒加攻【&lt;90%⏵2倍】",
+      "note": "[Fable 5.2] 敵人生命低於閾值時攻擊力 ×N（越戰越強動態倍率）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "7950",
+      "add_tags": [
+        "scaling-attack"
+      ]
+    },
+    "enemy|7951|溢怒加攻【生命力未滿⏵2倍】": {
+      "key": "enemy|7951|溢怒加攻【生命力未滿⏵2倍】",
+      "kind": "enemy",
+      "name": "溢怒加攻【生命力未滿⏵2倍】",
+      "note": "[Fable 5.2] 敵人生命低於閾值時攻擊力 ×N（越戰越強動態倍率）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "7951",
+      "add_tags": [
+        "scaling-attack"
+      ]
+    },
+    "enemy|7952|溢怒加攻【&lt;10%⏵5倍】": {
+      "key": "enemy|7952|溢怒加攻【&lt;10%⏵5倍】",
+      "kind": "enemy",
+      "name": "溢怒加攻【&lt;10%⏵5倍】",
+      "note": "[Fable 5.2] 敵人生命低於閾值時攻擊力 ×N（越戰越強動態倍率）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "7952",
+      "add_tags": [
+        "scaling-attack"
+      ]
+    },
+    "enemy|7953|溢怒加攻【&lt;20%⏵5倍】": {
+      "key": "enemy|7953|溢怒加攻【&lt;20%⏵5倍】",
+      "kind": "enemy",
+      "name": "溢怒加攻【&lt;20%⏵5倍】",
+      "note": "[Fable 5.2] 敵人生命低於閾值時攻擊力 ×N（越戰越強動態倍率）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "7953",
+      "add_tags": [
+        "scaling-attack"
+      ]
+    },
+    "enemy|7954|溢怒加攻【&lt;30%⏵5倍】": {
+      "key": "enemy|7954|溢怒加攻【&lt;30%⏵5倍】",
+      "kind": "enemy",
+      "name": "溢怒加攻【&lt;30%⏵5倍】",
+      "note": "[Fable 5.2] 敵人生命低於閾值時攻擊力 ×N（越戰越強動態倍率）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "7954",
+      "add_tags": [
+        "scaling-attack"
+      ]
+    },
+    "enemy|7955|溢怒加攻【&lt;40%⏵5倍】": {
+      "key": "enemy|7955|溢怒加攻【&lt;40%⏵5倍】",
+      "kind": "enemy",
+      "name": "溢怒加攻【&lt;40%⏵5倍】",
+      "note": "[Fable 5.2] 敵人生命低於閾值時攻擊力 ×N（越戰越強動態倍率）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "7955",
+      "add_tags": [
+        "scaling-attack"
+      ]
+    },
+    "enemy|7956|溢怒加攻【&lt;50%⏵5倍】": {
+      "key": "enemy|7956|溢怒加攻【&lt;50%⏵5倍】",
+      "kind": "enemy",
+      "name": "溢怒加攻【&lt;50%⏵5倍】",
+      "note": "[Fable 5.2] 敵人生命低於閾值時攻擊力 ×N（越戰越強動態倍率）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "7956",
+      "add_tags": [
+        "scaling-attack"
+      ]
+    },
+    "enemy|7957|溢怒加攻【&lt;60%⏵5倍】": {
+      "key": "enemy|7957|溢怒加攻【&lt;60%⏵5倍】",
+      "kind": "enemy",
+      "name": "溢怒加攻【&lt;60%⏵5倍】",
+      "note": "[Fable 5.2] 敵人生命低於閾值時攻擊力 ×N（越戰越強動態倍率）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "7957",
+      "add_tags": [
+        "scaling-attack"
+      ]
+    },
+    "enemy|7958|溢怒加攻【&lt;70%⏵5倍】": {
+      "key": "enemy|7958|溢怒加攻【&lt;70%⏵5倍】",
+      "kind": "enemy",
+      "name": "溢怒加攻【&lt;70%⏵5倍】",
+      "note": "[Fable 5.2] 敵人生命低於閾值時攻擊力 ×N（越戰越強動態倍率）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "7958",
+      "add_tags": [
+        "scaling-attack"
+      ]
+    },
+    "enemy|7959|溢怒加攻【&lt;80%⏵5倍】": {
+      "key": "enemy|7959|溢怒加攻【&lt;80%⏵5倍】",
+      "kind": "enemy",
+      "name": "溢怒加攻【&lt;80%⏵5倍】",
+      "note": "[Fable 5.2] 敵人生命低於閾值時攻擊力 ×N（越戰越強動態倍率）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "7959",
+      "add_tags": [
+        "scaling-attack"
+      ]
+    },
+    "enemy|7960|溢怒加攻【&lt;90%⏵5倍】": {
+      "key": "enemy|7960|溢怒加攻【&lt;90%⏵5倍】",
+      "kind": "enemy",
+      "name": "溢怒加攻【&lt;90%⏵5倍】",
+      "note": "[Fable 5.2] 敵人生命低於閾值時攻擊力 ×N（越戰越強動態倍率）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "7960",
+      "add_tags": [
+        "scaling-attack"
+      ]
+    },
+    "enemy|7961|溢怒加攻【生命力未滿⏵5倍】": {
+      "key": "enemy|7961|溢怒加攻【生命力未滿⏵5倍】",
+      "kind": "enemy",
+      "name": "溢怒加攻【生命力未滿⏵5倍】",
+      "note": "[Fable 5.2] 敵人生命低於閾值時攻擊力 ×N（越戰越強動態倍率）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "7961",
+      "add_tags": [
+        "scaling-attack"
+      ]
+    },
+    "enemy|7962|溢怒加攻【&lt;10%⏵10倍】": {
+      "key": "enemy|7962|溢怒加攻【&lt;10%⏵10倍】",
+      "kind": "enemy",
+      "name": "溢怒加攻【&lt;10%⏵10倍】",
+      "note": "[Fable 5.2] 敵人生命低於閾值時攻擊力 ×N（越戰越強動態倍率）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "7962",
+      "add_tags": [
+        "scaling-attack"
+      ]
+    },
+    "enemy|7963|溢怒加攻【&lt;20%⏵10倍】": {
+      "key": "enemy|7963|溢怒加攻【&lt;20%⏵10倍】",
+      "kind": "enemy",
+      "name": "溢怒加攻【&lt;20%⏵10倍】",
+      "note": "[Fable 5.2] 敵人生命低於閾值時攻擊力 ×N（越戰越強動態倍率）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "7963",
+      "add_tags": [
+        "scaling-attack"
+      ]
+    },
+    "enemy|7964|溢怒加攻【&lt;30%⏵10倍】": {
+      "key": "enemy|7964|溢怒加攻【&lt;30%⏵10倍】",
+      "kind": "enemy",
+      "name": "溢怒加攻【&lt;30%⏵10倍】",
+      "note": "[Fable 5.2] 敵人生命低於閾值時攻擊力 ×N（越戰越強動態倍率）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "7964",
+      "add_tags": [
+        "scaling-attack"
+      ]
+    },
+    "enemy|7965|溢怒加攻【&lt;40%⏵10倍】": {
+      "key": "enemy|7965|溢怒加攻【&lt;40%⏵10倍】",
+      "kind": "enemy",
+      "name": "溢怒加攻【&lt;40%⏵10倍】",
+      "note": "[Fable 5.2] 敵人生命低於閾值時攻擊力 ×N（越戰越強動態倍率）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "7965",
+      "add_tags": [
+        "scaling-attack"
+      ]
+    },
+    "enemy|7966|溢怒加攻【&lt;50%⏵10倍】": {
+      "key": "enemy|7966|溢怒加攻【&lt;50%⏵10倍】",
+      "kind": "enemy",
+      "name": "溢怒加攻【&lt;50%⏵10倍】",
+      "note": "[Fable 5.2] 敵人生命低於閾值時攻擊力 ×N（越戰越強動態倍率）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "7966",
+      "add_tags": [
+        "scaling-attack"
+      ]
+    },
+    "enemy|7967|溢怒加攻【&lt;60%⏵10倍】": {
+      "key": "enemy|7967|溢怒加攻【&lt;60%⏵10倍】",
+      "kind": "enemy",
+      "name": "溢怒加攻【&lt;60%⏵10倍】",
+      "note": "[Fable 5.2] 敵人生命低於閾值時攻擊力 ×N（越戰越強動態倍率）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "7967",
+      "add_tags": [
+        "scaling-attack"
+      ]
+    },
+    "enemy|7968|溢怒加攻【&lt;70%⏵10倍】": {
+      "key": "enemy|7968|溢怒加攻【&lt;70%⏵10倍】",
+      "kind": "enemy",
+      "name": "溢怒加攻【&lt;70%⏵10倍】",
+      "note": "[Fable 5.2] 敵人生命低於閾值時攻擊力 ×N（越戰越強動態倍率）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "7968",
+      "add_tags": [
+        "scaling-attack"
+      ]
+    },
+    "enemy|7969|溢怒加攻【&lt;80%⏵10倍】": {
+      "key": "enemy|7969|溢怒加攻【&lt;80%⏵10倍】",
+      "kind": "enemy",
+      "name": "溢怒加攻【&lt;80%⏵10倍】",
+      "note": "[Fable 5.2] 敵人生命低於閾值時攻擊力 ×N（越戰越強動態倍率）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "7969",
+      "add_tags": [
+        "scaling-attack"
+      ]
+    },
+    "enemy|7970|溢怒加攻【&lt;90%⏵10倍】": {
+      "key": "enemy|7970|溢怒加攻【&lt;90%⏵10倍】",
+      "kind": "enemy",
+      "name": "溢怒加攻【&lt;90%⏵10倍】",
+      "note": "[Fable 5.2] 敵人生命低於閾值時攻擊力 ×N（越戰越強動態倍率）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "7970",
+      "add_tags": [
+        "scaling-attack"
+      ]
+    },
+    "enemy|7971|溢怒加攻【生命力未滿⏵10倍】": {
+      "key": "enemy|7971|溢怒加攻【生命力未滿⏵10倍】",
+      "kind": "enemy",
+      "name": "溢怒加攻【生命力未滿⏵10倍】",
+      "note": "[Fable 5.2] 敵人生命低於閾值時攻擊力 ×N（越戰越強動態倍率）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "7971",
+      "add_tags": [
+        "scaling-attack"
+      ]
+    },
+    "enemy|81|進場⏵回復4000": {
+      "key": "enemy|81|進場⏵回復4000",
+      "kind": "enemy",
+      "name": "進場⏵回復4000",
+      "note": "[Fable 5.2] 增加召喚師生命力，純我方增益",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "81",
+      "skip": true
+    },
+    "enemy|8214|純【十三巫誓】隊⏵進場自戕": {
+      "key": "enemy|8214|純【十三巫誓】隊⏵進場自戕",
+      "kind": "enemy",
+      "name": "純【十三巫誓】隊⏵進場自戕",
+      "note": "[Fable 5.2] 純系列隊進場時敵人自扣 100% 生命（自滅），純我方增益",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "8214",
+      "skip": true
+    },
+    "enemy|8215|純【超限科技】隊⏵進場自戕": {
+      "key": "enemy|8215|純【超限科技】隊⏵進場自戕",
+      "kind": "enemy",
+      "name": "純【超限科技】隊⏵進場自戕",
+      "note": "[Fable 5.2] 純系列隊進場時敵人自扣 100% 生命（自滅），純我方增益",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "8215",
+      "skip": true
+    },
+    "enemy|8216|純【遊戲王 怪獸之決鬥】隊⏵進場自戕": {
+      "key": "enemy|8216|純【遊戲王 怪獸之決鬥】隊⏵進場自戕",
+      "kind": "enemy",
+      "name": "純【遊戲王 怪獸之決鬥】隊⏵進場自戕",
+      "note": "[Fable 5.2] 純系列隊進場時敵人自扣 100% 生命（自滅），純我方增益",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "8216",
+      "skip": true
+    },
+    "enemy|82|進場⏵回復5000": {
+      "key": "enemy|82|進場⏵回復5000",
+      "kind": "enemy",
+      "name": "進場⏵回復5000",
+      "note": "[Fable 5.2] 增加召喚師生命力，純我方增益",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "82",
+      "skip": true
+    },
+    "enemy|83|進場⏵回復6000": {
+      "key": "enemy|83|進場⏵回復6000",
+      "kind": "enemy",
+      "name": "進場⏵回復6000",
+      "note": "[Fable 5.2] 增加召喚師生命力，純我方增益",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "83",
+      "skip": true
+    },
+    "enemy|84|每2回合⏵回復2000": {
+      "key": "enemy|84|每2回合⏵回復2000",
+      "kind": "enemy",
+      "name": "每2回合⏵回復2000",
+      "note": "[Fable 5.2] 增加召喚師生命力，純我方增益",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "84",
+      "skip": true
+    },
+    "enemy|85|每2回合⏵回復3000": {
+      "key": "enemy|85|每2回合⏵回復3000",
+      "kind": "enemy",
+      "name": "每2回合⏵回復3000",
+      "note": "[Fable 5.2] 增加召喚師生命力，純我方增益",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "85",
+      "skip": true
+    },
+    "enemy|86|每2回合⏵回復4000": {
+      "key": "enemy|86|每2回合⏵回復4000",
+      "kind": "enemy",
+      "name": "每2回合⏵回復4000",
+      "note": "[Fable 5.2] 增加召喚師生命力，純我方增益",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "86",
+      "skip": true
+    },
+    "enemy|989|獵6種以下": {
+      "key": "enemy|989|獵6種以下",
+      "kind": "enemy",
+      "name": "獵6種以下",
+      "note": "[Fable 5.2] 依我方種族／屬性成員數增減全隊攻擊或敵人攻擊（剋制／獵殺）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "989",
+      "add_tags": [
+        "race-hunter"
+      ]
+    },
+    "enemy|990|獵4種以下": {
+      "key": "enemy|990|獵4種以下",
+      "kind": "enemy",
+      "name": "獵4種以下",
+      "note": "[Fable 5.2] 依我方種族／屬性成員數增減全隊攻擊或敵人攻擊（剋制／獵殺）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "990",
+      "add_tags": [
+        "race-hunter"
+      ]
+    },
+    "enemy|991|獵3種以下": {
+      "key": "enemy|991|獵3種以下",
+      "kind": "enemy",
+      "name": "獵3種以下",
+      "note": "[Fable 5.2] 依我方種族／屬性成員數增減全隊攻擊或敵人攻擊（剋制／獵殺）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "src_id": "991",
+      "add_tags": [
+        "race-hunter"
+      ]
+    },
+    "leader||元素防護": {
+      "key": "leader||元素防護",
+      "kind": "leader",
+      "name": "元素防護",
+      "note": "[Fable 5.2] 屬性傷害或依生命力比例減少所受傷害",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "damage-reduction"
+      ]
+    },
+    "leader||光之防壁": {
+      "key": "leader||光之防壁",
+      "kind": "leader",
+      "name": "光之防壁",
+      "note": "[Fable 5.2] 屬性傷害或依生命力比例減少所受傷害",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "damage-reduction"
+      ]
+    },
+    "leader||兩儀": {
+      "key": "leader||兩儀",
+      "kind": "leader",
+      "name": "兩儀",
+      "note": "[Fable 5.2] 所受傷害 30% 轉化為我方生命力",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "lifesteal"
+      ]
+    },
+    "leader||千年之約 ‧ 光": {
+      "key": "leader||千年之約 ‧ 光",
+      "kind": "leader",
+      "name": "千年之約 ‧ 光",
+      "note": "[Fable 5.2] 僅提升靈魂石／素材掉落（關卡敵人轉化），無戰鬥能力",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "skip": true
+    },
+    "leader||千年之約 ‧ 暗": {
+      "key": "leader||千年之約 ‧ 暗",
+      "kind": "leader",
+      "name": "千年之約 ‧ 暗",
+      "note": "[Fable 5.2] 僅提升靈魂石／素材掉落（關卡敵人轉化），無戰鬥能力",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "skip": true
+    },
+    "leader||千年之約 ‧ 木": {
+      "key": "leader||千年之約 ‧ 木",
+      "kind": "leader",
+      "name": "千年之約 ‧ 木",
+      "note": "[Fable 5.2] 僅提升靈魂石／素材掉落（關卡敵人轉化），無戰鬥能力",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "skip": true
+    },
+    "leader||千年之約 ‧ 水": {
+      "key": "leader||千年之約 ‧ 水",
+      "kind": "leader",
+      "name": "千年之約 ‧ 水",
+      "note": "[Fable 5.2] 僅提升靈魂石／素材掉落（關卡敵人轉化），無戰鬥能力",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "skip": true
+    },
+    "leader||千年之約 ‧ 火": {
+      "key": "leader||千年之約 ‧ 火",
+      "kind": "leader",
+      "name": "千年之約 ‧ 火",
+      "note": "[Fable 5.2] 僅提升靈魂石／素材掉落（關卡敵人轉化），無戰鬥能力",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "skip": true
+    },
+    "leader||幽冥界限 ‧ 變革": {
+      "key": "leader||幽冥界限 ‧ 變革",
+      "kind": "leader",
+      "name": "幽冥界限 ‧ 變革",
+      "note": "[Fable 5.2] 3 粒（相同種類）符石相連即可消除",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "dissolve-three"
+      ]
+    },
+    "leader||戾吞天下 ‧ 木": {
+      "key": "leader||戾吞天下 ‧ 木",
+      "kind": "leader",
+      "name": "戾吞天下 ‧ 木",
+      "note": "[Fable 5.2] 屬性攻擊力倍化並可持續提升（戾氣／血色系列）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "attack-up"
+      ]
+    },
+    "leader||戾吞天下 ‧ 水": {
+      "key": "leader||戾吞天下 ‧ 水",
+      "kind": "leader",
+      "name": "戾吞天下 ‧ 水",
+      "note": "[Fable 5.2] 屬性攻擊力倍化並可持續提升（戾氣／血色系列）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "attack-up"
+      ]
+    },
+    "leader||戾吞天下 ‧ 火": {
+      "key": "leader||戾吞天下 ‧ 火",
+      "kind": "leader",
+      "name": "戾吞天下 ‧ 火",
+      "note": "[Fable 5.2] 屬性攻擊力倍化並可持續提升（戾氣／血色系列）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "attack-up"
+      ]
+    },
+    "leader||戾氣吞天 ‧ 木": {
+      "key": "leader||戾氣吞天 ‧ 木",
+      "kind": "leader",
+      "name": "戾氣吞天 ‧ 木",
+      "note": "[Fable 5.2] 屬性攻擊力倍化並可持續提升（戾氣／血色系列）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "attack-up"
+      ]
+    },
+    "leader||戾氣吞天 ‧ 水": {
+      "key": "leader||戾氣吞天 ‧ 水",
+      "kind": "leader",
+      "name": "戾氣吞天 ‧ 水",
+      "note": "[Fable 5.2] 屬性攻擊力倍化並可持續提升（戾氣／血色系列）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "attack-up"
+      ]
+    },
+    "leader||戾氣吞天 ‧ 火": {
+      "key": "leader||戾氣吞天 ‧ 火",
+      "kind": "leader",
+      "name": "戾氣吞天 ‧ 火",
+      "note": "[Fable 5.2] 屬性攻擊力倍化並可持續提升（戾氣／血色系列）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "attack-up"
+      ]
+    },
+    "leader||戾氣滔天 ‧ 木": {
+      "key": "leader||戾氣滔天 ‧ 木",
+      "kind": "leader",
+      "name": "戾氣滔天 ‧ 木",
+      "note": "[Fable 5.2] 屬性攻擊力倍化並可持續提升（戾氣／血色系列）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "attack-up"
+      ]
+    },
+    "leader||戾氣滔天 ‧ 水": {
+      "key": "leader||戾氣滔天 ‧ 水",
+      "kind": "leader",
+      "name": "戾氣滔天 ‧ 水",
+      "note": "[Fable 5.2] 屬性攻擊力倍化並可持續提升（戾氣／血色系列）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "attack-up"
+      ]
+    },
+    "leader||戾氣滔天 ‧ 火": {
+      "key": "leader||戾氣滔天 ‧ 火",
+      "kind": "leader",
+      "name": "戾氣滔天 ‧ 火",
+      "note": "[Fable 5.2] 屬性攻擊力倍化並可持續提升（戾氣／血色系列）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "attack-up"
+      ]
+    },
+    "leader||戾氣盈溢 ‧ 木": {
+      "key": "leader||戾氣盈溢 ‧ 木",
+      "kind": "leader",
+      "name": "戾氣盈溢 ‧ 木",
+      "note": "[Fable 5.2] 屬性攻擊力倍化並可持續提升（戾氣／血色系列）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "attack-up"
+      ]
+    },
+    "leader||戾氣盈溢 ‧ 水": {
+      "key": "leader||戾氣盈溢 ‧ 水",
+      "kind": "leader",
+      "name": "戾氣盈溢 ‧ 水",
+      "note": "[Fable 5.2] 屬性攻擊力倍化並可持續提升（戾氣／血色系列）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "attack-up"
+      ]
+    },
+    "leader||戾氣盈溢 ‧ 火": {
+      "key": "leader||戾氣盈溢 ‧ 火",
+      "kind": "leader",
+      "name": "戾氣盈溢 ‧ 火",
+      "note": "[Fable 5.2] 屬性攻擊力倍化並可持續提升（戾氣／血色系列）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "attack-up"
+      ]
+    },
+    "leader||戾氣蔽日 ‧ 水": {
+      "key": "leader||戾氣蔽日 ‧ 水",
+      "kind": "leader",
+      "name": "戾氣蔽日 ‧ 水",
+      "note": "[Fable 5.2] 屬性攻擊力倍化並可持續提升（戾氣／血色系列）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "attack-up"
+      ]
+    },
+    "leader||戾氣蔽日 ‧ 火": {
+      "key": "leader||戾氣蔽日 ‧ 火",
+      "kind": "leader",
+      "name": "戾氣蔽日 ‧ 火",
+      "note": "[Fable 5.2] 屬性攻擊力倍化並可持續提升（戾氣／血色系列）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "attack-up"
+      ]
+    },
+    "leader||戾氣蔽日‧ 木": {
+      "key": "leader||戾氣蔽日‧ 木",
+      "kind": "leader",
+      "name": "戾氣蔽日‧ 木",
+      "note": "[Fable 5.2] 屬性攻擊力倍化並可持續提升（戾氣／血色系列）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "attack-up"
+      ]
+    },
+    "leader||暗之防壁": {
+      "key": "leader||暗之防壁",
+      "kind": "leader",
+      "name": "暗之防壁",
+      "note": "[Fable 5.2] 屬性傷害或依生命力比例減少所受傷害",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "damage-reduction"
+      ]
+    },
+    "leader||木之防壁": {
+      "key": "leader||木之防壁",
+      "kind": "leader",
+      "name": "木之防壁",
+      "note": "[Fable 5.2] 屬性傷害或依生命力比例減少所受傷害",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "damage-reduction"
+      ]
+    },
+    "leader||木之防護": {
+      "key": "leader||木之防護",
+      "kind": "leader",
+      "name": "木之防護",
+      "note": "[Fable 5.2] 屬性傷害或依生命力比例減少所受傷害",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "damage-reduction"
+      ]
+    },
+    "leader||森炎護牆": {
+      "key": "leader||森炎護牆",
+      "kind": "leader",
+      "name": "森炎護牆",
+      "note": "[Fable 5.2] 屬性傷害或依生命力比例減少所受傷害",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "damage-reduction"
+      ]
+    },
+    "leader||森炎闇之壁": {
+      "key": "leader||森炎闇之壁",
+      "kind": "leader",
+      "name": "森炎闇之壁",
+      "note": "[Fable 5.2] 屬性傷害或依生命力比例減少所受傷害",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "damage-reduction"
+      ]
+    },
+    "leader||水之防壁": {
+      "key": "leader||水之防壁",
+      "kind": "leader",
+      "name": "水之防壁",
+      "note": "[Fable 5.2] 屬性傷害或依生命力比例減少所受傷害",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "damage-reduction"
+      ]
+    },
+    "leader||水之防護": {
+      "key": "leader||水之防護",
+      "kind": "leader",
+      "name": "水之防護",
+      "note": "[Fable 5.2] 屬性傷害或依生命力比例減少所受傷害",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "damage-reduction"
+      ]
+    },
+    "leader||浪濤界限 ‧ 變革": {
+      "key": "leader||浪濤界限 ‧ 變革",
+      "kind": "leader",
+      "name": "浪濤界限 ‧ 變革",
+      "note": "[Fable 5.2] 3 粒（相同種類）符石相連即可消除",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "dissolve-three"
+      ]
+    },
+    "leader||海森護牆": {
+      "key": "leader||海森護牆",
+      "kind": "leader",
+      "name": "海森護牆",
+      "note": "[Fable 5.2] 屬性傷害或依生命力比例減少所受傷害",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "damage-reduction"
+      ]
+    },
+    "leader||海森闇之壁": {
+      "key": "leader||海森闇之壁",
+      "kind": "leader",
+      "name": "海森闇之壁",
+      "note": "[Fable 5.2] 屬性傷害或依生命力比例減少所受傷害",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "damage-reduction"
+      ]
+    },
+    "leader||火之防壁": {
+      "key": "leader||火之防壁",
+      "kind": "leader",
+      "name": "火之防壁",
+      "note": "[Fable 5.2] 屬性傷害或依生命力比例減少所受傷害",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "damage-reduction"
+      ]
+    },
+    "leader||火之防護": {
+      "key": "leader||火之防護",
+      "kind": "leader",
+      "name": "火之防護",
+      "note": "[Fable 5.2] 屬性傷害或依生命力比例減少所受傷害",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "damage-reduction"
+      ]
+    },
+    "leader||炎海聖之壁": {
+      "key": "leader||炎海聖之壁",
+      "kind": "leader",
+      "name": "炎海聖之壁",
+      "note": "[Fable 5.2] 屬性傷害或依生命力比例減少所受傷害",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "damage-reduction"
+      ]
+    },
+    "leader||炎海護牆": {
+      "key": "leader||炎海護牆",
+      "kind": "leader",
+      "name": "炎海護牆",
+      "note": "[Fable 5.2] 屬性傷害或依生命力比例減少所受傷害",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "damage-reduction"
+      ]
+    },
+    "leader||界限變革": {
+      "key": "leader||界限變革",
+      "kind": "leader",
+      "name": "界限變革",
+      "note": "[Fable 5.2] 3 粒（相同種類）符石相連即可消除",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "dissolve-three"
+      ]
+    },
+    "leader||符能點燃 ‧ 木之約": {
+      "key": "leader||符能點燃 ‧ 木之約",
+      "kind": "leader",
+      "name": "符能點燃 ‧ 木之約",
+      "note": "[Fable 5.2] 2 粒（木／火或心）符石相連即可消除",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "dissolve-two"
+      ]
+    },
+    "leader||符能點燃 ‧ 木靈之約": {
+      "key": "leader||符能點燃 ‧ 木靈之約",
+      "kind": "leader",
+      "name": "符能點燃 ‧ 木靈之約",
+      "note": "[Fable 5.2] 2 粒（木／火或心）符石相連即可消除",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "dissolve-two"
+      ]
+    },
+    "leader||符能點燃 ‧ 火之約": {
+      "key": "leader||符能點燃 ‧ 火之約",
+      "kind": "leader",
+      "name": "符能點燃 ‧ 火之約",
+      "note": "[Fable 5.2] 2 粒（木／火或心）符石相連即可消除",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "dissolve-two"
+      ]
+    },
+    "leader||符能點燃 ‧ 火靈之約": {
+      "key": "leader||符能點燃 ‧ 火靈之約",
+      "kind": "leader",
+      "name": "符能點燃 ‧ 火靈之約",
+      "note": "[Fable 5.2] 2 粒（木／火或心）符石相連即可消除",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "dissolve-two"
+      ]
+    },
+    "leader||聖海森之壁": {
+      "key": "leader||聖海森之壁",
+      "kind": "leader",
+      "name": "聖海森之壁",
+      "note": "[Fable 5.2] 屬性傷害或依生命力比例減少所受傷害",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "damage-reduction"
+      ]
+    },
+    "leader||聖海護牆": {
+      "key": "leader||聖海護牆",
+      "kind": "leader",
+      "name": "聖海護牆",
+      "note": "[Fable 5.2] 屬性傷害或依生命力比例減少所受傷害",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "damage-reduction"
+      ]
+    },
+    "leader||萬年之約 ‧ 三色": {
+      "key": "leader||萬年之約 ‧ 三色",
+      "kind": "leader",
+      "name": "萬年之約 ‧ 三色",
+      "note": "[Fable 5.2] 僅提升靈魂石／素材掉落（關卡敵人轉化），無戰鬥能力",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "skip": true
+    },
+    "leader||萬年之約 ‧ 光": {
+      "key": "leader||萬年之約 ‧ 光",
+      "kind": "leader",
+      "name": "萬年之約 ‧ 光",
+      "note": "[Fable 5.2] 僅提升靈魂石／素材掉落（關卡敵人轉化），無戰鬥能力",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "skip": true
+    },
+    "leader||萬年之約 ‧ 光暗": {
+      "key": "leader||萬年之約 ‧ 光暗",
+      "kind": "leader",
+      "name": "萬年之約 ‧ 光暗",
+      "note": "[Fable 5.2] 僅提升靈魂石／素材掉落（關卡敵人轉化），無戰鬥能力",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "skip": true
+    },
+    "leader||萬年之約 ‧ 暗": {
+      "key": "leader||萬年之約 ‧ 暗",
+      "kind": "leader",
+      "name": "萬年之約 ‧ 暗",
+      "note": "[Fable 5.2] 僅提升靈魂石／素材掉落（關卡敵人轉化），無戰鬥能力",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "skip": true
+    },
+    "leader||萬年之約 ‧ 木": {
+      "key": "leader||萬年之約 ‧ 木",
+      "kind": "leader",
+      "name": "萬年之約 ‧ 木",
+      "note": "[Fable 5.2] 僅提升靈魂石／素材掉落（關卡敵人轉化），無戰鬥能力",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "skip": true
+    },
+    "leader||萬年之約 ‧ 水": {
+      "key": "leader||萬年之約 ‧ 水",
+      "kind": "leader",
+      "name": "萬年之約 ‧ 水",
+      "note": "[Fable 5.2] 僅提升靈魂石／素材掉落（關卡敵人轉化），無戰鬥能力",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "skip": true
+    },
+    "leader||萬年之約 ‧ 火": {
+      "key": "leader||萬年之約 ‧ 火",
+      "kind": "leader",
+      "name": "萬年之約 ‧ 火",
+      "note": "[Fable 5.2] 僅提升靈魂石／素材掉落（關卡敵人轉化），無戰鬥能力",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "skip": true
+    },
+    "leader||萬年之緣 ‧ 三色": {
+      "key": "leader||萬年之緣 ‧ 三色",
+      "kind": "leader",
+      "name": "萬年之緣 ‧ 三色",
+      "note": "[Fable 5.2] 僅提升靈魂石／素材掉落（關卡敵人轉化），無戰鬥能力",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "skip": true
+    },
+    "leader||萬年之緣 ‧ 光暗": {
+      "key": "leader||萬年之緣 ‧ 光暗",
+      "kind": "leader",
+      "name": "萬年之緣 ‧ 光暗",
+      "note": "[Fable 5.2] 僅提升靈魂石／素材掉落（關卡敵人轉化），無戰鬥能力",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "skip": true
+    },
+    "leader||血色繚繞 ‧ 木": {
+      "key": "leader||血色繚繞 ‧ 木",
+      "kind": "leader",
+      "name": "血色繚繞 ‧ 木",
+      "note": "[Fable 5.2] 屬性攻擊力倍化並可持續提升（戾氣／血色系列）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "attack-up"
+      ]
+    },
+    "leader||血色繚繞 ‧ 水": {
+      "key": "leader||血色繚繞 ‧ 水",
+      "kind": "leader",
+      "name": "血色繚繞 ‧ 水",
+      "note": "[Fable 5.2] 屬性攻擊力倍化並可持續提升（戾氣／血色系列）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "attack-up"
+      ]
+    },
+    "leader||血色繚繞 ‧ 火": {
+      "key": "leader||血色繚繞 ‧ 火",
+      "kind": "leader",
+      "name": "血色繚繞 ‧ 火",
+      "note": "[Fable 5.2] 屬性攻擊力倍化並可持續提升（戾氣／血色系列）",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "attack-up"
+      ]
+    },
+    "leader||道歉之塔": {
+      "key": "leader||道歉之塔",
+      "kind": "leader",
+      "name": "道歉之塔",
+      "note": "[Fable 5.2] 死亡時免除死亡一次，可疊加",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "undying"
+      ]
+    },
+    "leader||金剛不壞": {
+      "key": "leader||金剛不壞",
+      "kind": "leader",
+      "name": "金剛不壞",
+      "note": "[Fable 5.2] 屬性傷害或依生命力比例減少所受傷害",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "damage-reduction"
+      ]
+    },
+    "leader||金剛不壞 ‧ 強": {
+      "key": "leader||金剛不壞 ‧ 強",
+      "kind": "leader",
+      "name": "金剛不壞 ‧ 強",
+      "note": "[Fable 5.2] 屬性傷害或依生命力比例減少所受傷害",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "damage-reduction"
+      ]
+    },
+    "leader||闇炎聖之壁": {
+      "key": "leader||闇炎聖之壁",
+      "kind": "leader",
+      "name": "闇炎聖之壁",
+      "note": "[Fable 5.2] 屬性傷害或依生命力比例減少所受傷害",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "damage-reduction"
+      ]
+    },
+    "leader||闇炎護牆": {
+      "key": "leader||闇炎護牆",
+      "kind": "leader",
+      "name": "闇炎護牆",
+      "note": "[Fable 5.2] 屬性傷害或依生命力比例減少所受傷害",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "add_tags": [
+        "damage-reduction"
+      ]
+    },
+    "leader||靈魂之約": {
+      "key": "leader||靈魂之約",
+      "kind": "leader",
+      "name": "靈魂之約",
+      "note": "[Fable 5.2] 僅提升靈魂石／素材掉落（關卡敵人轉化），無戰鬥能力",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "skip": true
+    },
+    "leader||靈魂之緣": {
+      "key": "leader||靈魂之緣",
+      "kind": "leader",
+      "name": "靈魂之緣",
+      "note": "[Fable 5.2] 僅提升靈魂石／素材掉落（關卡敵人轉化），無戰鬥能力",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "skip": true
+    },
+    "leader||靈魂契約": {
+      "key": "leader||靈魂契約",
+      "kind": "leader",
+      "name": "靈魂契約",
+      "note": "[Fable 5.2] 僅提升靈魂石／素材掉落（關卡敵人轉化），無戰鬥能力",
+      "updated_at": "2026-12-12T07:53:18Z",
+      "skip": true
+    }
+  }
+}
