@@ -321,13 +321,16 @@ func ParseEnemySkill(pc PageContent) (*model.Skill, error) {
 		return nil, fmt.Errorf("頁面 %s 的第一個模板為 %s，不是敵人技能", pc.Title, tp.Name)
 	}
 	s := &model.Skill{Kind: "enemy", WikiPage: pc.Title, UpdatedAt: pc.Timestamp}
-	s.Name = tp.Get("name")
-	if s.Name == "" {
-		s.Name = strings.TrimPrefix(pc.Title, "Template:")
+	rawName := tp.Get("name")
+	if rawName == "" {
+		rawName = strings.TrimPrefix(pc.Title, "Template:")
 	}
-	if isUnresolvedName(s.Name) {
+	if isUnresolvedName(rawName) {
 		return nil, fmt.Errorf("頁面 %s 的敵技名稱含未展開的模板語法（存取器模板，非具體敵技）", pc.Title)
 	}
+	// |name= 常帶維基 HTML／粗體（場景技 Template:WS 的 span 色字包覆粗體）
+	// 或 <br>；正規化成純文字單行名稱，與卡片／波次引用和 FTS 一致。
+	s.Name = NormalizeSkillName(parser.NormalizeWikiText(rawName))
 	s.SrcID = strings.TrimSpace(tp.Get("id"))
 	s.Effect = parser.NormalizeWikiText(tp.Get("effect"))
 	s.Detail = parser.NormalizeWikiText(tp.Get("detail"))
@@ -1039,6 +1042,14 @@ func splitStats(s string) []int {
 		}
 	}
 	return out
+}
+
+// NormalizeSkillName 正規化技能名稱的空白變體：底線（MediaWiki 標題與空格
+// 等價）、不換行空格（U+00A0）、全形空格（U+3000）與連續空白壓成單一 ASCII
+// 空格，並去除前後空白。ParseEnemySkill 的名稱以此外加 NormalizeWikiText 去除
+// 維基標記，確保查表與 FTS 一致。
+func NormalizeSkillName(s string) string {
+	return strings.Join(strings.Fields(strings.ReplaceAll(s, "_", " ")), " ")
 }
 
 // firstSkillName 取技能參數中的第一個技能名（多技能卡以 ；/; 分隔）。

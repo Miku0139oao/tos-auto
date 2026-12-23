@@ -271,7 +271,7 @@ func resolveStageArg(d *db.DB, arg string) (*db.StageBrief, error) {
 		return nil, err
 	}
 	if len(stages) == 0 {
-		return nil, fmt.Errorf("找不到關卡：%s", arg)
+		return nil, fmt.Errorf("找不到關卡 %q：stage 接受關卡名稱（可部分比對）或數字 stage_id（搜尋結果的 id），不接受活動／合作名稱；可先用 tos_search kind=stage 查正確關卡名（新開關卡可能尚未收錄，稍後再試）", arg)
 	}
 	// 同名關卡（挑戰任務跨月份）優先挑有名稱完全相同且有彙整資料者，其次編號較新者。
 	var exact []db.StageBrief

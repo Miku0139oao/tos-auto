@@ -1,4 +1,4 @@
-// Command tos-seed 以最新 schema（db.Open 套用內嵌 schema.sql，目前 v31）建立（或沿用）目標資料庫，並從舊版資料庫
+// Command tos-seed 以最新 schema（db.Open 套用內嵌 schema.sql，目前 v35）建立（或沿用）目標資料庫，並從舊版資料庫
 // 複製遊戲與論壇內容。
 //
 // 安全邊界（與 integration-spec 的「種子純度」一致）：
@@ -101,7 +101,7 @@ var skipForumTables = map[string]bool{
 	"timecard_nicknames": true,
 }
 
-// seed 執行複製。from 以唯讀開啟；to 由 db.Open 建立最新 schema（WAL；目前 v31）。
+// seed 執行複製。from 以唯讀開啟；to 由 db.Open 建立最新 schema（WAL；目前 v35）。
 // skipForum 為 true 時保留目標的論壇內容（forum_threads／community_terms／
 // forum 的 FTS 文件與 rowid 對應），只替換非 forum 的 FTS 文件。
 func seed(ctx context.Context, from, to string, skipForum bool) (Summary, error) {

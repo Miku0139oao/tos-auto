@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"math"
 	"os"
 	"sort"
 	"strconv"
@@ -81,6 +82,26 @@ func argStr(args map[string]any, key string) string {
 	return ""
 }
 
+// argIdent 讀取識別參數（卡片／技能編號或名稱）：除字串外也接受 JSON 數字
+// （LLM 看到搜尋結果的 "id": 1234 常原樣以 number 傳入），整數轉成十進位字串；
+// 非字串／整數（含小數、bool、物件）回空字串，由呼叫端回「缺少 … 參數」。
+func argIdent(args map[string]any, key string) string {
+	switch v := args[key].(type) {
+	case string:
+		return strings.TrimSpace(v)
+	case float64:
+		if math.IsNaN(v) || math.IsInf(v, 0) || v != math.Trunc(v) {
+			return ""
+		}
+		return strconv.FormatInt(int64(v), 10)
+	case int:
+		return strconv.Itoa(v)
+	case int64:
+		return strconv.FormatInt(v, 10)
+	}
+	return ""
+}
+
 func argInt(args map[string]any, key string, def int) int {
 	switch v := args[key].(type) {
 	case float64:
@@ -116,15 +137,25 @@ func mcpTools(api *toolapi.API) []mcp.Tool {
 				"limit":    intProp("結果上限（預設 15，最大 100）"),
 			}),
 			Handler: func(args map[string]any) (any, error) {
-				query := argStr(args, "query")
-				kind := argStr(args, "kind")
+				query := strings.TrimSpace(argStr(args, "query"))
+				kind := strings.TrimSpace(argStr(args, "kind"))
 				if kind != "" && kind != "card" && kind != "skill" && kind != "stage" && kind != "chronon" && kind != "dragonware" && kind != "dragoncore" {
 					return nil, fmt.Errorf("kind 只能是 card、skill、stage、chronon 或 dragonware")
 				}
-				if strings.TrimSpace(query) == "" &&
+				// 只給 kind 未給 query：時光牌／龍刻武裝改為列出全部（與 query=時光牌／龍刻的
+				// listAll 同一路徑），讓「想看有哪些時光牌」不必先猜關鍵字。
+				if query == "" {
+					switch kind {
+					case "chronon":
+						query = "時光牌"
+					case "dragonware", "dragoncore":
+						query = "龍刻"
+					}
+				}
+				if query == "" &&
 					argStr(args, "attr") == "" && argStr(args, "race") == "" &&
 					argInt(args, "min_star", 0) == 0 && argInt(args, "max_cost", 0) == 0 {
-					return nil, fmt.Errorf("請提供 query（或卡片過濾條件 attr / race / min_star / max_cost）")
+					return nil, fmt.Errorf("請提供 query（或卡片過濾條件 attr / race / min_star / max_cost；kind=chronon／dragonware 可省略 query 直接列出全部）")
 				}
 				return api.Search(db.SearchOptions{
 					Query:   query,
@@ -144,10 +175,14 @@ func mcpTools(api *toolapi.API) []mcp.Tool {
 				"進化／變身／合體／造型／羈絆／推薦龍刻（synergy）、適配時光牌（time_cards）與筆記。" +
 				"輸入可為卡片編號（如 1234）、正式名稱或維基別名。",
 			InputSchema: obj(map[string]any{
-				"card": strProp("卡片編號、名稱或別名"),
+				"card": strProp("卡片編號、名稱或別名（也接受 JSON 數字與 id 參數）"),
 			}, "card"),
 			Handler: func(args map[string]any) (any, error) {
-				ident := argStr(args, "card")
+				ident := argIdent(args, "card")
+				if ident == "" {
+					// LLM 常原樣傳搜尋結果的 id 欄位（{"id": 11327}）；沿用 card 的解析。
+					ident = argIdent(args, "id")
+				}
 				if ident == "" {
 					return nil, fmt.Errorf("缺少 card 參數")
 				}
@@ -158,13 +193,14 @@ func mcpTools(api *toolapi.API) []mcp.Tool {
 			Name:     "tos_get_skill",
 			ReadOnly: true,
 			Description: "取得技能完整資料：效果、詳細說明、CD、功能標籤、持有卡片。" +
-				"技能名稱可為主動技、隊長技或敵人技能（如「首消水符石盾」）。",
+				"技能可為名稱（主動技、隊長技或敵人技能，如「首消水符石盾」）、數字編號（數字優先比對敵技維基編號：波次 es_ids／skill.src_id，查無才比對 skill.id）" +
+				"或維基頁面式引用（場景技能/<編號>、敵人技能/<編號>、Template:WS…／Template:ES…）。",
 			InputSchema: obj(map[string]any{
-				"skill": strProp("技能名稱"),
+				"skill": strProp("技能名稱、敵技維基數字編號（es_ids）／技能 id，或場景技能/<編號> 等頁面式引用"),
 				"kind":  strProp("技能類型：active | leader | enemy | team（可省略）"),
 			}, "skill"),
 			Handler: func(args map[string]any) (any, error) {
-				name := argStr(args, "skill")
+				name := argIdent(args, "skill")
 				if name == "" {
 					return nil, fmt.Errorf("缺少 skill 參數")
 				}

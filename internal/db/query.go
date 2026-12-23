@@ -448,15 +448,21 @@ const cardCols = `id, name, attr, race, star, cost, series, max_level,
   evo_from, evo_to, transform_to, merge_to, merge_from, source, wiki_page, raw, updated_at,
   evo_materials, source_stages, refine`
 
-func scanCard(scan func(dest ...any) error) (*model.Card, error) {
-	c := &model.Card{}
-	err := scan(&c.ID, &c.Name, &c.Attr, &c.Race, &c.Star, &c.Cost, &c.Series, &c.MaxLevel,
+// cardScanArgs 回傳 scanCard 欄位順序（與 cardCols 對齊）的掃描目標；
+// 多含前置欄位的查詢（如 CardsByTagBatch 的 tag）可自行前置後共用
+// （附帶 tag 欄位時：rows.Scan(append([]any{&tag}, cardScanArgs(&c)...)...)）。
+func cardScanArgs(c *model.Card) []any {
+	return []any{&c.ID, &c.Name, &c.Attr, &c.Race, &c.Star, &c.Cost, &c.Series, &c.MaxLevel,
 		&c.HPMin, &c.ATKMin, &c.RECMin, &c.HPMax, &c.ATKMax, &c.RECMax,
 		&c.ActiveSkill, &c.ActiveSkill2, &c.LeaderSkill, &c.EnemySkill, &c.EnemyCD, &c.EnemyDef,
 		&c.EvoFrom, &c.EvoTo, &c.TransformTo, &c.MergeTo, &c.MergeFrom,
 		&c.Source, &c.WikiPage, &c.Raw, &c.UpdatedAt,
-		&c.EvoMaterials, &c.SourceStages, &c.Refine)
-	if err != nil {
+		&c.EvoMaterials, &c.SourceStages, &c.Refine}
+}
+
+func scanCard(scan func(dest ...any) error) (*model.Card, error) {
+	c := &model.Card{}
+	if err := scan(cardScanArgs(c)...); err != nil {
 		return nil, err
 	}
 	return c, nil
@@ -596,12 +602,108 @@ func scanSkill(scan func(dest ...any) error) (*model.Skill, error) {
 	return s, nil
 }
 
-// GetSkill 以名稱（可限定 kind）解析技能。
-// 同名技能可能跨 kind 或多個敵技模板；查詢依「指定 kind → ES 模板優先」選一列。
+// skillRowOrder picks one row among same-name skills: the authoritative
+// Template:ES page first, then the most recently updated row, then the newest
+// id. A wiki template revision lands as a NEW (name, kind, src_id) row rather
+// than overwriting the old one (e.g. 心動臨界 -10 on WS10969/WS10973 vs the
+// current -20 on WS10970/WS10974), so updated_at is what separates the current
+// text from a stale copy; id order alone would always return the oldest.
+const skillRowOrder = ` ORDER BY CASE WHEN wiki_page LIKE 'Template:ES%' THEN 0 ELSE 1 END, updated_at DESC, id DESC LIMIT 1`
+
+// skillAnyKindOrder is skillRowOrder with kind priority first, used when the
+// caller did not narrow the kind.
+const skillAnyKindOrder = ` ORDER BY CASE kind WHEN 'active' THEN 0 WHEN 'leader' THEN 1 WHEN 'combo' THEN 2
+	WHEN 'team' THEN 3 ELSE 4 END, CASE WHEN wiki_page LIKE 'Template:ES%' THEN 0 ELSE 1 END, updated_at DESC, id DESC LIMIT 1`
+
+// scanSkillRow scans one skill row, reporting sql.ErrNoRows as (nil, nil).
+func scanSkillRow(row *sql.Row) (*model.Skill, error) {
+	s, err := scanSkill(row.Scan)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return s, nil
+}
+
+// isNumericIdent reports whether ident is a bare decimal integer (no sign,
+// spaces or decimal point).
+func isNumericIdent(ident string) bool {
+	if ident == "" || len(ident) > 18 {
+		return false
+	}
+	for i := 0; i < len(ident); i++ {
+		if ident[i] < '0' || ident[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// findSkillByNumber resolves a numeric identifier. Wave data (es_ids) carries
+// the enemy skill's wiki number, which is skills.src_id — so src_id wins, and
+// skills.id is only tried when no src_id matches. Switching the order would
+// reintroduce the id-collision bug (skill id 10974 is 能力繼承, while src_id
+// 10974 is 心動臨界).
+func (d *DB) findSkillByNumber(num, kind string) (*model.Skill, error) {
+	// es_ids keep their leading zeros; src_id may be stored without them.
+	srcIDs := []string{num}
+	if trimmed := strings.TrimLeft(num, "0"); trimmed != "" && trimmed != num {
+		srcIDs = append(srcIDs, trimmed)
+	}
+	for _, src := range srcIDs {
+		if kind != "" {
+			// 數字查詢的 kind 是硬過濾：回錯類別的技能比查無更糟。
+			s, err := scanSkillRow(d.sql.QueryRow(`SELECT `+skillCols+` FROM skills WHERE src_id = ? AND kind = ?`+skillRowOrder, src, kind))
+			if err != nil || s != nil {
+				return s, err
+			}
+			continue
+		}
+		s, err := scanSkillRow(d.sql.QueryRow(`SELECT `+skillCols+` FROM skills WHERE src_id = ?`+skillAnyKindOrder, src))
+		if err != nil || s != nil {
+			return s, err
+		}
+	}
+	id, err := strconv.ParseInt(num, 10, 64)
+	if err != nil || id <= 0 {
+		return nil, nil
+	}
+	if kind != "" {
+		return scanSkillRow(d.sql.QueryRow(`SELECT `+skillCols+` FROM skills WHERE id = ? AND kind = ?`, id, kind))
+	}
+	return scanSkillRow(d.sql.QueryRow(`SELECT `+skillCols+` FROM skills WHERE id = ?`, id))
+}
+
+// GetSkill 以名稱、數字編號（es_ids／src_id 優先，其次 skills.id）或別名（可限定 kind）解析技能。
+// 同名技能可能跨 kind 或多個敵技模板；名稱查詢依「指定 kind → ES 模板優先」選一列。
 func (d *DB) GetSkill(name, kind string) (*model.Skill, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return nil, fmt.Errorf("技能查詢為空")
+	}
+	if isNumericIdent(name) {
+		s, err := d.findSkillByNumber(name, kind)
+		if err != nil {
+			return nil, err
+		}
+		if s == nil {
+			return nil, sql.ErrNoRows
+		}
+		return d.finishSkill(s), nil
+	}
+	// 維基頁面式敵技／場景技引用（「場景技能/10973」「敵人技能/913」「Template:WS10973」
+	// 「Template:ES913」，常見於關卡註釋與 family 欄位）：數字部分是 skills.src_id。
+	if ref, ok := parseEnemySkillRef(name); ok {
+		s, err := d.findSkillByNumber(ref, kind)
+		if err != nil {
+			return nil, err
+		}
+		if s != nil {
+			return d.finishSkill(s), nil
+		}
+		// 查無此編號：落到名稱流程，最後仍回 ErrNoRows（由呼叫端帶原始輸入提示）。
 	}
 	one := func(row *sql.Row) (*model.Skill, error) {
 		s, err := scanSkill(row.Scan)
@@ -680,6 +782,34 @@ func (d *DB) GetSkill(name, kind string) (*model.Skill, error) {
 func (d *DB) finishSkill(s *model.Skill) *model.Skill {
 	s.Tags = d.tagsFor("skill_tags", "skill_id", s.ID)
 	return s
+}
+
+// parseEnemySkillRef 解析維基頁面式敵技引用：「場景技能/<id>」「敵人技能/<id>」
+// 或 Template:WS<id>／Template:ES<id>，回傳其數字編號（skills.src_id）。
+func parseEnemySkillRef(name string) (string, bool) {
+	for _, p := range []string{"場景技能/", "敵人技能/", "Template:WS", "Template:ES"} {
+		if !strings.HasPrefix(name, p) {
+			continue
+		}
+		rest := strings.TrimSpace(strings.TrimPrefix(name, p))
+		if isNumericIdent(rest) {
+			return rest, true
+		}
+	}
+	return "", false
+}
+
+// SkillByID 以資料列 id 取技能（不做名稱／別名解析）；查無回 (nil, nil)。
+// 僅供數字編號同時對應 src_id 與資料列 id 時的撞號提示使用。
+func (d *DB) SkillByID(id int64) (*model.Skill, error) {
+	if id <= 0 {
+		return nil, nil
+	}
+	s, err := scanSkillRow(d.sql.QueryRow(`SELECT `+skillCols+` FROM skills WHERE id = ?`, id))
+	if err != nil || s == nil {
+		return nil, err
+	}
+	return d.finishSkill(s), nil
 }
 
 // EnemySkills 檢索敵人技能：q 比對名稱/效果/詳細/家族；family 精確過濾家族。
@@ -1066,6 +1196,109 @@ func (d *DB) CardsByTag(tag string, limit int) ([]model.Card, error) {
 		out = append(out, *c)
 	}
 	return out, rows.Err()
+}
+
+// CardsByTagBatch 批次回傳多個標籤各自的前 limit 張卡片（每標籤排序規則同 CardsByTag），
+// 回傳 map[輸入標籤][]Card（查無卡片的標籤不出現在 map）。
+// 供關卡 briefing 一次取數十個解盾標籤的代表卡：CardsByTag 每次都要重算
+// extreme_card_stats 聚合、tagSlugs 與排序，逐標籤呼叫會累積成秒級延遲。
+func (d *DB) CardsByTagBatch(tags []string, limit int) (map[string][]model.Card, error) {
+	if limit <= 0 {
+		limit = 30
+	} else if limit > 500 {
+		limit = 500
+	}
+	out := make(map[string][]model.Card, len(tags))
+	if len(tags) == 0 {
+		return out, nil
+	}
+	slugsFor := make(map[string][]string, len(tags))
+	slugSeen := map[string]bool{}
+	var allSlugs []string
+	for _, tag := range tags {
+		if _, done := slugsFor[tag]; done {
+			continue
+		}
+		ss := d.tagSlugs(tag)
+		slugsFor[tag] = ss
+		for _, s := range ss {
+			if !slugSeen[s] {
+				slugSeen[s] = true
+				allSlugs = append(allSlugs, s)
+			}
+		}
+	}
+	if len(allSlugs) == 0 {
+		return out, nil
+	}
+	// 以視窗函式在單一查詢為每個 slug 排名；排序鍵與 CardsByTag 相同。
+	// 視窗排序只帶窄欄位（tag／card_id／排序鍵）再回 join cards 取完整列：
+	// 直接對寬列（raw、source_stages…）排序會讓 SQLite 的暫存排序大量溢寫磁碟。
+	q := `SELECT top.tag, top.rn, ` + cardCols + `
+		FROM (
+			SELECT tag, card_id, rn FROM (
+				SELECT ct.tag AS tag, ct.card_id AS card_id,
+					ROW_NUMBER() OVER (
+						PARTITION BY ct.tag
+						ORDER BY
+						  (CASE WHEN c.name LIKE '%造型%' THEN 1 ELSE 0 END) ASC,
+						  (CASE WHEN c.race IN ('進化素材','強化素材','素材') THEN 1 ELSE 0 END) ASC,
+						  COALESCE(es.total, 0) DESC,
+						  c.star DESC,
+						  c.id DESC
+					) AS rn
+				FROM card_tags ct
+				JOIN cards c ON c.id = ct.card_id
+				LEFT JOIN (SELECT card_id, SUM(appearances) AS total FROM extreme_card_stats GROUP BY card_id) es
+				  ON es.card_id = c.id
+				WHERE ct.tag IN (` + placeholders(len(allSlugs)) + `)
+			) WHERE rn <= ?
+		) top
+		JOIN cards c ON c.id = top.card_id
+		ORDER BY top.tag, top.rn`
+	rows, err := d.sql.Query(q, append(anyArgs(allSlugs), limit)...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	bySlug := make(map[string][]model.Card, len(allSlugs))
+	for rows.Next() {
+		var tag string
+		var rn int
+		c := model.Card{}
+		if err := rows.Scan(append([]any{&tag, &rn}, cardScanArgs(&c)...)...); err != nil {
+			return nil, err
+		}
+		bySlug[tag] = append(bySlug[tag], c)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+	handled := make(map[string]bool, len(tags))
+	for _, tag := range tags {
+		if handled[tag] {
+			continue
+		}
+		handled[tag] = true
+		ss := slugsFor[tag]
+		if len(ss) == 1 {
+			if cs := bySlug[ss[0]]; len(cs) > 0 {
+				out[tag] = cs
+			}
+			continue
+		}
+		// 展開成多個 slug（例如名稱同時命中跨 kind 定義）：沿用單標籤查詢以維持
+		// 跨 slug 去重與聯集排序（與 CardsByTag 完全一致）。
+		cs, err := d.CardsByTag(tag, limit)
+		if err != nil {
+			return nil, err
+		}
+		if len(cs) > 0 {
+			out[tag] = cs
+		}
+	}
+	return out, nil
 }
 
 // SkillsByTag 回傳擁有指定標籤的技能。

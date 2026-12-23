@@ -18,6 +18,7 @@ import (
 	_ "modernc.org/sqlite"
 
 	"github.com/Miku0139oao/tos-auto/internal/db/ent"
+	"github.com/Miku0139oao/tos-auto/internal/parser"
 )
 
 //go:embed schema.sql
@@ -111,7 +112,12 @@ var columnMigrations = []struct{ table, column, ddl string }{
 // 目前 schema 版本（與 hosted 服務的遷移序號對齊，方便 tos-seed 校驗資料版本）；
 // 本 repo 的 schema 只包含遊戲資料、社群語料、健檢快照、官方資料與 Agent 筆記等
 // 公開 MCP／工具所需資料表。
-const schemaVersion = 31
+// v32–v34 為 hosted 網站後端專用遷移（關卡行事曆、流量分析等），公開子集不含對應
+// 資料表；其中 v33 的 extreme_card_stats(card_id) 索引適用本工具（定義於 schema.sql，
+// 每次 Open 自動補建）。
+// v35 清理 skills.name 殘留的維基 HTML／粗體標記（舊 ParseEnemySkill 原樣保存
+// Template:WS 的 |name=，例如 span 色字包覆粗體的心動臨界），名稱改存正規化純文字並同步重寫 FTS 列。
+const schemaVersion = 35
 
 // CurrentSchemaVersion 回傳本版套用的 schema 版本；外部工具（如 tos-seed）
 // 用它校驗來源資料庫是否比本版新，避免版本判斷散落各處、升版時漏改。
@@ -179,9 +185,70 @@ func (d *DB) migrate() error {
 		}
 	}
 
+	// v34→v35：清掉舊資料中 skills.name 的維基 HTML／粗體標記（新解析器已正規化）。
+	if cur < 35 {
+		if err := d.cleanSkillNameMarkup(); err != nil {
+			return err
+		}
+	}
+
 	_, err := d.sql.Exec(fmt.Sprintf(`INSERT INTO meta(key, value) VALUES('schema_version', '%d')
 		ON CONFLICT(key) DO UPDATE SET value = excluded.value`, schemaVersion))
 	return err
+}
+
+// cleanSkillNameMarkup 將 skills.name 仍帶維基標記（<span>、<br>、連續單引號粗體等）的列改寫為
+// 正規化純文字（與 wiki.ParseEnemySkill 的規則一致），並重寫對應 FTS 列。
+// 若同 (name, kind, src_id) 已有正規化後的列（極少見的殘留重複）則略過不改寫。
+func (d *DB) cleanSkillNameMarkup() error {
+	type skillNameFix struct {
+		id                                              int64
+		oldName, name, kind, srcID, family, eff, detail string
+	}
+	return d.Tx(func(tx *sql.Tx) error {
+		rows, err := tx.Query(`SELECT id, name, kind, src_id, family, effect, detail FROM skills
+			WHERE name LIKE '%<%' OR name LIKE '%''''%'`)
+		if err != nil {
+			return err
+		}
+		var fixes []skillNameFix
+		for rows.Next() {
+			var f skillNameFix
+			if err := rows.Scan(&f.id, &f.oldName, &f.kind, &f.srcID, &f.family, &f.eff, &f.detail); err != nil {
+				rows.Close()
+				return err
+			}
+			f.name = strings.Join(strings.Fields(strings.ReplaceAll(parser.NormalizeWikiText(f.oldName), "_", " ")), " ")
+			if f.name == "" || f.name == f.oldName {
+				continue
+			}
+			fixes = append(fixes, f)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return err
+		}
+		rows.Close()
+		for _, f := range fixes {
+			var exists int
+			scanErr := tx.QueryRow(`SELECT 1 FROM skills WHERE name = ? AND kind = ? AND src_id = ? AND id <> ?`,
+				f.name, f.kind, f.srcID, f.id).Scan(&exists)
+			if scanErr == nil {
+				continue // 已有正規化後的同鍵列，保留原列避免違反 UNIQUE
+			}
+			if scanErr != sql.ErrNoRows {
+				return scanErr
+			}
+			if _, err := tx.Exec(`UPDATE skills SET name = ? WHERE id = ?`, f.name, f.id); err != nil {
+				return fmt.Errorf("正規化技能名稱 #%d: %w", f.id, err)
+			}
+			body := f.name + " " + f.family + " " + f.eff + " " + f.detail
+			if err := refreshFTS(tx, "skill", f.id, f.name, body); err != nil {
+				return fmt.Errorf("重寫技能 FTS #%d: %w", f.id, err)
+			}
+		}
+		return nil
+	})
 }
 
 // rebuildSkillsTable 把舊版（name UNIQUE）的 skills 表重建為 (name, kind, src_id) 唯一鍵。

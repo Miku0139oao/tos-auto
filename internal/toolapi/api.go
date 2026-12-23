@@ -4,6 +4,7 @@ package toolapi
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/Miku0139oao/tos-auto/internal/db"
 	"github.com/Miku0139oao/tos-auto/internal/model"
+	"github.com/Miku0139oao/tos-auto/internal/parser"
 )
 
 // API 是工具層的進入點。
@@ -224,6 +226,47 @@ type SkillView struct {
 	Skill    model.Skill `json:"skill"`
 	TagNames []string    `json:"tag_names,omitempty"`
 	Owners   []CardMini  `json:"owners,omitempty"` // 持有此技能的代表卡片
+	// NumericNote 是數字編號同時對應「敵技維基編號（src_id）」與「另一筆技能的資料列 id」
+	// 時的撞號提醒：本次依規則回傳 src_id 那筆，若呼叫端要的是另一筆請改用名稱查詢。
+	NumericNote string `json:"numeric_note,omitempty"`
+}
+
+// displaySkillName 清除技能名稱殘留的維基 HTML／粗體標記（與 SceneSkillsByIDs 的顯示一致）。
+func displaySkillName(raw string) string {
+	return strings.Join(strings.Fields(parser.NormalizeWikiText(raw)), " ")
+}
+
+// skillNameSuggestions 在找不到技能時給出相近的候選名稱：先以敵技名稱／效果／詳細／家族
+// 關鍵字比對，再以 FTS 技能檢索補足，正規化並去重後最多 limit 個。
+// 讓呼叫端（LLM）能直接改用正確的完整技能名，而不是把效果關鍵字當名稱重複重試。
+func (a *API) skillNameSuggestions(query string, limit int) []string {
+	query = strings.TrimSpace(query)
+	if query == "" || limit <= 0 {
+		return nil
+	}
+	var out []string
+	seen := map[string]bool{}
+	add := func(raw string) {
+		n := displaySkillName(raw)
+		if n == "" || n == query || seen[n] || len(out) >= limit {
+			return
+		}
+		seen[n] = true
+		out = append(out, n)
+	}
+	if skills, err := a.DB.EnemySkills(query, "", 12); err == nil {
+		for i := range skills {
+			add(skills[i].Name)
+		}
+	}
+	if len(out) < limit {
+		if hits, err := a.DB.Search(db.SearchOptions{Query: query, Kind: "skill", Limit: 12}); err == nil {
+			for _, h := range hits {
+				add(h.Name)
+			}
+		}
+	}
+	return out
 }
 
 // Skill 解析並組合技能詳情。
@@ -231,7 +274,15 @@ func (a *API) Skill(name, kind string) (*SkillView, error) {
 	s, err := a.DB.GetSkill(name, kind)
 	if err != nil {
 		if err == sql.ErrNoRows {
-			return nil, fmt.Errorf("找不到技能 %q", name)
+			msg := fmt.Sprintf("找不到技能 %q：數字編號優先視為敵技維基編號（es_ids／src_id），其次 skill.id；也可改用完整技能名（先用 tos_search kind=skill 或 tos_enemy_skills 查名稱）", name)
+			if sug := a.skillNameSuggestions(name, 3); len(sug) > 0 {
+				quoted := make([]string, len(sug))
+				for i, n := range sug {
+					quoted[i] = strconv.Quote(n)
+				}
+				msg += "。相近技能：" + strings.Join(quoted, "、") + "——請改用上列完整名稱查詢（效果關鍵字不是技能名）"
+			}
+			return nil, errors.New(msg)
 		}
 		return nil, err
 	}
@@ -244,6 +295,15 @@ func (a *API) Skill(name, kind string) (*SkillView, error) {
 			for _, c := range owners {
 				v.Owners = append(v.Owners, miniFromCard(c))
 			}
+		}
+	}
+	// 數字編號撞號：依規則 src_id 優先於 skills.id；若同一數字也是另一技能的資料列 id
+	// （例如 tos_search 回傳的 id），明確提示呼叫端改以名稱查詢，避免靜默拿錯技能。
+	if n, perr := strconv.Atoi(strings.TrimSpace(name)); perr == nil && n > 0 && int64(n) != s.ID {
+		if alt, aerr := a.DB.SkillByID(int64(n)); aerr == nil && alt != nil && alt.ID != s.ID {
+			altName := displaySkillName(alt.Name)
+			v.NumericNote = fmt.Sprintf("數字 %d 同時是敵技維基編號 %s（%s，本次回傳）與另一筆技能的資料列 id %d（%s）；若你要查的是後者，請改用完整名稱 tos_get_skill(skill=%s)。",
+				n, s.SrcID, displaySkillName(s.Name), alt.ID, altName, strconv.Quote(altName))
 		}
 	}
 	return v, nil

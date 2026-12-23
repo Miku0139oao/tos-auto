@@ -248,6 +248,9 @@ CREATE TABLE IF NOT EXISTS extreme_card_stats (
   PRIMARY KEY (sheet_id, gid, stage_id, card_id)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS idx_extreme_stats_stage ON extreme_card_stats(stage_id);
+-- v33（hosted）：卡片／隊伍技／解盾查詢以 card_id 相關子查詢加總通關次數。
+-- 缺此索引時每列都全表掃 extreme_card_stats，熱門標籤會慢到數秒。
+CREATE INDEX IF NOT EXISTS idx_extreme_stats_card ON extreme_card_stats(card_id);
 
 -- ───────────────────────── 巴哈社群知識（論壇文章） ─────────────────────────
 -- 資料源：巴哈姆特神魔之塔哈啦板（bsn=23805）手機版列表與文章頁（第一樓）。

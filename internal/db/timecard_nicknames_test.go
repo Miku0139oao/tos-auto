@@ -3,6 +3,7 @@ package db_test
 import (
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"testing"
 
 	"github.com/Miku0139oao/tos-auto/internal/db"
@@ -133,7 +134,7 @@ func TestTimeCardNicknamesPersistAcrossReopen(t *testing.T) {
 	if err := d2.SQL().QueryRow(`SELECT value FROM meta WHERE key = 'schema_version'`).Scan(&ver); err != nil {
 		t.Fatalf("讀 schema_version: %v", err)
 	}
-	if want := "31"; ver != want {
+	if want := strconv.Itoa(db.CurrentSchemaVersion()); ver != want {
 		t.Errorf("schema_version = %q，want %q", ver, want)
 	}
 }

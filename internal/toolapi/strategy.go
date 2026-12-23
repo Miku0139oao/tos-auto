@@ -169,6 +169,7 @@ func (a *API) enrichStageBriefing(st model.Stage, sv *StageView) {
 	if len(gimmickSlugs) > 0 {
 		if defs, err := a.DB.TagsBySlugs(gimmickSlugs); err == nil {
 			counterSeen := map[string]bool{}
+			var counterSlugs []string
 			var timeCardQueries []string
 			for _, t := range defs {
 				if t.Kind != "enemy" {
@@ -188,15 +189,29 @@ func (a *API) enrichStageBriefing(st model.Stage, sv *StageView) {
 						continue
 					}
 					counterSeen[ctr.Value] = true
-					cName := ctr.Value
-					if cDefs, cerr := a.DB.TagsBySlugs([]string{ctr.Value}); cerr == nil && len(cDefs) > 0 && cDefs[0].Name != "" {
-						cName = cDefs[0].Name
-					}
-					tip := StageCounterTip{TagSlug: ctr.Value, TagName: cName}
-					if cards, cerr := a.DB.CardsByTag(ctr.Value, 3); cerr == nil {
-						for _, c := range cards {
-							tip.Cards = append(tip.Cards, miniFromCard(c))
+					counterSlugs = append(counterSlugs, ctr.Value)
+				}
+			}
+			if len(counterSlugs) > 0 {
+				// 解盾標籤的名稱與代表卡各一次批次查詢：逐標籤呼叫 CardsByTag 會
+				// 重複聚合 extreme_card_stats 並排序，一關數十個標籤會慢到秒級。
+				nameBySlug := map[string]string{}
+				if cDefs, cerr := a.DB.TagsBySlugs(counterSlugs); cerr == nil {
+					for _, cd := range cDefs {
+						if cd.Slug != "" && cd.Name != "" {
+							nameBySlug[cd.Slug] = cd.Name
 						}
+					}
+				}
+				cardsBySlug, _ := a.DB.CardsByTagBatch(counterSlugs, 3)
+				for _, slug := range counterSlugs {
+					cName := slug
+					if n := nameBySlug[slug]; n != "" {
+						cName = n
+					}
+					tip := StageCounterTip{TagSlug: slug, TagName: cName}
+					for _, c := range cardsBySlug[slug] {
+						tip.Cards = append(tip.Cards, miniFromCard(c))
 					}
 					br.CounterTags = append(br.CounterTags, tip)
 					timeCardQueries = append(timeCardQueries, cName)
