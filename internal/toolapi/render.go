@@ -729,8 +729,11 @@ func (a *API) buildStageSpec(sv StageView) render.CardSpec {
 		if len(ids) > 0 && a.DB != nil {
 			if m, err := a.DB.SceneSkillsByIDs(ids); err == nil {
 				for id, s := range m {
-					if s != nil && strings.TrimSpace(s.Icon) != "" {
-						esIconByID[id] = s.Icon
+					if s == nil {
+						continue
+					}
+					if files := SkillIconFiles(s); len(files) > 0 {
+						esIconByID[id] = strings.Join(files, ",")
 					}
 				}
 			}
@@ -819,7 +822,11 @@ func (a *API) buildStageSpec(sv StageView) render.CardSpec {
 			}
 			var rawIcons string
 			if i < len(w.Skills) {
-				rawIcons = w.Skills[i].Icon
+				if len(w.Skills[i].Icons) > 0 {
+					rawIcons = strings.Join(w.Skills[i].Icons, ",")
+				} else {
+					rawIcons = w.Skills[i].Icon
+				}
 			}
 			if i < len(w.ESIDs) {
 				if exact := esIconByID[strings.TrimSpace(w.ESIDs[i])]; exact != "" {

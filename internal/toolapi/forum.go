@@ -78,7 +78,8 @@ func (a *API) ForumSearch(query, typ string, limit int) ([]ForumHitView, []Forum
 }
 
 // mergeExpandedHits 把卡片編號的檢索結果併入主結果（去重）。
-// 主結果已滿 limit 時為展開結果保留一小段名額（limit/4、最多 5 筆）：
+// 主結果未滿 limit 時，展開結果補滿剩餘名額（總數不超過 limit）；主結果已滿 limit 時
+// 才為展開結果保留一小段名額（limit/4、最多 5 筆）：
 // 否則「主查詢命中很多文章、彙整串只在回文寫編號」時展開結果永遠被丟棄，
 // 深雪→11201 這類核心情境就看不到彙整串。
 // 主結果已含同一串但沒帶回文命中時（例如第一樓含查詢詞），改用展開結果的
@@ -89,7 +90,16 @@ func (a *API) mergeExpandedHits(hits []db.ForumHit, expanded []ForumCardExpansio
 	if reserve > 5 {
 		reserve = 5
 	}
-	if reserve <= 0 {
+	// 主結果未滿 limit 時，展開結果可補滿剩餘名額（不必被 reserve 截斷）；
+	// 主結果已滿（剩餘 <= 0）時才只保留 reserve 名額，由下方截掉主結果尾端騰出。
+	extraCap := limit - len(hits)
+	if extraCap < reserve {
+		extraCap = reserve
+	}
+	if extraCap > limit {
+		extraCap = limit
+	}
+	if extraCap <= 0 {
 		return hits
 	}
 	// index：主結果 → 在 hits 的位置；已加入的展開結果記 -1（只做去重）。
@@ -99,7 +109,7 @@ func (a *API) mergeExpandedHits(hits []db.ForumHit, expanded []ForumCardExpansio
 	}
 	var extra []db.ForumHit
 	for _, ex := range expanded {
-		if len(extra) >= reserve {
+		if len(extra) >= extraCap {
 			break
 		}
 		more, err := a.DB.SearchForum(strconv.FormatInt(ex.ID, 10), typ, limit)
@@ -115,7 +125,7 @@ func (a *API) mergeExpandedHits(hits []db.ForumHit, expanded []ForumCardExpansio
 			}
 			index[h.ThreadID] = -1
 			extra = append(extra, h)
-			if len(extra) >= reserve {
+			if len(extra) >= extraCap {
 				break
 			}
 		}

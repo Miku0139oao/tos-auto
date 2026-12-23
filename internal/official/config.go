@@ -132,6 +132,13 @@ func resolveAssetKey(flag, stored string) (key []byte, source string, err error)
 	return key, source, nil
 }
 
+// ResolveGameAssetKey 是 resolveAssetKey 的公開入口：依 flag > TOS_OFFICIAL_ASSET_KEY >
+// stored > DefaultAssetKey 解析並推導 32-byte GameAssetKey。給卡片圖等需要自行
+// 下載／解密官方表的套件共用（例如 internal/cardimage 的 patchInfo 備援）。
+func ResolveGameAssetKey(flag, stored string) (key []byte, source string, err error) {
+	return resolveAssetKey(flag, stored)
+}
+
 // StoredAssetKeyFromDB 讀取 official_config.asset_key（自動抽取落庫的值）；
 // 空值或讀取失敗回空字串。
 func StoredAssetKeyFromDB(database *db.DB) string {

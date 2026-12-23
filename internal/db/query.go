@@ -552,15 +552,17 @@ func (d *DB) finishCard(c *model.Card) *model.Card {
 	return c
 }
 
+// lookupAlias resolves a wiki redirect alias within exactly one kind.
+// Each alias text is globally unique across kinds (aliases.alias is the
+// primary key), so a miss for the requested kind means "no alias of this
+// kind" — never fall back to another kind: a numeric card alias such as
+// "10974" (card 羅洛) must not be looked up as a skill row id, or
+// get_skill(10974) silently returns an unrelated skill whose skills.id
+// happens to be 10974.
 func (d *DB) lookupAlias(kind, alias string) (AliasRef, bool, error) {
 	var ref AliasRef
 	err := d.sql.QueryRow(`SELECT ref_id, ref_key FROM aliases WHERE alias = ? AND kind = ?`,
 		alias, kind).Scan(&ref.ID, &ref.Key)
-	if err == sql.ErrNoRows {
-		// 寬鬆：不限定 kind（同名別名極少跨類型）
-		err = d.sql.QueryRow(`SELECT ref_id, ref_key FROM aliases WHERE alias = ?`, alias).
-			Scan(&ref.ID, &ref.Key)
-	}
 	if err == sql.ErrNoRows {
 		return ref, false, nil
 	}
@@ -641,6 +643,17 @@ func isNumericIdent(ident string) bool {
 	return true
 }
 
+// findSkillByName resolves exact (name[, kind]) rows with skillRowOrder.
+func (d *DB) findSkillByName(name, kind string) (*model.Skill, error) {
+	if kind != "" {
+		s, err := scanSkillRow(d.sql.QueryRow(`SELECT `+skillCols+` FROM skills WHERE name = ? AND kind = ?`+skillRowOrder, name, kind))
+		if err != nil || s != nil {
+			return s, err
+		}
+	}
+	return scanSkillRow(d.sql.QueryRow(`SELECT `+skillCols+` FROM skills WHERE name = ?`+skillAnyKindOrder, name))
+}
+
 // findSkillByNumber resolves a numeric identifier. Wave data (es_ids) carries
 // the enemy skill's wiki number, which is skills.src_id — so src_id wins, and
 // skills.id is only tried when no src_id matches. Switching the order would
@@ -677,7 +690,7 @@ func (d *DB) findSkillByNumber(num, kind string) (*model.Skill, error) {
 }
 
 // GetSkill 以名稱、數字編號（es_ids／src_id 優先，其次 skills.id）或別名（可限定 kind）解析技能。
-// 同名技能可能跨 kind 或多個敵技模板；名稱查詢依「指定 kind → ES 模板優先」選一列。
+// 同名技能可能跨 kind 或多個敵技模板；查詢依「指定 kind → ES 模板優先 → 最新更新」選一列。
 func (d *DB) GetSkill(name, kind string) (*model.Skill, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
@@ -705,29 +718,7 @@ func (d *DB) GetSkill(name, kind string) (*model.Skill, error) {
 		}
 		// 查無此編號：落到名稱流程，最後仍回 ErrNoRows（由呼叫端帶原始輸入提示）。
 	}
-	one := func(row *sql.Row) (*model.Skill, error) {
-		s, err := scanSkill(row.Scan)
-		if err == sql.ErrNoRows {
-			return nil, nil
-		}
-		if err != nil {
-			return nil, err
-		}
-		return s, nil
-	}
-	if kind != "" {
-		s, err := one(d.sql.QueryRow(`SELECT `+skillCols+` FROM skills WHERE name = ? AND kind = ?
-			ORDER BY CASE WHEN wiki_page LIKE 'Template:ES%' THEN 0 ELSE 1 END, id LIMIT 1`, name, kind))
-		if err != nil {
-			return nil, err
-		}
-		if s != nil {
-			return d.finishSkill(s), nil
-		}
-	}
-	s, err := one(d.sql.QueryRow(`SELECT `+skillCols+` FROM skills WHERE name = ?
-		ORDER BY CASE kind WHEN 'active' THEN 0 WHEN 'leader' THEN 1 WHEN 'combo' THEN 2
-			WHEN 'team' THEN 3 ELSE 4 END, id LIMIT 1`, name))
+	s, err := d.findSkillByName(name, kind)
 	if err != nil {
 		return nil, err
 	}
@@ -738,7 +729,12 @@ func (d *DB) GetSkill(name, kind string) (*model.Skill, error) {
 		return nil, err
 	} else if ok {
 		if ref.ID > 0 {
-			s, err := one(d.sql.QueryRow(`SELECT `+skillCols+` FROM skills WHERE id = ?`, ref.ID))
+			var s *model.Skill
+			if kind != "" {
+				s, err = scanSkillRow(d.sql.QueryRow(`SELECT `+skillCols+` FROM skills WHERE id = ? AND kind = ?`, ref.ID, kind))
+			} else {
+				s, err = scanSkillRow(d.sql.QueryRow(`SELECT `+skillCols+` FROM skills WHERE id = ?`, ref.ID))
+			}
 			if err != nil {
 				return nil, err
 			}
@@ -746,13 +742,14 @@ func (d *DB) GetSkill(name, kind string) (*model.Skill, error) {
 				return d.finishSkill(s), nil
 			}
 		}
-		s, err := one(d.sql.QueryRow(`SELECT `+skillCols+` FROM skills WHERE name = ?
-			ORDER BY CASE WHEN wiki_page LIKE 'Template:ES%' THEN 0 ELSE 1 END, id LIMIT 1`, ref.Key))
-		if err != nil {
-			return nil, err
-		}
-		if s != nil {
-			return d.finishSkill(s), nil
+		if strings.TrimSpace(ref.Key) != "" {
+			s, err := d.findSkillByName(ref.Key, kind)
+			if err != nil {
+				return nil, err
+			}
+			if s != nil {
+				return d.finishSkill(s), nil
+			}
 		}
 	}
 	// 卡片的技能引用常是維基子頁標題（例如「聖劍/2621」），退回基底名稱。
@@ -769,7 +766,7 @@ func (d *DB) GetSkill(name, kind string) (*model.Skill, error) {
 		where += ` AND kind = ?`
 		args = append(args, kind)
 	}
-	s, err = one(d.sql.QueryRow(base+where+` ORDER BY LENGTH(name) LIMIT 1`, args...))
+	s, err = scanSkillRow(d.sql.QueryRow(base+where+` ORDER BY LENGTH(name), updated_at DESC, id DESC LIMIT 1`, args...))
 	if err != nil {
 		return nil, err
 	}
@@ -920,6 +917,19 @@ func (d *DB) FindStages(ident string, limit int) ([]model.Stage, error) {
 	} else if limit > 200 {
 		limit = 200
 	}
+	if isNumericIdent(ident) {
+		// 純數字先當關卡編號（stages.id）——tos_search／tos_extreme_rank 回傳的
+		// stage_id 就是這個值。查無即回空，不再拿數字去比名稱或別名。
+		id, err := strconv.ParseInt(ident, 10, 64)
+		if err != nil {
+			return nil, nil
+		}
+		stages, err := d.queryStages(`WHERE id = ?`, id)
+		if err != nil {
+			return nil, err
+		}
+		return d.attachWaves(stages)
+	}
 	queries := []struct {
 		where string
 		arg   string
@@ -1050,6 +1060,47 @@ func (d *DB) Waves(stageID int64) ([]model.Wave, error) {
 	return out, rows.Err()
 }
 
+// StagesByPagePrefix 回傳頁面標題等於 prefix、位於 prefix/ 子頁或 prefix 後接
+// 空白的所有關卡（供月度挑戰任務把「2026 十二月挑戰」「…/LV.1-8」「… Extra」
+// 整組子關卡一次取出；依 id 排序，實際顯示順序由呼叫端決定）。
+func (d *DB) StagesByPagePrefix(prefix string) ([]StageBrief, error) {
+	prefix = strings.TrimSpace(prefix)
+	if prefix == "" {
+		return nil, nil
+	}
+	rows, err := d.sql.Query(`SELECT id, page, name, category, open_record FROM stages
+		WHERE page = ? OR page LIKE ? OR page LIKE ?
+		ORDER BY id`, prefix, prefix+"/%", prefix+" %")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []StageBrief
+	for rows.Next() {
+		var s StageBrief
+		if err := rows.Scan(&s.ID, &s.Page, &s.Name, &s.Category, &s.OpenRecord); err != nil {
+			return nil, err
+		}
+		out = append(out, s)
+	}
+	return out, rows.Err()
+}
+
+// StageBossCardID 回傳關卡最後一波（idx 最大）有卡號的敵人卡片 ID；沒有
+// 敵人卡號（或關卡不存在）回 0。行事曆縮圖以頭目卡片圖示代表該關。
+func (d *DB) StageBossCardID(stageID int64) (int, error) {
+	var cardID int
+	err := d.sql.QueryRow(`SELECT card_id FROM stage_waves
+		WHERE stage_id = ? AND card_id > 0 ORDER BY idx DESC LIMIT 1`, stageID).Scan(&cardID)
+	if err == sql.ErrNoRows {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	return cardID, nil
+}
+
 func parseJSONList(s string) []string {
 	s = strings.TrimSpace(s)
 	if s == "" || s == "[]" {
@@ -1172,14 +1223,19 @@ func (d *DB) CardsByTag(tag string, limit int) ([]model.Card, error) {
 		limit = 500
 	}
 	slugs := d.tagSlugs(tag)
+	// 通關次數先在子查詢聚合一次再 LEFT JOIN：原本的相關子查詢（每張卡掃一次
+	// extreme_card_stats，該表沒有 card_id 索引）遇到熱門標籤（數千張卡）會
+	// 慢到數秒甚至卡住；改寫後同一查詢為毫秒級，結果與排序不變。
 	rows, err := d.sql.Query(`SELECT c.`+strings.ReplaceAll(cardCols, ", ", ", c.")+`
-		FROM card_tags ct JOIN cards c ON c.id = ct.card_id
-		WHERE ct.tag IN (`+placeholders(len(slugs))+`)
-		GROUP BY c.id
+		FROM cards c
+		JOIN (SELECT DISTINCT card_id FROM card_tags WHERE tag IN (`+placeholders(len(slugs))+`)) ct
+		  ON ct.card_id = c.id
+		LEFT JOIN (SELECT card_id, SUM(appearances) AS total FROM extreme_card_stats GROUP BY card_id) es
+		  ON es.card_id = c.id
 		ORDER BY
 		  (CASE WHEN c.name LIKE '%造型%' THEN 1 ELSE 0 END) ASC,
 		  (CASE WHEN c.race IN ('進化素材','強化素材','素材') THEN 1 ELSE 0 END) ASC,
-		  COALESCE((SELECT SUM(appearances) FROM extreme_card_stats WHERE card_id = c.id), 0) DESC,
+		  COALESCE(es.total, 0) DESC,
 		  c.star DESC,
 		  c.id DESC
 		LIMIT ?`, append(anyArgs(slugs), limit)...)

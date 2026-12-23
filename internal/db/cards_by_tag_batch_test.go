@@ -117,7 +117,7 @@ func TestSkillByID(t *testing.T) {
 	}
 }
 
-// 舊庫（v31）→ v35：skills.name 的維基 HTML／粗體標記應被正規化且同步重寫 FTS；
+// v34→v35：舊資料 skills.name 的維基 HTML／粗體標記應被正規化且同步重寫 FTS；
 // 若同鍵已有正規化列則不改寫（避免 UNIQUE 衝突）。
 func TestMigrateCleansSkillNameMarkup(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "tos.db")
@@ -133,8 +133,8 @@ func TestMigrateCleansSkillNameMarkup(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	// 模擬舊庫（v31）：名稱尚未清理。
-	if _, err := d.SQL().Exec(`UPDATE meta SET value = '31' WHERE key = 'schema_version'`); err != nil {
+	// 模擬 v34 舊庫：名稱尚未清理。
+	if _, err := d.SQL().Exec(`UPDATE meta SET value = '34' WHERE key = 'schema_version'`); err != nil {
 		t.Fatal(err)
 	}
 	d.Close()
@@ -195,7 +195,7 @@ func TestMigrateCleansSkillNameMarkupSkipsExistingCleanRow(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.SQL().Exec(`UPDATE meta SET value = '31' WHERE key = 'schema_version'`); err != nil {
+	if _, err := d.SQL().Exec(`UPDATE meta SET value = '34' WHERE key = 'schema_version'`); err != nil {
 		t.Fatal(err)
 	}
 	d.Close()

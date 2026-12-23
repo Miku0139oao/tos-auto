@@ -490,7 +490,7 @@ func layoutBlocks(blocks []Block, startY float64, lay canvasLayout) ([]placedBlo
 	}
 
 	for _, blk := range blocks {
-		if blk.Span == 2 {
+		if blk.Span != 1 {
 			flushPair()
 			pb := prepareBlock(blk, contW)
 			placed = append(placed, placedBlock{pb: pb, x: pad, y: y})
@@ -848,7 +848,10 @@ func prepareWave(wb WaveBlock, cardW float64, p themePalette, iconIDs map[string
 			if pw.skillPL.height > 0 {
 				h += 6
 			}
-			for _, lr := range pw.longRows {
+			for i, lr := range pw.longRows {
+				if i > 0 {
+					h += 6 // 與 renderWaveCard 每列後的 sy += bh+6 對齊
+				}
 				h += float64(len(lr))*18.5 + 12
 			}
 		}

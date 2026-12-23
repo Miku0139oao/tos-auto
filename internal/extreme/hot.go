@@ -59,13 +59,14 @@ func (o HotSelection) withDefaults() HotSelection {
 //
 //  1. 論壇最後更新早於 ActiveWindow 的串不處理（已不活躍）。
 //  2. extreme_threads 沒有這串 → 一定要匯入（新開的彙整串）。
-//  3. status=no_sheet → 第一樓沒有試算表連結；只有論壇頁在該次嘗試之後
+//  3. 上次匯入有 error（含討論串頁讀取失敗的 parse_error、以及保留原 status=no_sheet
+//     的讀取失敗）→ 距上次嘗試超過 RetryErrorAfter 才重試；錯誤冷卻必須優先於
+//     status 判斷，否則 no_sheet 分支的 fetched_at 比較會永遠擋掉重試。
+//  4. status=no_sheet → 第一樓沒有試算表連結；只有論壇頁在該次嘗試之後
 //     又有更新（回文數變動，論壇 fetched_at 晚於 extreme fetched_at）才重抓
 //     討論串頁，確認是不是事後補上了連結。
-//  4. status≠ok（如 no_stage）→ 距上次嘗試超過 RetryUnresolvedAfter 才重試
+//  5. status≠ok（如 no_stage）→ 距上次嘗試超過 RetryUnresolvedAfter 才重試
 //     （關卡資料更新後可能就對位得到）。
-//  5. 上次匯入有 error（含討論串頁讀取失敗的 parse_error）→ 距上次嘗試
-//     超過 RetryErrorAfter 才重試。
 //  6. 論壇最後更新晚於上次 extreme 匯入（fetched_at）→ 有新回文，重抓。
 //  7. 距上次 extreme 匯入超過 RefreshAfter → 定期重刷。
 //
@@ -89,14 +90,14 @@ func SelectHotThreads(links []db.ExtremeForumLink, sel HotSelection) []int64 {
 			eAt, eOK := db.ParseExtremeTime(e.FetchedAt)
 			need := false
 			switch {
+			case e.Error != "":
+				need = !eOK || sel.Now.Sub(eAt) >= sel.RetryErrorAfter
 			case e.Status == "no_sheet":
 				need = !eOK || eAt.Before(fAt)
 			case e.Status == "parse_error":
 				need = !eOK || sel.Now.Sub(eAt) >= sel.RetryErrorAfter
 			case e.Status != "ok":
 				need = !eOK || sel.Now.Sub(eAt) >= sel.RetryUnresolvedAfter
-			case e.Error != "":
-				need = !eOK || sel.Now.Sub(eAt) >= sel.RetryErrorAfter
 			case !eOK || eAt.Before(fAt):
 				need = true
 			default:

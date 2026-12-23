@@ -5,6 +5,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 // CardMeta 描述驗證隊伍技能與組隊限制所需的卡片中繼資料。
@@ -130,13 +132,26 @@ func splitAlternativeBranches(act string) []string {
 }
 
 func branchHasLeaderClause(br string) bool {
-	return strings.Contains(br, "作隊長") || strings.Contains(br, "做隊長")
+	return hasLeaderClause(br)
+}
+
+// hasLeaderClause 判斷子句是否含隊長限制；含反向寫法「作戰友及隊長」。
+func hasLeaderClause(s string) bool {
+	return strings.Contains(s, "作隊長") || strings.Contains(s, "做隊長") ||
+		strings.Contains(s, "戰友及隊長") || strings.Contains(s, "隊長及戰友")
+}
+
+// isBothLeaderHelperClause 判斷子句是否同時限制隊長與戰友；涵蓋「作戰友及隊長」等反向寫法。
+func isBothLeaderHelperClause(cl string) bool {
+	return strings.Contains(cl, "作隊長及戰友") || strings.Contains(cl, "做隊長及戰友") ||
+		strings.Contains(cl, "隊長及戰友") || strings.Contains(cl, "作戰友及隊長") ||
+		strings.Contains(cl, "做戰友及隊長") || strings.Contains(cl, "戰友及隊長")
 }
 
 func branchLeaderSatisfied(br string, leader, helper CardMeta) bool {
 	clauses := splitSubClauses(br)
 	for _, cl := range clauses {
-		if !strings.Contains(cl, "作隊長") && !strings.Contains(cl, "做隊長") {
+		if !isBothLeaderHelperClause(cl) && !hasLeaderClause(cl) {
 			continue
 		}
 		if reason := checkLeaderHelperClause(cl, leader, helper); reason != "" {
@@ -263,7 +278,7 @@ func checkClause(cl string, leader, helper CardMeta, all []CardMeta) string {
 }
 
 func checkLeaderHelperClause(cl string, leader, helper CardMeta) string {
-	both := strings.Contains(cl, "作隊長及戰友") || strings.Contains(cl, "隊長及戰友")
+	both := isBothLeaderHelperClause(cl)
 	leaderOnly := !both && (strings.Contains(cl, "作隊長") || strings.Contains(cl, "做隊長"))
 	helperOnly := !both && (strings.Contains(cl, "作戰友") || strings.Contains(cl, "做戰友"))
 
@@ -281,7 +296,8 @@ func checkLeaderHelperClause(cl string, leader, helper CardMeta) string {
 		if helper.ID > 0 && !cardMatchesSpec(helper, allowed) {
 			return fmt.Sprintf("戰友 %s 不符指定戰友群", displayCardMeta(helper))
 		}
-		if leader.ID > 0 && helper.ID > 0 && leader.Name != "" && helper.Name != "" && leader.Name != helper.Name {
+		if leader.ID > 0 && helper.ID > 0 && leader.Name != "" && helper.Name != "" &&
+			normalizeCardName(leader.Name) != normalizeCardName(helper.Name) {
 			return fmt.Sprintf("需相同隊長與戰友（目前為 %s + %s）", leader.Name, helper.Name)
 		}
 		return ""
@@ -425,7 +441,7 @@ func extractAllowedSpec(s string) (allowedSpec, bool) {
 	// 從非系列引號片段抓卡片名
 	stripped := reSeriesQuote.ReplaceAllString(s, "")
 	for _, m := range reQuotedName.FindAllStringSubmatch(stripped, -1) {
-		spec.names[m[1]] = true
+		spec.names[normalizeCardName(m[1])] = true
 		has = true
 	}
 	for _, r := range allRaces {
@@ -444,7 +460,7 @@ func extractAllowedSpec(s string) (allowedSpec, bool) {
 }
 
 func cardMatchesSpec(c CardMeta, spec allowedSpec) bool {
-	if c.Name != "" && spec.names[c.Name] {
+	if c.Name != "" && spec.names[normalizeCardName(c.Name)] {
 		return true
 	}
 	if len(spec.attrs) > 0 && c.Attr != "" && spec.attrs[c.Attr] {
@@ -464,7 +480,7 @@ func cardMatchesSpec(c CardMeta, spec allowedSpec) bool {
 			}
 		}
 		for bt := range spec.bracketTags {
-			if strings.Contains(c.Series, bt) {
+			if seriesMatchesTag(c.Series, bt) {
 				return true
 			}
 		}
@@ -474,8 +490,10 @@ func cardMatchesSpec(c CardMeta, spec allowedSpec) bool {
 			return true
 		}
 	}
-	// 保守防呆：若規則含【標籤】或「系列」且卡片缺少中繼 SeriesTags，不要在未知系列時誤報！
-	if len(spec.bracketTags) > 0 && len(c.SeriesTags) == 0 {
+	// 保守防呆：若規則含【標籤】或「系列」且卡片連 Series／SeriesTags 都缺少，
+	// 不要在未知系列時誤報；但只要卡片有 Series 就依它判斷，不能因未填
+	// SeriesTags 就對所有卡回 true（否則所有【…】條件都變成 no-op）。
+	if len(spec.bracketTags) > 0 && len(c.SeriesTags) == 0 && c.Series == "" {
 		return true
 	}
 	if len(spec.series) > 0 && c.Series == "" {
@@ -491,6 +509,40 @@ func cardMatchesSpec(c CardMeta, spec allowedSpec) bool {
 	return false
 }
 
+// normalizeCardName 正規化卡片名稱以吸收規則引號名稱與 cards.name 的標點差異：
+// 統一中間點（‧·・．.）、全形 ASCII 轉半形（＆→&）、忽略空白並折疊大小寫。
+func normalizeCardName(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for _, r := range s {
+		if unicode.IsSpace(r) {
+			continue
+		}
+		if r >= 0xFF01 && r <= 0xFF5E { // 全形 ASCII → 半形
+			r -= 0xFEE0
+		}
+		switch r {
+		case '·', '‧', '・', '•', '∙', '⋅', '.', '。':
+			r = '·'
+		}
+		b.WriteRune(unicode.ToLower(r))
+	}
+	return b.String()
+}
+
+// seriesMatchesTag 判斷卡片系列是否符合規則的【標籤】：正規化後互相包含
+// （例如系列「遊戲王」對上規則「【遊戲王 怪獸之決鬥】」）。
+func seriesMatchesTag(series, tag string) bool {
+	s, t := normalizeCardName(series), normalizeCardName(tag)
+	if s == "" || t == "" {
+		return false
+	}
+	if strings.Contains(s, t) {
+		return true
+	}
+	return utf8.RuneCountInString(s) >= 2 && strings.Contains(t, s)
+}
+
 func quotedNames(s string) []string {
 	var out []string
 	for _, m := range reQuotedName.FindAllStringSubmatch(s, -1) {
@@ -500,8 +552,12 @@ func quotedNames(s string) []string {
 }
 
 func anyCardNamed(cards []CardMeta, name string) bool {
+	want := normalizeCardName(name)
+	if want == "" {
+		return false
+	}
 	for _, c := range cards {
-		if c.Name == name {
+		if normalizeCardName(c.Name) == want {
 			return true
 		}
 	}

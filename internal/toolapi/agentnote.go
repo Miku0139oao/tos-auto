@@ -13,22 +13,44 @@ import (
 
 // RememberNote 寫入或更新一則 Agent 筆記，回傳筆記編號。
 // ID > 0 時更新該則（僅限自己的私人筆記）；否則在同一身分內以 (kind, key, text) 去重。
-// serve 模式會檢查配額：單則字元上限、私人筆記則數與總位元組上限。
+// serve 模式會檢查配額：單則字元上限、私人筆記則數上限（僅新增時）與
+// 總位元組上限（新增與更新皆檢查，更新以「目前總量 − 舊內容 + 新內容」計）。
 func (a *API) RememberNote(n db.AgentNote) (int, error) {
 	if lim := a.limits; lim != nil {
 		if lim.MaxNoteChars > 0 && utf8.RuneCountInString(strings.TrimSpace(n.Text)) > lim.MaxNoteChars {
 			return 0, fmt.Errorf("筆記過長（上限 %d 字元）", lim.MaxNoteChars)
 		}
-		if a.userID > 0 && n.ID == 0 {
-			count, bytes, err := a.DB.NoteUsageFor(a.userID)
+		if a.userID > 0 && ((n.ID == 0 && lim.MaxNotes > 0) || lim.MaxNoteBytes > 0) {
+			// 總量一律以 UTF-8 位元組計，與下列 len(n.Text) 的語義一致：
+			// db.NoteUsageFor 的 SQLite LENGTH(text) 對 TEXT 回傳字元數，中文會被少算
+			// 成實際位元組的約 1/3，讓總量上限可被放大約 3 倍。私人筆記則數有上限
+			// （MaxNotes），在此加總實際內容位元組的成本有界。
+			notes, err := a.DB.NotesForExport(a.userID)
 			if err != nil {
 				return 0, err
 			}
-			if lim.MaxNotes > 0 && count >= lim.MaxNotes {
+			if n.ID == 0 && lim.MaxNotes > 0 && int64(len(notes)) >= lim.MaxNotes {
 				return 0, fmt.Errorf("私人筆記已達上限（%d 則），請先更新或刪除舊筆記", lim.MaxNotes)
 			}
-			if lim.MaxNoteBytes > 0 && bytes+int64(len(n.Text)) > lim.MaxNoteBytes {
-				return 0, fmt.Errorf("私人筆記總量已達上限（%d MiB），請先更新或刪除舊筆記", lim.MaxNoteBytes>>20)
+			var total int64
+			oldBytes := int64(-1)
+			for i := range notes {
+				b := int64(len(notes[i].Text))
+				total += b
+				if n.ID > 0 && notes[i].ID == n.ID {
+					oldBytes = b
+				}
+			}
+			// 更新既有筆記時不可跳過總量檢查；找不到目標（不存在或非自己的筆記）
+			// 時不在此報錯，交由 SaveAgentNoteFor 回傳「找不到筆記」。
+			if lim.MaxNoteBytes > 0 && (n.ID == 0 || oldBytes >= 0) {
+				newTotal := total + int64(len(strings.TrimSpace(n.Text)))
+				if oldBytes >= 0 {
+					newTotal -= oldBytes
+				}
+				if newTotal > lim.MaxNoteBytes {
+					return 0, fmt.Errorf("私人筆記總量已達上限（%d MiB），請先更新或刪除舊筆記", lim.MaxNoteBytes>>20)
+				}
 			}
 		}
 	}

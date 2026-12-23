@@ -445,10 +445,13 @@ func (d *DB) fillReplyMatches(hits []ForumHit, query string) {
 		return
 	}
 	for i := range hits {
-		if containsAnyNeedle(hits[i].Body, needles) {
+		// 只有當所有查詢詞都已出現在第一樓內文才略過；若第一樓只含部分查詢詞
+		// （例：「排行」在 1F、「11201」在回文），仍要以尚未出現的詞查回文補摘要。
+		missing := missingNeedles(hits[i].Body, needles)
+		if len(missing) == 0 {
 			continue
 		}
-		floor, body, needle, ok := d.firstReplyLike(hits[i].ThreadID, needles)
+		floor, body, needle, ok := d.firstReplyLike(hits[i].ThreadID, missing)
 		if ok {
 			hits[i].ReplyFloor = floor
 			hits[i].ReplyBody = body
@@ -457,13 +460,15 @@ func (d *DB) fillReplyMatches(hits []ForumHit, query string) {
 	}
 }
 
-func containsAnyNeedle(text string, needles []string) bool {
+// missingNeedles 回傳尚未出現在 text 的查詢詞；全部已出現時回 nil。
+func missingNeedles(text string, needles []string) []string {
+	var missing []string
 	for _, n := range needles {
-		if n != "" && strings.Contains(text, n) {
-			return true
+		if n != "" && !strings.Contains(text, n) {
+			missing = append(missing, n)
 		}
 	}
-	return false
+	return missing
 }
 
 // firstReplyLike 找出討論串中第一則內文包含任一 needle 的回文（單一查詢），
@@ -616,6 +621,42 @@ func (d *DB) likeForum(query, typ string, limit int) ([]ForumHit, error) {
 	rows, err := d.sql.Query(q, args...)
 	if err != nil {
 		return nil, fmt.Errorf("檢索（社群文章）: %w", err)
+	}
+	return d.scanForumHits(rows)
+}
+
+// ForumThreadsByTitleNeedles 回傳標題（去空白並轉小寫）同時包含所有 needles
+// （不分大小寫、忽略空白）的已收錄討論串；postedFrom／postedTo 非空時以
+// posted_at（YYYY-MM-DD HH:MM:SS，postedTo 為不含上限）過濾。
+// 依 GP 遞減、thread_id 遞減排序，最多 limit 筆；回傳含 body 供摘要使用。
+func (d *DB) ForumThreadsByTitleNeedles(needles []string, postedFrom, postedTo string, limit int) ([]ForumHit, error) {
+	if limit <= 0 {
+		limit = 10
+	}
+	normTitle := `lower(replace(replace(title, ' ', ''), char(12288), ''))`
+	q := `SELECT ` + forumHitCols + ` FROM forum_threads WHERE 1=1`
+	var args []any
+	for _, n := range needles {
+		n = strings.ToLower(strings.TrimSpace(n))
+		if n == "" {
+			continue
+		}
+		q += ` AND ` + normTitle + ` LIKE ? ESCAPE '\'`
+		args = append(args, likeContains(n))
+	}
+	if postedFrom != "" {
+		q += ` AND posted_at >= ?`
+		args = append(args, postedFrom)
+	}
+	if postedTo != "" {
+		q += ` AND posted_at < ?`
+		args = append(args, postedTo)
+	}
+	q += ` ORDER BY gp DESC, thread_id DESC LIMIT ?`
+	args = append(args, limit)
+	rows, err := d.sql.Query(q, args...)
+	if err != nil {
+		return nil, fmt.Errorf("檢索社群文章標題: %w", err)
 	}
 	return d.scanForumHits(rows)
 }

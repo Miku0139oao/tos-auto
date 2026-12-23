@@ -52,12 +52,14 @@ const officialNewsLiveNoteBody = "此為即時查詢神魔之塔官方網站公�
 // officialNewsLiveOpts 是 live 查詢用的 officialnews.Options（測試覆寫 BaseURL）。
 var officialNewsLiveOpts = officialnews.Options{}
 
-// 以下 var 供測試覆寫：live 查詢逾時、結果快取 TTL、兩次 live 呼叫的最小間隔、時鐘。
+// 以下 var 供測試覆寫：live 查詢逾時、結果快取 TTL、兩次 live 呼叫的最小間隔、
+// 排隊等待上限、時鐘。
 var (
-	officialNewsLiveTimeout  = 30 * time.Second
-	officialNewsLiveCacheTTL = 60 * time.Second
-	officialNewsLiveMinGap   = 500 * time.Millisecond
-	officialNewsLiveNow      = time.Now
+	officialNewsLiveTimeout        = 30 * time.Second
+	officialNewsLiveCacheTTL       = 60 * time.Second
+	officialNewsLiveMinGap         = 500 * time.Millisecond
+	officialNewsLiveAcquireTimeout = 20 * time.Second
+	officialNewsLiveNow            = time.Now
 )
 
 // officialNewsNow 是站內資料庫資料時效（data_synced_ago／data_synced_age_minutes／
@@ -71,7 +73,7 @@ type officialNewsLiveCacheEntry struct {
 
 var (
 	officialNewsLiveMu       sync.Mutex
-	officialNewsLiveCallMu   sync.Mutex
+	officialNewsLiveSem      = make(chan struct{}, 1) // 序列化所有 live 上游請求（容量 1）
 	officialNewsLiveCache    = map[string]officialNewsLiveCacheEntry{}
 	officialNewsLiveLastCall time.Time
 )
@@ -91,8 +93,9 @@ func officialNewsMCPTools(api *toolapi.API) []mcp.Tool {
 				"limit":    intProp("回傳筆數（預設 8，上限 30）"),
 				"live":     boolProp("是否即時呼叫官方網站 API（預設 false：讀站內資料庫，不連外網）。只在需要比資料庫更新的內容時才設 true；每次呼叫 1 個請求，結果快取 60 秒。"),
 			}),
-			Handler: func(args map[string]any) (any, error) {
-				return mcpOfficialNews(api, args)
+			// 用 ContextHandler 才能把 MCP 逾時／client 斷線傳進 live 查詢與排隊等待（可取消）。
+			ContextHandler: func(ctx context.Context, args map[string]any) (any, error) {
+				return mcpOfficialNews(ctx, api, args)
 			},
 		},
 	}
@@ -163,9 +166,42 @@ func parseOfficialNewsID(args map[string]any) (int64, bool, error) {
 	return n, true, nil
 }
 
+// officialNewsLiveAcquire 取得 live 上游請求的執行權：排隊最多等
+// officialNewsLiveAcquireTimeout，或隨 ctx 取消（MCP 工具逾時／client 斷線）放棄，
+// 避免一個慢請求讓其他呼叫無限堆積（比照 forumLiveAcquire）。
+func officialNewsLiveAcquire(ctx context.Context) error {
+	select {
+	case officialNewsLiveSem <- struct{}{}:
+		return nil
+	default:
+	}
+	waitCtx := ctx
+	var cancel context.CancelFunc
+	if officialNewsLiveAcquireTimeout > 0 {
+		waitCtx, cancel = context.WithTimeout(ctx, officialNewsLiveAcquireTimeout)
+		defer cancel()
+	}
+	select {
+	case officialNewsLiveSem <- struct{}{}:
+		return nil
+	case <-waitCtx.Done():
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return fmt.Errorf("官方消息即時查詢目前有其他請求在進行中，請稍後再試")
+	}
+}
+
+func officialNewsLiveRelease() { <-officialNewsLiveSem }
+
 // officialNewsLiveDo 執行一次 live 查詢：同 key 在快取 TTL（60 秒）內直接回上次結果、
 // 不重複打官方 API；所有 live 呼叫序列化並維持最小間隔，避免連續呼叫造成官方壓力。
-func officialNewsLiveDo(key string, fn func() (any, error)) (any, error) {
+// fn 取得的 ctx 帶呼叫端 ctx（可取消，逾時另由 fn 加 officialNewsLiveTimeout）；
+// 排隊、節流等待都會隨 ctx 取消而立即返回。錯誤不快取。
+func officialNewsLiveDo(ctx context.Context, key string, fn func(context.Context) (any, error)) (any, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	now := officialNewsLiveNow()
 	officialNewsLiveMu.Lock()
 	if e, ok := officialNewsLiveCache[key]; ok && now.Before(e.expires) {
@@ -175,8 +211,11 @@ func officialNewsLiveDo(key string, fn func() (any, error)) (any, error) {
 	}
 	officialNewsLiveMu.Unlock()
 
-	officialNewsLiveCallMu.Lock()
-	defer officialNewsLiveCallMu.Unlock()
+	if err := officialNewsLiveAcquire(ctx); err != nil {
+		return nil, err
+	}
+	defer officialNewsLiveRelease()
+
 	now = officialNewsLiveNow()
 	officialNewsLiveMu.Lock()
 	if e, ok := officialNewsLiveCache[key]; ok && now.Before(e.expires) {
@@ -187,9 +226,18 @@ func officialNewsLiveDo(key string, fn func() (any, error)) (any, error) {
 	wait := officialNewsLiveMinGap - now.Sub(officialNewsLiveLastCall)
 	officialNewsLiveMu.Unlock()
 	if wait > 0 {
-		time.Sleep(wait)
+		t := time.NewTimer(wait)
+		select {
+		case <-t.C:
+		case <-ctx.Done():
+			t.Stop()
+			return nil, ctx.Err()
+		}
 	}
-	resp, err := fn()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	resp, err := fn(ctx)
 	now = officialNewsLiveNow()
 	officialNewsLiveMu.Lock()
 	officialNewsLiveLastCall = now
@@ -207,7 +255,7 @@ func officialNewsLiveDo(key string, fn func() (any, error)) (any, error) {
 	return resp, err
 }
 
-func mcpOfficialNews(api *toolapi.API, args map[string]any) (any, error) {
+func mcpOfficialNews(ctx context.Context, api *toolapi.API, args map[string]any) (any, error) {
 	id, hasID, err := parseOfficialNewsID(args)
 	if err != nil {
 		return nil, err
@@ -215,7 +263,7 @@ func mcpOfficialNews(api *toolapi.API, args map[string]any) (any, error) {
 	live := argBool(args, "live")
 	if hasID {
 		if live {
-			return officialNewsLiveGet(id)
+			return officialNewsLiveGet(ctx, id)
 		}
 		return officialNewsDBGet(api, id)
 	}
@@ -234,7 +282,7 @@ func mcpOfficialNews(api *toolapi.API, args map[string]any) (any, error) {
 		limit = officialNewsMaxLimit
 	}
 	if live {
-		return officialNewsLiveList(api, category, query, since, limit)
+		return officialNewsLiveList(ctx, api, category, query, since, limit)
 	}
 	return officialNewsDBList(api, category, query, since, limit)
 }
@@ -469,10 +517,10 @@ func officialNewsDBGet(api *toolapi.API, id int64) (any, error) {
 	return out, nil
 }
 
-func officialNewsLiveGet(id int64) (any, error) {
+func officialNewsLiveGet(ctx context.Context, id int64) (any, error) {
 	key := fmt.Sprintf("get:%d", id)
-	return officialNewsLiveDo(key, func() (any, error) {
-		ctx, cancel := context.WithTimeout(context.Background(), officialNewsLiveTimeout)
+	return officialNewsLiveDo(ctx, key, func(ctx context.Context) (any, error) {
+		ctx, cancel := context.WithTimeout(ctx, officialNewsLiveTimeout)
 		defer cancel()
 		n, ok, err := officialnews.LivePost(ctx, officialNewsLiveOpts, id)
 		if err != nil {
@@ -534,10 +582,10 @@ func officialNewsDBList(api *toolapi.API, category, query, since string, limit i
 	return out, nil
 }
 
-func officialNewsLiveList(api *toolapi.API, category, query, since string, limit int) (any, error) {
+func officialNewsLiveList(ctx context.Context, api *toolapi.API, category, query, since string, limit int) (any, error) {
 	key := fmt.Sprintf("list:c=%s|q=%s|s=%s|l=%d", category, strings.ToLower(query), since, limit)
-	return officialNewsLiveDo(key, func() (any, error) {
-		ctx, cancel := context.WithTimeout(context.Background(), officialNewsLiveTimeout)
+	return officialNewsLiveDo(ctx, key, func(ctx context.Context) (any, error) {
+		ctx, cancel := context.WithTimeout(ctx, officialNewsLiveTimeout)
 		defer cancel()
 		res, err := officialnews.LiveList(ctx, officialNewsLiveOpts, officialnews.LiveQuery{
 			Category: category,

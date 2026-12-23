@@ -85,13 +85,18 @@ func (tc TimeCard) Summary() string {
 	return fmt.Sprintf("%d★ (%d/%d FP)｜%s", tc.Star, tc.FPCost, tc.FPMax, strings.Join(parts, "；"))
 }
 
+// matchTextReplacer 是 normalizeMatchText 的共用 Replacer（strings.Replacer 可安全
+// 並行使用）。不可在每次呼叫時重建：SearchDragonware 會逐筆（上千筆）多次正規化，
+// 每次都 NewReplacer 會讓單次 Counters 慢到數秒。
+var matchTextReplacer = strings.NewReplacer(
+	" ", "", "　", "", "\n", "", "\t", "",
+	"「", "", "」", "", "『", "", "』", "",
+	"、", "", "，", "", "：", "",
+)
+
 // normalizeMatchText 移除空白與中文引號以便跨寫法比對效果原文。
 func normalizeMatchText(s string) string {
-	return strings.NewReplacer(
-		" ", "", "　", "", "\n", "", "\t", "",
-		"「", "", "」", "", "『", "", "』", "",
-		"、", "", "，", "", "：", "",
-	).Replace(strings.ToLower(strings.TrimSpace(s)))
+	return matchTextReplacer.Replace(strings.ToLower(strings.TrimSpace(s)))
 }
 
 // timeCardNumberToken 解析「26」「26號」「第26號」「時光牌26」「#26」「編號26」

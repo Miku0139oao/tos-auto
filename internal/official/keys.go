@@ -19,6 +19,7 @@ import (
 	"context"
 	"crypto/rsa"
 	"crypto/x509"
+	"database/sql"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -183,24 +184,37 @@ func ValidateKeyCandidates(ctx context.Context, cands *KeyCandidates, opts KeyVa
 		if derr != nil {
 			continue
 		}
-		if _, terr := client.FetchTable(ctx, key, entry); terr == nil {
-			v.Keys.AssetKey = cand
-			break
+		// oracle 需驗證完整明文 JSON（FetchTable 已做 json.Valid），並確認是
+		// 可解析的 {"data":[...]} 表格式：只檢查首字元會在錯誤金鑰亂數明文
+		// 恰以 {/[ 開頭時誤接受（約 0.8%），把錯誤金鑰寫入 official_config。
+		plain, terr := client.FetchTable(ctx, key, entry)
+		if terr != nil {
+			continue
 		}
+		if _, perr := parseDataPayload(plain); perr != nil {
+			continue
+		}
+		v.Keys.AssetKey = cand
+		break
 	}
 	if v.Keys.AssetKey == "" {
 		return nil, fmt.Errorf("assetKey 候選全數無法解密表 %s（%d 個候選）", entry.Name, v.AssetKeyProbes)
 	}
 	logf("official keys：assetKey 驗證通過（候選 %d，測試表 %s）", v.AssetKeyProbes, entry.Name)
 
-	// 3) floorKey：floorindex 解密＋JSON 驗證。
+	// 3) floorKey：floorindex 解密＋JSON 驗證。抓取失敗只記警告（依契約
+	// floorKey／遊戲金鑰失敗不應否決已驗證的 versionKey／assetKey）。
 	switch {
 	case strings.TrimSpace(lc.FloorScriptsNewURL) == "":
 		v.Warnings = append(v.Warnings, "loginConfigs 缺少 floorScriptsNewUrl，跳過 floorKey 驗證")
 	default:
 		raw, gerr := client.get(ctx, lc.FloorScriptsNewURL, maxFloorIndexBytes)
 		if gerr != nil {
-			return nil, fmt.Errorf("驗證 floorKey：抓取 floorindex: %w", gerr)
+			if ctx.Err() != nil {
+				return nil, fmt.Errorf("驗證 floorKey：%w", ctx.Err())
+			}
+			v.Warnings = append(v.Warnings, fmt.Sprintf("抓取 floorindex 失敗（%v）；floorKey 本輪不套用新金鑰", gerr))
+			break
 		}
 		for _, cand := range cands.FloorKeys {
 			v.FloorKeyProbes++
@@ -340,7 +354,9 @@ type KeyApplyMeta struct {
 }
 
 // ApplyKeySet 把驗證通過的金鑰寫入 official_config。遊戲金鑰只在本次驗證
-// 通過（非空）時覆寫；floorKey 未驗證時保留舊值。
+// 通過（非空）時覆寫；floorKey 未驗證時保留舊值。全部設定鍵在單一交易內寫入
+// （含 asset_key_fp，version 最後寫），任一步失敗即整批回滾，不留新 version
+// 配舊金鑰的混搭狀態。
 func ApplyKeySet(database *db.DB, keys *APKKeySet, meta KeyApplyMeta) error {
 	if keys == nil || keys.Version == "" || keys.VersionKey == "" || keys.AssetKey == "" {
 		return fmt.Errorf("金鑰組不完整（version／versionKey／assetKey 為必備）")
@@ -350,8 +366,7 @@ func ApplyKeySet(database *db.DB, keys *APKKeySet, meta KeyApplyMeta) error {
 	if meta.VersionCode > 0 {
 		versionCode = fmt.Sprint(meta.VersionCode)
 	}
-	for _, kv := range []struct{ k, v string }{
-		{"version", keys.Version},
+	pairs := [][2]string{
 		{"version_key", keys.VersionKey},
 		{AssetKeyConfig, keys.AssetKey},
 		{"floor_key", keys.FloorKey},
@@ -361,21 +376,27 @@ func ApplyKeySet(database *db.DB, keys *APKKeySet, meta KeyApplyMeta) error {
 		{KeysSourceConfig, meta.Source},
 		{KeysVersionConfig, keys.Version},
 		{KeysVersionCodeConfig, versionCode},
-	} {
-		// 選用金鑰（floor／遊戲 API）本次未驗證時保留舊值，不得清空。
-		if kv.v == "" && (kv.k == "floor_key" || kv.k == GameCryptoKeyConfig || kv.k == GameSignKeyConfig) {
-			continue
-		}
-		if err := database.SetOfficialConfig(kv.k, kv.v); err != nil {
-			return fmt.Errorf("寫入 official_config.%s: %w", kv.k, err)
-		}
 	}
 	if key, err := deriveGameAssetKey(keys.AssetKey); err == nil {
-		if err := database.SetOfficialConfig("asset_key_fp", assetKeyFingerprint(key)); err != nil {
-			return fmt.Errorf("寫入 official_config.asset_key_fp: %w", err)
-		}
+		pairs = append(pairs, [2]string{"asset_key_fp", assetKeyFingerprint(key)})
 	}
-	return nil
+	// version 最後寫：即使交易提交前行程中斷，也不會單獨留下新版本號。
+	pairs = append(pairs, [2]string{"version", keys.Version})
+	return database.Tx(func(tx *sql.Tx) error {
+		for _, kv := range pairs {
+			// 選用金鑰（floor／遊戲 API）本次未驗證時保留舊值，不得清空。
+			if kv[1] == "" && (kv[0] == "floor_key" || kv[0] == GameCryptoKeyConfig || kv[0] == GameSignKeyConfig) {
+				continue
+			}
+			if _, err := tx.Exec(
+				`INSERT INTO official_config(key, value, updated_at) VALUES(?, ?, ?)
+				 ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+				kv[0], kv[1], now); err != nil {
+				return fmt.Errorf("寫入 official_config.%s: %w", kv[0], err)
+			}
+		}
+		return nil
+	})
 }
 
 // KeysStatus 是 `official keys` 的狀態檢視（不含金鑰本體）。
@@ -483,6 +504,47 @@ type ApplyCandidatesOptions struct {
 	Logf             func(format string, args ...any)
 }
 
+// keySetMatchesCandidates 回報 official_config 已存的金鑰是否與候選檔一致：
+// version_key 須為候選之一，且已存 asset_key（或 asset_key_fp）須對應某個候選
+// 資產金鑰。partial 套用中斷可能留下同 version 但舊金鑰；UpToDate 判斷需一併
+// 確認金鑰一致，才能自癒而非被版本比較擋住。
+func keySetMatchesCandidates(cf *CandidatesFile, storedVersionKey, storedAssetKey, storedAssetKeyFP string) bool {
+	vk := strings.TrimSpace(storedVersionKey)
+	if vk == "" {
+		return false
+	}
+	vkOK := false
+	for _, cand := range cf.Candidates.VersionKeys {
+		if strings.TrimSpace(cand) == vk {
+			vkOK = true
+			break
+		}
+	}
+	if !vkOK {
+		return false
+	}
+	// 已存 asset_key 必須可推導且與 asset_key_fp（若有）一致，才算完整套用；
+	// 舊資料沒有 asset_key_fp 時以 asset_key 推導的指紋為準。
+	storedFP := ""
+	if strings.TrimSpace(storedAssetKey) != "" {
+		if key, err := deriveGameAssetKey(storedAssetKey); err == nil {
+			storedFP = assetKeyFingerprint(key)
+		}
+	}
+	if storedFP == "" {
+		return false
+	}
+	if fp := strings.TrimSpace(storedAssetKeyFP); fp != "" && fp != storedFP {
+		return false
+	}
+	for _, cand := range cf.Candidates.AssetKeys {
+		if key, err := deriveGameAssetKey(cand); err == nil && assetKeyFingerprint(key) == storedFP {
+			return true
+		}
+	}
+	return false
+}
+
 // ApplyCandidates 讀取 tos-keys 的候選 JSON，版本比較（未高於設定且非 Force
 // 即結束）後以 oracle 驗證並寫入 official_config。
 func ApplyCandidates(ctx context.Context, opts ApplyCandidatesOptions) (*AutoKeysResult, error) {
@@ -511,16 +573,32 @@ func ApplyCandidates(ctx context.Context, opts ApplyCandidatesOptions) (*AutoKey
 			"sign":        len(cf.Candidates.SignKeys),
 		},
 	}
+	var storedVersionKey, storedAssetKey, storedAssetKeyFP string
 	if d, derr := db.OpenQuery(opts.DBPath); derr == nil {
 		if v, ok, _ := d.GetOfficialConfig("version"); ok {
 			res.PreviousVersion = v
 		}
+		if v, ok, _ := d.GetOfficialConfig("version_key"); ok {
+			storedVersionKey = v
+		}
+		if v, ok, _ := d.GetOfficialConfig(AssetKeyConfig); ok {
+			storedAssetKey = v
+		}
+		if v, ok, _ := d.GetOfficialConfig("asset_key_fp"); ok {
+			storedAssetKeyFP = v
+		}
 		d.Close()
 	}
-	if res.PreviousVersion != "" && !opts.Force && CompareVersions(cf.Version, res.PreviousVersion) <= 0 {
-		res.UpToDate = true
-		logf("official keys：候選版本 %s 未高於設定 %s（抽取來源可能尚未更新；略過）", cf.Version, res.PreviousVersion)
-		return res, nil
+	if res.PreviousVersion != "" && !opts.Force {
+		cmp := CompareVersions(cf.Version, res.PreviousVersion)
+		if cmp < 0 || (cmp == 0 && keySetMatchesCandidates(cf, storedVersionKey, storedAssetKey, storedAssetKeyFP)) {
+			res.UpToDate = true
+			logf("official keys：候選版本 %s 未高於設定 %s（抽取來源可能尚未更新；略過）", cf.Version, res.PreviousVersion)
+			return res, nil
+		}
+		if cmp == 0 {
+			logf("official keys：版本 %s 相同但已存金鑰與候選不符（可能上次套用中斷），重新驗證套用", cf.Version)
+		}
 	}
 
 	val, err := ValidateKeyCandidates(ctx, &cf.Candidates, KeyValidateOptions{

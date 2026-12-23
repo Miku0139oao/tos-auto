@@ -287,6 +287,99 @@ func (d *DB) ExtremeTeamsForStage(stageID int64) ([]ExtremeTeam, error) {
 	return out, rows.Err()
 }
 
+// ExtremeReplyBrief 是一則彙整串回文的摘要（極限通關新鮮度提示用）。
+type ExtremeReplyBrief struct {
+	Floor    int    `json:"floor"`
+	Author   string `json:"author,omitempty"`
+	PostedAt string `json:"posted_at,omitempty"`
+	Excerpt  string `json:"excerpt"`
+}
+
+// ExtremeThreadFreshness 描述一個彙整串「回文比試算表新」的落差：
+// forum_replies（背景每 5 分鐘從巴哈補抓）中比 extreme_teams 最後入庫樓層（LastTeamFloor）
+// 更新的回文。試算表由串主更新、通常晚於回文，這些回文往往包含尚未入表的投稿。
+type ExtremeThreadFreshness struct {
+	ThreadID      int64               `json:"thread_id"`
+	LastTeamFloor int                 `json:"last_team_floor"`
+	LatestReply   *ExtremeReplyBrief  `json:"latest_reply,omitempty"`
+	NewReplyCount int                 `json:"new_reply_count"`
+	NewReplies    []ExtremeReplyBrief `json:"new_replies,omitempty"`
+}
+
+// ExtremeThreadFreshness 查詢各彙整串的最新回文與「比已入庫隊伍更新」的回文摘要。
+// 沒有可比較基準（LastTeamFloor<=0）時不列 new_replies，避免雜訊。
+func (d *DB) ExtremeThreadFreshness(threadIDs []int64) (map[int64]ExtremeThreadFreshness, error) {
+	out := make(map[int64]ExtremeThreadFreshness, len(threadIDs))
+	seen := make(map[int64]bool, len(threadIDs))
+	for _, id := range threadIDs {
+		if id <= 0 || seen[id] {
+			continue
+		}
+		seen[id] = true
+		var lastFloor int
+		if err := d.sql.QueryRow(`SELECT COALESCE(MAX(floor), 0) FROM extreme_teams WHERE thread_id=?`, id).Scan(&lastFloor); err != nil {
+			return out, err
+		}
+		f := ExtremeThreadFreshness{ThreadID: id, LastTeamFloor: lastFloor}
+		var latest ExtremeReplyBrief
+		var latestBody string
+		err := d.sql.QueryRow(`SELECT floor, COALESCE(author,''), COALESCE(posted_at,''), COALESCE(body,'')
+			FROM forum_replies WHERE thread_id=? ORDER BY floor DESC LIMIT 1`, id).
+			Scan(&latest.Floor, &latest.Author, &latest.PostedAt, &latestBody)
+		if err == nil {
+			latest.Excerpt = compactReplyExcerpt(latestBody, 140)
+			f.LatestReply = &latest
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return out, err
+		}
+		if lastFloor > 0 {
+			if err := d.sql.QueryRow(`SELECT COUNT(*) FROM forum_replies WHERE thread_id=? AND floor > ?`, id, lastFloor).
+				Scan(&f.NewReplyCount); err != nil {
+				return out, err
+			}
+			if f.NewReplyCount > 0 {
+				rows, err := d.sql.Query(`SELECT floor, COALESCE(author,''), COALESCE(posted_at,''), COALESCE(body,'')
+					FROM forum_replies WHERE thread_id=? AND floor > ? ORDER BY floor DESC LIMIT 6`, id, lastFloor)
+				if err != nil {
+					return out, err
+				}
+				var briefs []ExtremeReplyBrief
+				for rows.Next() {
+					var b ExtremeReplyBrief
+					var body string
+					if err := rows.Scan(&b.Floor, &b.Author, &b.PostedAt, &body); err != nil {
+						rows.Close()
+						return out, err
+					}
+					b.Excerpt = compactReplyExcerpt(body, 140)
+					briefs = append(briefs, b)
+				}
+				if err := rows.Err(); err != nil {
+					rows.Close()
+					return out, err
+				}
+				rows.Close()
+				for i, j := 0, len(briefs)-1; i < j; i, j = i+1, j-1 {
+					briefs[i], briefs[j] = briefs[j], briefs[i]
+				}
+				f.NewReplies = briefs
+			}
+		}
+		out[id] = f
+	}
+	return out, nil
+}
+
+// compactReplyExcerpt 把回文壓成單行摘要並截斷（保留樓層資訊所需的卡號／連結）。
+func compactReplyExcerpt(body string, maxRunes int) string {
+	s := strings.Join(strings.Fields(body), " ")
+	r := []rune(s)
+	if maxRunes > 0 && len(r) > maxRunes {
+		return string(r[:maxRunes]) + "…"
+	}
+	return s
+}
+
 // CardNamesByIDs 以卡號批次查卡名（查無略過）。
 func (d *DB) CardNamesByIDs(ids []int64) (map[int64]string, error) {
 	out := map[int64]string{}

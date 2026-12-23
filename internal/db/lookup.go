@@ -117,7 +117,8 @@ func (d *DB) CardsWithSkill(skillName, kind string, limit int) ([]model.Card, er
 }
 
 // SkillsByNames 批次以名稱取技能（供關卡波次解析敵技效果）。
-// 同名技能以「敵技、Template:ES 頁面」為較佳版本（排序在後、覆寫較佳）。
+// 同名技能以「敵技、Template:ES 頁面、最新更新（updated_at 較新）」為較佳版本
+// （排序在後、覆寫較佳），與 GetSkill 的單筆優先序一致。
 func (d *DB) SkillsByNames(names []string) (map[string]*model.Skill, error) {
 	out := make(map[string]*model.Skill, len(names))
 	if len(names) == 0 {
@@ -125,7 +126,7 @@ func (d *DB) SkillsByNames(names []string) (map[string]*model.Skill, error) {
 	}
 	rows, err := d.sql.Query(`SELECT `+skillCols+` FROM skills WHERE name IN (`+
 		placeholders(len(names))+`)
-		ORDER BY (kind = 'enemy') ASC, (wiki_page LIKE 'Template:ES%') ASC, id`,
+		ORDER BY (kind = 'enemy') ASC, (wiki_page LIKE 'Template:ES%') ASC, updated_at ASC, id ASC`,
 		anyArgs(names)...)
 	if err != nil {
 		return nil, err

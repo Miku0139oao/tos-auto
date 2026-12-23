@@ -14,6 +14,7 @@ import (
 	"github.com/Miku0139oao/tos-auto/internal/db"
 	"github.com/Miku0139oao/tos-auto/internal/forum"
 	"github.com/Miku0139oao/tos-auto/internal/mcp"
+	"github.com/Miku0139oao/tos-auto/internal/refresh"
 	"github.com/Miku0139oao/tos-auto/internal/toolapi"
 )
 
@@ -229,6 +230,13 @@ func mcpForumRefresh(parent context.Context, api *toolapi.API, args map[string]a
 	}
 	forumRefreshMu.Lock()
 	defer forumRefreshMu.Unlock()
+	// 與 cron（RunWeekly／RunForumHot）及 CLI 的其他刷新共用同一把資料庫層防重入鎖：
+	// 背景刷新正在匯入時不要再開第二個可寫連線一起抓網路、互搶 SQLite 交易。
+	releaseLock, lerr := acquireForumRefreshLock(api.DB.Path())
+	if lerr != nil {
+		return nil, lerr
+	}
+	defer releaseLock()
 	d, err := db.Open(api.DB.Path())
 	if err != nil {
 		return nil, fmt.Errorf("開啟資料庫（可寫）: %w", err)
@@ -289,6 +297,19 @@ func mcpForumRefresh(parent context.Context, api *toolapi.API, args map[string]a
 		"summary": sum,
 		"note":    "已更新本機資料庫；用 tos_forum_search／tos_forum_get 查詢。",
 	}, nil
+}
+
+// acquireForumRefreshLock 取得與 cron／CLI 其他刷新共用的資料庫層防重入鎖
+// （比照 mcpExtremeRefresh）；鎖檔 busy 時回友善訊息，其他錯誤保留原始原因。
+func acquireForumRefreshLock(dbPath string) (func(), error) {
+	releaseLock, lerr := refresh.AcquireLock(dbPath + ".refresh.lock")
+	if lerr != nil {
+		if strings.Contains(lerr.Error(), "已在執行中") || strings.Contains(lerr.Error(), "鎖檔競爭") {
+			return nil, fmt.Errorf("已有背景刷新（排程）或其他重新整理正在執行，請稍後再試")
+		}
+		return nil, fmt.Errorf("無法取得刷新鎖：%w", lerr)
+	}
+	return releaseLock, nil
 }
 
 func mcpForumTerms(api *toolapi.API, args map[string]any) (any, error) {

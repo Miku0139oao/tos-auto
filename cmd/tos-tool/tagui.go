@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"mime"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -76,6 +78,10 @@ func cmdTagUI(args []string) error {
 	srv, err := newTagUIServer(d, dbPath, manualPath)
 	if err != nil {
 		return err
+	}
+	// 記住監聽主機（防 DNS rebinding：瀏覽器來源僅允許本機或實際監聽位址）。
+	if host, _, herr := net.SplitHostPort(*addr); herr == nil {
+		srv.listenHost = host
 	}
 
 	ln, err := net.Listen("tcp", *addr)
@@ -151,6 +157,9 @@ type tagUIServer struct {
 	db         *db.DB
 	dbPath     string
 	manualPath string
+	// listenHost 是實際監聽的主機部分（cmdTagUI 由 --addr 設定；空值視為 127.0.0.1）。
+	// 只用於驗證瀏覽器寫入請求的 Host／Origin（阻擋 DNS rebinding）。
+	listenHost string
 
 	mu     sync.Mutex
 	skills []tagUISkill
@@ -163,12 +172,28 @@ func newTagUIServer(d *db.DB, dbPath, manualPath string) (*tagUIServer, error) {
 		db:         d,
 		dbPath:     dbPath,
 		manualPath: manualPath,
+		listenHost: "127.0.0.1",
 		byID:       map[int64]int{},
 	}
 	if err := s.reloadCache(); err != nil {
 		return nil, err
 	}
 	return s, nil
+}
+
+// normalizeEnemySrcID 正規化敵技維基編號：波次 stage_waves.es_ids／stages.raw 保留
+// 前導零（如 "07777"），而 skills.src_id 與 wiki_page 後綴可能不帶（"7777"）；
+// 建立 enemyUsage 與查表都用同一鍵，避免兩邊形式不同導致使用次數恆為 0。
+// 全為 0（"0"、"00"）時保留原值，避免變成空字串。
+func normalizeEnemySrcID(id string) string {
+	s := strings.TrimSpace(id)
+	if s == "" {
+		return ""
+	}
+	if trimmed := strings.TrimLeft(s, "0"); trimmed != "" {
+		return trimmed
+	}
+	return s
 }
 
 func (s *tagUIServer) reloadCache() error {
@@ -242,10 +267,10 @@ func (s *tagUIServer) reloadCache() error {
 			}
 			if json.Unmarshal([]byte(raw), &ann) == nil {
 				for _, eid := range ann.SceneESIDs {
-					addUsage(enemyUsage, strings.TrimSpace(eid), sname+" [場景]")
+					addUsage(enemyUsage, normalizeEnemySrcID(eid), sname+" [場景]")
 				}
 				for _, eid := range ann.ESIDs {
-					addUsage(enemyUsage, strings.TrimSpace(eid), sname+" [注釋]")
+					addUsage(enemyUsage, normalizeEnemySrcID(eid), sname+" [注釋]")
 				}
 			}
 		}
@@ -267,7 +292,7 @@ func (s *tagUIServer) reloadCache() error {
 		if json.Unmarshal([]byte(rawIDs), &ids) == nil {
 			sn := stageNames[sid]
 			for _, id := range ids {
-				id = strings.TrimSpace(id)
+				id = normalizeEnemySrcID(id)
 				if id != "" {
 					addUsage(enemyUsage, id, sn)
 				}
@@ -327,13 +352,17 @@ func (s *tagUIServer) reloadCache() error {
 		case "enemy":
 			var rec *usageRec
 			if sk.SrcID != "" {
-				rec = enemyUsage[sk.SrcID]
+				rec = enemyUsage[normalizeEnemySrcID(sk.SrcID)]
 			}
-			if rec == nil && strings.HasPrefix(sk.WikiPage, "Template:WS") {
-				rec = enemyUsage[strings.TrimPrefix(sk.WikiPage, "Template:WS")]
-			}
-			if rec == nil && strings.HasPrefix(sk.WikiPage, "Template:特性#") {
-				rec = enemyUsage[strings.TrimPrefix(sk.WikiPage, "Template:特性#")]
+			if rec == nil {
+				for _, prefix := range []string{"Template:WS", "Template:特性#", "Template:ES"} {
+					if strings.HasPrefix(sk.WikiPage, prefix) {
+						if r := enemyUsage[normalizeEnemySrcID(strings.TrimPrefix(sk.WikiPage, prefix))]; r != nil {
+							rec = r
+							break
+						}
+					}
+				}
 			}
 			if rec != nil {
 				sk.UsedCount = rec.count
@@ -448,6 +477,74 @@ func (s *tagUIServer) routes() http.Handler {
 	mux.HandleFunc("/api/skill/save", s.handleSave)
 	mux.HandleFunc("/api/retag", s.handleRetag)
 	return mux
+}
+
+// hostAllowed 回報 Host／Origin 的主機部分是否為本機或實際監聽位址：
+// 防 DNS rebinding 把外部網域解析到 127.0.0.1 後以同源頁面呼叫寫入端點。
+func (s *tagUIServer) hostAllowed(hostport string) bool {
+	host := strings.TrimSpace(hostport)
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	host = strings.ToLower(strings.Trim(host, "[]"))
+	if host == "" {
+		return false
+	}
+	if host == "localhost" || host == "::1" || strings.HasPrefix(host, "127.") {
+		return true
+	}
+	listen := strings.ToLower(strings.Trim(strings.TrimSpace(s.listenHost), "[]"))
+	if listen == "" {
+		listen = "127.0.0.1"
+	}
+	if listen == "0.0.0.0" || listen == "::" {
+		// 綁定全部介面時允許直接用 IP 連線（仍拒絕任意網域，防 DNS rebinding）。
+		return net.ParseIP(host) != nil
+	}
+	return host == listen
+}
+
+// validateWriteRequest 驗證本機寫入端點的本源，擋下跨站 CSRF 與 DNS rebinding：
+//   - requireJSON 時強制 Content-Type: application/json：跨站簡單請求無法帶這個
+//     類型（會觸發 CORS 預檢，本機服務不回應），同源前端 fetch 本來就帶此檔頭。
+//   - 瀏覽器送出的 Origin／Referer／Sec-Fetch-Site 必須指向同源且 Host 為本機。
+//   - 三者皆無（curl、CLI、既有測試）視為非瀏覽器本機呼叫，維持可用；
+//     現代瀏覽器的跨站 POST 必定帶 Origin（或至少 Referer／Sec-Fetch-Site）。
+func (s *tagUIServer) validateWriteRequest(r *http.Request, requireJSON bool) (int, error) {
+	if requireJSON {
+		mt, _, err := mime.ParseMediaType(strings.TrimSpace(r.Header.Get("Content-Type")))
+		if err != nil || mt != "application/json" {
+			return http.StatusUnsupportedMediaType, errors.New("Content-Type 需為 application/json")
+		}
+	}
+	origin := strings.TrimSpace(r.Header.Get("Origin"))
+	referer := strings.TrimSpace(r.Header.Get("Referer"))
+	site := strings.TrimSpace(r.Header.Get("Sec-Fetch-Site"))
+	if origin == "" && referer == "" && site == "" {
+		return 0, nil
+	}
+	if !s.hostAllowed(r.Host) {
+		return http.StatusForbidden, fmt.Errorf("拒絕非本機 Host（%s）的寫入請求", r.Host)
+	}
+	if site != "" && site != "same-origin" && site != "none" {
+		return http.StatusForbidden, fmt.Errorf("拒絕跨站（Sec-Fetch-Site=%s）的寫入請求", site)
+	}
+	expected := "http://" + r.Host
+	switch {
+	case origin != "":
+		if origin == "null" || !strings.EqualFold(origin, expected) {
+			return http.StatusForbidden, fmt.Errorf("拒絕跨來源（%s）的寫入請求", origin)
+		}
+	case referer != "":
+		u, err := url.Parse(referer)
+		if err != nil || !strings.EqualFold(u.Scheme+"://"+u.Host, expected) {
+			return http.StatusForbidden, errors.New("拒絕跨來源（Referer）的寫入請求")
+		}
+	case site == "none":
+		// 導覽型請求（無 Origin／Referer）不是本頁的 fetch；寫入端點不接受。
+		return http.StatusForbidden, errors.New("缺少 Origin／Referer，拒絕寫入請求")
+	}
+	return 0, nil
 }
 
 func (s *tagUIServer) handleIndex(w http.ResponseWriter, r *http.Request) {
@@ -649,11 +746,13 @@ func (s *tagUIServer) handleSkills(w http.ResponseWriter, r *http.Request) {
 	})
 
 	total := len(matched)
-	end := offset + limit
+	// 先夾制 offset 再算 end：否則 offset=MaxInt 時 offset+limit 會溢位成負數，
+	// 繞過 end > total 的夾制而使 matched[offset:end] 越界 panic。
 	if offset > total {
 		offset = total
 	}
-	if end > total {
+	end := offset + limit
+	if end < offset || end > total {
 		end = total
 	}
 	page := matched[offset:end]
@@ -870,6 +969,10 @@ func (s *tagUIServer) handleSave(w http.ResponseWriter, r *http.Request) {
 		writeJSONErr(w, 405, errors.New("請使用 POST"))
 		return
 	}
+	if status, verr := s.validateWriteRequest(r, true); verr != nil {
+		writeJSONErr(w, status, verr)
+		return
+	}
 	var req saveSkillReq
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeJSONErr(w, 400, fmt.Errorf("JSON 格式錯誤: %w", err))
@@ -970,6 +1073,10 @@ func (s *tagUIServer) handleSave(w http.ResponseWriter, r *http.Request) {
 func (s *tagUIServer) handleRetag(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeJSONErr(w, 405, errors.New("請使用 POST"))
+		return
+	}
+	if status, verr := s.validateWriteRequest(r, false); verr != nil {
+		writeJSONErr(w, status, verr)
 		return
 	}
 	s.mu.Lock()

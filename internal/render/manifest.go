@@ -2,6 +2,7 @@ package render
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -70,22 +71,21 @@ func UpdateManifest(dir string, fn func(*Manifest)) error {
 	return m.Save(dir)
 }
 
-// lockManifest 以 O_EXCL 建立鎖檔；超過 30 秒的鎖視為殘留並清除。
+// lockManifest 以 OS 層檔案鎖（Unix flock／Windows LockFileEx）獨占輸出目錄的
+// manifest 鎖檔：行程死亡時由核心自動釋放，不靠 mtime 猜測殘留鎖後再依路徑刪除，
+// 避免兩個行程同時搶回殘留鎖刪到對方新鎖的 TOCTOU，也不會因刪除失敗而無限忙迴圈。
+// 等待鎖超過 5 秒回傳逾時錯誤。
 func lockManifest(dir string) (func(), error) {
 	path := filepath.Join(dir, ".manifest.lock")
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+		lf, err := acquireFileLock(path)
 		if err == nil {
-			f.Close()
-			return func() { os.Remove(path) }, nil
+			lf.writeInfo(fmt.Sprintf("pid=%d started=%s\n", os.Getpid(), time.Now().UTC().Format(time.RFC3339)))
+			return lf.release, nil
 		}
-		if !os.IsExist(err) {
+		if !errors.Is(err, errLockBusy) && !errors.Is(err, errLockRetry) {
 			return nil, fmt.Errorf("建立 manifest 鎖: %w", err)
-		}
-		if fi, statErr := os.Stat(path); statErr == nil && time.Since(fi.ModTime()) > 30*time.Second {
-			os.Remove(path)
-			continue
 		}
 		if time.Now().After(deadline) {
 			return nil, fmt.Errorf("等待 manifest 鎖逾時：%s", path)

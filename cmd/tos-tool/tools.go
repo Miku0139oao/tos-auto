@@ -27,6 +27,7 @@ const mcpInstructions = `神魔之塔攻略資料庫（資料來自繁體中文�
 3. 以 tos_find_cards_by_tag / tos_search 找出實際可用的卡片、時光牌（kind=chronon）或龍刻武裝（kind=dragonware）；tos_get_card 會自動附上 variants（同角色高星／現代變體提醒）、synergy（進化／變身／合體／切換形態 switch_forms／造型／羈絆／推薦龍刻）、transformed_skills、已解析的 dragonware 詳情與適配 time_cards。
 4. 神魔戰術校準與攻略推理規則：
    - **組隊預設允許重複成員（複製人）**：隊員格可重複放入同一編號／同名卡片；僅在關卡 limit_text／場景技明寫「不可有重複成員」或隊長／隊伍技明寫「沒有重複成員」時才禁止。戰友主動技一律可開；隊伍技「作隊長」與「作隊長及戰友」須逐條核對。
+   - **純系列優先**：推薦或組成隊伍時，預設先組「純系列」（全隊同一系列／同一合作體系，含同合作系列的不同子池），先從隊長所屬系列找隊員與解盾卡。只有純系列內確實無法滿足關卡入場限制（限屬性／種族等）或解盾需求（缺關鍵解盾／傷害不足）時，才外借不同系列、特性或非同體系的卡，並標明哪幾張是外借、為何非借不可。
    - **攻略推理三步驟「條件盤點 → 策略枚舉 → 取捨」**：(1) 先列出隊伍中每張卡的隊伍技與主動技（**務必核對多選一選項與條件式分支**，如 #11330 夢魘狂三「刻刻帝」的「十二之彈」在全隊【約會大作戰】＋隊中狂三**含施放者本身共 3 張**即達 10%＋30%×3＝100% 總生命力消耗；僅刻印減耗才採自身除外，且須刻印 ≥6）的觸發條件與資源代價，標註已滿足／可滿足／不可滿足；(2) 對每一波關鍵敵技枚舉可用對策（隊伍技／主動技／戰友／龍刻／時光牌／手轉）並說明代價與風險（如刻印・EP 消耗、深淵滅襲等）再選路線；(3) **斷言「做不到」前必須複檢是否漏掉複製人、主動技選項或替代方案**，結論附卡／技 ID 依據，不確定處標「待確認」並可直接問使用者。
    - 絕對核對卡號、卡名、技能與發動條件，不可憑記憶捏造；破防不等於無視強化／拼圖／連擊／形狀盾。
    - **兩相消耗／機制殺 vs 反饋傷害**：兩相消耗／敵攻消耗是機制殺（傳統減傷與意志無效），需靠「敵技減傷至 0」或「無視兩相消耗」（如 #11307/#11308 黑金伊登）；不可與反饋傷害（防反饋／硬減傷／意志）混為一談。毒蝕／不朽聖果同樣為 #11307/#11308 隊伍技獨佔無視對象。
@@ -35,8 +36,8 @@ const mcpInstructions = `神魔之塔攻略資料庫（資料來自繁體中文�
    - 無縫技能循環必須實際確認冷卻 CD／EP 與跳技來源；雙血／三血與「隨機」波次不可誤當成同場多敵。
    - 「起結有序（紅綠燈）」需依指示起手與停珠順序，或改用無視起結有序／對應時光牌處理。
 5. 需要圖卡時呼叫 tos_render_image（kind=card|enemy|stage），會回傳 PNG 並附上圖檔本體（MCP image content；支援的 client 會直接顯示圖卡），同時附 SVG 路徑、資料版本與內容雜湊。卡片會嵌入維基角色圖。png:false 可只取 SVG；轉檔不可用或失敗時自動改附 SVG，原因記在 png_error。
-6. 需要「實際通關隊伍」時用 tos_extreme_rank（巴哈「通關隊長彙整」串＋第一樓連結的 Google 試算表投稿；背景每 5 分鐘會把新回文同步進資料庫，通常不需手動刷新）。同名挑戰任務每月各一筆，直接用 stage_id 最準（refresh 回傳的 thread.stage_id 以字串傳；用名稱查會挑彙整資料最多的月份）。回傳含 team_count、leaders／members／stats 排行與 threads（來源彙整串及 fetched_at 更新時間）。**數字口徑限制**：leaders 是各卡擔任隊長的投稿紀錄數——一般彙整按隊長排序，同一隊長可能因特殊分組（純種族／單隊長／雙隊長等，見 group_label／team_type）或不同打法被獨立收錄多筆；members 是含該卡的投稿隊伍數（隊長、隊員、戰友每隊每卡只算一次）；stats 是試算表「出場統計」分頁次數。這些都只代表「這一關的巴哈彙整投稿樣本」，只說明這張卡在這關的投稿裡出現幾次（例如適合這關），不代表全遊戲人氣、強度或持有率——不可據此說某卡「幾乎沒人用」「冷門」或「主流」；要談全遊戲常用度請用 global=true（依通關關卡數，仍僅限極限通關投稿）或 tos_checkup_popular，並說明口徑與樣本限制。要知道「誰打過／用什麼隊伍」時帶 teams=true 附隊伍明細（樓層 floor、floor_author＝該樓巴哈回文作者、隊長／成員／戰友與卡名、時光牌、隊伍類型），或 team_card=<卡片編號> 只看含該卡的隊伍。leaders／members 排行只列前 limit 名（預設 20），沒列在榜上不代表沒出場——查特定卡片是否出現在這關用 team_card=<卡片編號>（不受排行截斷影響），查該卡出現過的關卡用 card=<卡片編號>（超過 limit 會標 truncated 與 note），或調高 limit（上限 200）。team_count=0 只代表目前沒有入庫的投稿：新開關卡可能尚未同步、或該關沒有彙整串，不可只憑 0 隊斷言沒有人通關——先用 tos_forum_search 查該關「彙整」串回文，並可用 tos_extreme_refresh thread=討論串編號或網址 即時補抓（本機模式可直接用 thread 或 keyword 匯入；託管遠端服務上 thread 模式開放所有使用者、同串 5 分鐘內不重複抓，keyword 全量匯入限管理員），再查 tos_extreme_rank。refresh 會等到抓取完成才回傳；updated=false 表示有錯誤（見 summary.errors；thread.error 標示試算表抓取失敗的串）；thread.status=no_sheet／no_stage 表示該串沒有試算表或關卡尚未對位，rank 查不到，需先更新關卡資料。
-7. 背包健檢（checkup login／import）：用 tos_checkup_profile 看背包，支援 attr／race／tag／min_star／query 過濾（高星過多時請帶條件篩選，避免 6★ 核心隊員被 limit 截斷）；tos_checkup_rank 會比對進化／切換形態／造型等效卡（matched_id／match_kind="equiv"）、納入金變身後形態與隊伍技標籤進行缺卡替代候選推薦（substitutes），並檢核純色／純種族／雙隊長／指定隊員等隊伍技條件（activation_warnings）；tos_checkup_popular 查常用隊長與建議組合（免登入；count 是名次不是次數）。驗證碼只在使用者手上，勿代為登入。
+6. 需要「實際通關隊伍」時用 tos_extreme_rank（巴哈「通關隊長彙整」串＋第一樓連結的 Google 試算表投稿；背景每 5 分鐘會把新回文同步進資料庫，通常不需手動刷新）。同名挑戰任務每月各一筆，直接用 stage_id 最準（refresh 回傳的 thread.stage_id 以字串傳；用名稱查會挑彙整資料最多的月份）。回傳含 team_count、leaders／members／stats 排行與 threads（來源彙整串及 fetched_at 更新時間）。**數字口徑限制**：leaders 是各卡擔任隊長的投稿紀錄數——一般彙整按隊長排序，同一隊長可能因特殊分組（純種族／單隊長／雙隊長等，見 group_label／team_type）或不同打法被獨立收錄多筆；members 是含該卡的投稿隊伍數（隊長、隊員、戰友每隊每卡只算一次）；stats 是試算表「出場統計」分頁次數。這些都只代表「這一關的巴哈彙整投稿樣本」，只說明這張卡在這關的投稿裡出現幾次（例如適合這關），不代表全遊戲人氣、強度或持有率——不可據此說某卡「幾乎沒人用」「冷門」或「主流」；要談全遊戲常用度請用 global=true（依通關關卡數，仍僅限極限通關投稿）或 tos_checkup_popular，並說明口徑與樣本限制。要知道「誰打過／用什麼隊伍」時帶 teams=true 附隊伍明細（樓層 floor、floor_author＝該樓巴哈回文作者、隊長／成員／戰友與卡名、時光牌、隊伍類型），或 team_card=<卡片編號> 只看含該卡的隊伍。leaders／members 排行只列前 limit 名（預設 20），沒列在榜上不代表沒出場——查特定卡片是否出現在這關用 team_card=<卡片編號>（不受排行截斷影響），查該卡出現過的關卡用 card=<卡片編號>（超過 limit 會標 truncated 與 note），或調高 limit（上限 200）。team_count=0 只代表目前沒有入庫的投稿：新開關卡可能尚未同步、或該關沒有彙整串，不可只憑 0 隊斷言沒有人通關——先用 tos_forum_search 查該關「彙整」串回文，並可用 tos_extreme_refresh thread=討論串編號或網址 即時補抓（本機模式可直接用 thread 或 keyword 匯入；託管遠端服務上 thread 模式開放所有使用者、同串 5 分鐘內不重複抓，keyword 全量匯入限管理員），再查 tos_extreme_rank。refresh 會等到抓取完成才回傳；updated=false 表示有錯誤（見 summary.errors；thread.error 標示試算表抓取失敗的串）；thread.status=no_sheet／no_stage 表示該串沒有試算表或關卡尚未對位，rank 查不到，需先更新關卡資料。**回文可能比試算表新**：試算表由串主更新、通常晚於回文。threads[] 若帶 new_reply_count／new_replies（比已入庫隊伍最後樓層更新的回文摘要：樓層、作者、時間、內容），代表可能有尚未入表的投稿——被問「有沒有某卡通關紀錄／最新通關隊伍」而排行或 team_card 查無時，不可直接回答沒有：先比對 new_replies，必要時 tos_forum_get thread=<thread_id> live=true 讀最新回文（或 tos_extreme_refresh thread=<thread_id> 重抓試算表），以回文為準並標注樓層與時間。
+7. 背包健檢（checkup login／import）：用 tos_checkup_profile 看背包，支援 attr／race／tag／min_star／query 過濾（高星過多時請帶條件篩選，避免 6★ 核心隊員被 limit 截斷）；tos_checkup_rank 會比對進化／切換形態／造型等效卡（matched_id／match_kind="equiv"）、納入金變身後形態與隊伍技標籤進行缺卡替代候選推薦（substitutes，同系列候選優先 same_series），並檢核純色／純種族／雙隊長／指定隊員等隊伍技條件（activation_warnings）；tos_checkup_popular 查常用隊長與建議組合（免登入；count 是名次不是次數）。驗證碼只在使用者手上，勿代為登入。
 8. 社群知識（巴哈神魔板，本機已收錄文章）：玩家黑話用語先查 tos_terms；轉珠／組隊技巧、當前版本玩法與隊伍類型、活動攻略心得用 tos_forum_search 檢索、tos_forum_get 讀第一樓全文與已收錄回文（reply_posts，floor 為樓層）。查「某卡／某隊長能不能過某關」時先找該關的「通關隊長彙整」串（標題含「彙整」）：這類串的通關紀錄在回文裡、以卡片編號記載（如「11201/54/1 排行」），搜尋會自動把角色名展開為卡片編號（expanded_card_ids；以上展開與「先 AND 精確、無結果才 OR」只適用預設 DB 模式）；reply_posts 為空時用 tos_forum_refresh thread=<編號> 補抓（抓全部回文）。板上新文章或查無資料時，先用 tos_forum_refresh（同步、可取消，每次 0.6～0.8 秒／串，預設只抓最新幾頁）再查；站內查無結果、或使用者提到站內還沒收錄的新詞／新簡稱／新卡／新活動／剛發的文時，可帶 live=true 直接即時查巴哈站內搜尋（tos_forum_search；回傳摘要片段與總筆數，不寫入站內資料庫；live 直接把原關鍵字送巴哈，不展開卡號、不做 OR 退回（多詞由站方寬鬆比對、任一詞命中即列入），query 上限 80 字；type 改以子板名稱包含比對；標題與回文都會命中，article_type=reply 時 floor 為樓層、related=true 是同串其他命中），再用 tos_forum_get（thread=編號，live=true）即時讀該串第一樓與回文（所有使用者可用，結果快取 60 秒、自動節流；非「彙整」串預設只抓回文第一頁並標 replies_partial=true，要更多頁須帶 all_replies=true 或 max_pages>1，回文最多 30 頁）——不清楚社群說法時就即時去抓確認，不要憑猜測硬湊或擅自對應。社群內容是玩家觀點、新舊混雜：機制與數值以 tos_get_stage／tos_counters 為準，引用時標注新舊（文章時間、術語的現行／歷史分類）。
 9. 隊伍技（維基 DB 未收錄，本機 team_skills 由 tos-tools 社群資料補上）：組隊或解盾前先 tos_team_skill card=<隊長或關鍵成員> 讀原文與發動條件，或 query=<關鍵字>（檢索結果會合併同內容技能，代表卡取現行版本、其他卡列 also_on）。隊伍技常在條件成立時內建解掉多個盾——先確認哪些盾已被隊伍技解決，避免重複配卡；發動條件（隊長／戰友／成員／系列）必須逐條核對，tos_get_card 也會附帶 team_skills 與相關筆記。
 10. 自我學習：學到新知識、發現資料有誤、或使用者親自確認了某件事時，用 tos_remember 寫入（kind/key/text；使用者確認設 status=confirmed，來源會自動標日期）；回答前可用 tos_recall 召回先前的筆記，避免重複犯錯。tos_get_card 會自動附上與該卡相關的筆記。筆記是本機累積的知識，非官方資料，衝突時仍以遊戲內文字為準。
@@ -82,7 +83,7 @@ func argStr(args map[string]any, key string) string {
 	return ""
 }
 
-// argIdent 讀取識別參數（卡片／技能編號或名稱）：除字串外也接受 JSON 數字
+// argIdent 讀取識別參數（卡片／技能／關卡編號或名稱）：除字串外也接受 JSON 數字
 // （LLM 看到搜尋結果的 "id": 1234 常原樣以 number 傳入），整數轉成十進位字串；
 // 非字串／整數（含小數、bool、物件）回空字串，由呼叫端回「缺少 … 參數」。
 func argIdent(args map[string]any, key string) string {
@@ -212,10 +213,10 @@ func mcpTools(api *toolapi.API) []mcp.Tool {
 			ReadOnly:    true,
 			Description: "取得關卡完整資料：分類、體力、層數、入場限制、獎勵、逐波敵人與敵技解析，並附帶整關機制總覽（briefing：所需解盾標籤與注意事項）與場景技（scene_skills）。為攻略關卡的第一步。若波次線偵測到官方近期調整過此關（版本號不變時臨時改波次敵技／敵人配置，wiki 未必已跟上），會附 official_adjustments（偵測時間與一句話摘要）——此時以官方調整為準，並在攻略中提醒使用者。",
 			InputSchema: obj(map[string]any{
-				"stage": strProp("關卡名稱或維基頁面名（可模糊）"),
+				"stage": strProp("關卡數字編號（搜尋結果的 id）、關卡名稱或維基頁面名（可模糊）"),
 			}, "stage"),
 			Handler: func(args map[string]any) (any, error) {
-				name := argStr(args, "stage")
+				name := argIdent(args, "stage")
 				if name == "" {
 					return nil, fmt.Errorf("缺少 stage 參數")
 				}
@@ -367,6 +368,7 @@ func mcpTools(api *toolapi.API) []mcp.Tool {
 				"要知道「誰打過／用什麼隊伍」時帶 teams=true 附隊伍明細（樓層 floor、floor_author＝該樓巴哈回文作者、隊長／成員／戰友與卡名、時光牌、隊伍類型），或 team_card=<卡片編號> 只看含該卡的隊伍。" +
 				"leaders／members 排行只列前 limit 名（預設 20），沒列在榜上不代表沒出場——查某張卡是否出現在這關請用 team_card=<卡片編號>，查該卡出現過的關卡用 card=<卡片編號>（超過 limit 會標 truncated 與 note），或調高 limit（上限 200）。" +
 				"team_count=0 只代表目前沒有入庫的投稿：新開關卡可能尚未同步、或該關沒有彙整串；不可直接斷言沒有任何通關紀錄，先用 tos_forum_search 查該關「彙整」串回文，或用 tos_extreme_refresh thread=<彙整串編號或網址> 補抓後再查，並向使用者說明資料時效。" +
+				"**回文可能比試算表新**：試算表由串主更新、通常晚於巴哈回文；threads[] 若帶 new_reply_count／new_replies（比已入庫隊伍最後樓層更新的回文：樓層、作者、時間、摘要），代表可能有尚未入表的投稿——使用者問「有沒有某卡通關紀錄／最新通關隊伍」而排行或 team_card 查無時，不可直接回答沒有：先比對 new_replies，必要時 tos_forum_get thread=<thread_id> live=true 讀最新回文全文（或 tos_extreme_refresh thread=<thread_id> 重抓試算表），以回文為準並標注樓層與時間。" +
 				"同名挑戰任務會挑彙整資料最多的月份。",
 			InputSchema: obj(map[string]any{
 				"stage":     strProp("關卡名稱或編號：純數字視為編號（必須存在，查無此 ID 直接報錯）；其他字串以名稱模糊比對"),
@@ -476,6 +478,7 @@ func mcpTools(api *toolapi.API) []mcp.Tool {
 				if membersTruncated {
 					out["members_truncated"] = true
 				}
+				var notes []string
 				// 來源彙整串（含更新時間），讓回答能標注資料時效與出處。
 				// 以隊伍實際帶的 thread_id 為主：跨月／整年挑戰任務彙整串的
 				// 分頁隊伍可能存到其他月份關卡（extreme_threads.stage_id 只是
@@ -524,10 +527,36 @@ func mcpTools(api *toolapi.API) []mcp.Tool {
 					if len(src) > 0 {
 						out["threads"] = src
 					}
+					// 極限通關新鮮度：彙整串回文（forum_replies，背景每 5 分鐘從巴哈補抓）常比
+					// 試算表新（試算表由串主更新）。把「比最後入庫樓層新」的回文直接附在 threads
+					// 上並加註，避免只憑舊表回答「沒有通關紀錄」。
+					if fr, ferr := api.DB.ExtremeThreadFreshness(ids); ferr == nil {
+						var stale []string
+						for _, item := range src {
+							id, _ := item["thread_id"].(int64)
+							f, ok := fr[id]
+							if !ok || f.NewReplyCount <= 0 {
+								continue
+							}
+							item["last_team_floor"] = f.LastTeamFloor
+							item["new_reply_count"] = f.NewReplyCount
+							item["new_replies"] = f.NewReplies
+							var latest string
+							if n := len(f.NewReplies); n > 0 {
+								b := f.NewReplies[n-1]
+								latest = fmt.Sprintf("最新樓層 %d（%s，%s）「%s」", b.Floor, b.Author, b.PostedAt, b.Excerpt)
+							}
+							stale = append(stale, fmt.Sprintf("thread %d：已入庫隊伍最後樓層 %d，其後還有 %d 則回文（%s）",
+								id, f.LastTeamFloor, f.NewReplyCount, latest))
+						}
+						if len(stale) > 0 {
+							notes = append(notes, "彙整串回文比試算表新（試算表由串主更新、通常晚於回文）——"+strings.Join(stale, "；")+
+								"。這些回文可能是尚未入表的投稿：回答「有沒有某卡通關紀錄／最新隊伍」前，先把 threads[].new_replies 與使用者問題比對（必要時 tos_forum_get thread=<thread_id> live=true 讀最新回文全文），不可只憑目前排行或 team_card=0 就說沒有；引用時標注回文樓層與時間。")
+						}
+					}
 				}
 				teamCard := int64(argInt(args, "team_card", 0))
 				wantTeams, _ := args["teams"].(bool)
-				var notes []string
 				if wantTeams || teamCard > 0 {
 					details, truncated := extremeTeamDetails(api.DB, teams, teamCard, limit)
 					out["teams"] = details
@@ -539,14 +568,15 @@ func mcpTools(api *toolapi.API) []mcp.Tool {
 					case len(teams) == 0:
 						// 下方統一的 0 隊提示。
 					case len(details) == 0 && teamCard > 0:
-						notes = append(notes, fmt.Sprintf("卡片 %d 未出現在此關卡目前入庫的 %d 支投稿隊伍中（隊長／成員／戰友皆無）。可再用 tos_forum_search 核對彙整串回文，或確認資料是否為最新。", teamCard, len(teams)))
+						notes = append(notes, fmt.Sprintf("卡片 %d 未出現在此關卡目前入庫的 %d 支投稿隊伍中（隊長／成員／戰友皆無）；試算表可能落後於彙整串回文——若 threads[].new_replies 有未入表回文，先 tos_forum_get thread=<thread_id> live=true 讀最新回文確認（或 tos_extreme_refresh thread=<thread_id> 重抓試算表），再決定是否能回答「沒有」，並向使用者說明資料時效。", teamCard, len(teams)))
 					case truncated:
 						notes = append(notes, fmt.Sprintf("隊伍明細僅列前 %d 筆（符合條件的隊伍超過 %d 筆；此關共 %d 隊入庫）；%s。",
 							len(details), len(details), len(teams), extremeRaiseLimitHint(limit)))
 					}
 				}
 				if len(teams) == 0 {
-					out["note"] = "目前資料庫沒有此關卡的極限通關投稿。請勿只憑 0 隊就斷言沒有人通關：新開關卡可能尚未同步、或該關沒有彙整串；先 tos_forum_search 查此關「彙整」串回文，或用 tos_extreme_refresh thread=<彙整串編號或網址> 補抓後再查，並向使用者說明資料時效。"
+					base := "目前資料庫沒有此關卡的極限通關投稿。請勿只憑 0 隊就斷言沒有人通關：新開關卡可能尚未同步、或該關沒有彙整串；先 tos_forum_search 查此關「彙整」串回文，或用 tos_extreme_refresh thread=<彙整串編號或網址> 補抓後再查，並向使用者說明資料時效。"
+					out["note"] = strings.TrimSpace(base + " " + strings.Join(notes, " "))
 				} else {
 					// leaders／members 排行榜受 limit 限制：沒上排行榜不代表沒出場，
 					// 提醒呼叫端查特定卡要用 team_card（team_card 先篩選才套 limit）。
@@ -604,14 +634,14 @@ func mcpTools(api *toolapi.API) []mcp.Tool {
 			Name:     "tos_checkup_rank",
 			ReadOnly: true,
 			Description: "個人化極限通關排行：把玩家背包與指定關卡的彙整隊伍比對，自動納入進化鏈／造型等效卡（matched_id／match_kind=\"equiv\"），" +
-				"回傳可組出的隊長／隊伍，以及缺卡隊伍與背包中同功能標籤的替代候選（substitutes）。戰友不計入需求（可借用）。需先匯入背包。",
+				"回傳可組出的隊長／隊伍，以及缺卡隊伍與背包中同功能標籤的替代候選（substitutes；依同系列優先排序，same_series=true 表示與缺卡同系列）。戰友不計入需求（可借用）。需先匯入背包。",
 			InputSchema: obj(map[string]any{
 				"stage": strProp("關卡名稱或編號"),
 				"uid":   intProp("玩家 UID（預設登入帳號）"),
 				"top":   intProp("每位隊長保留的隊伍數（預設 2）"),
 			}, "stage"),
 			Handler: func(args map[string]any) (any, error) {
-				stageArg := strings.TrimSpace(argStr(args, "stage"))
+				stageArg := argIdent(args, "stage")
 				if stageArg == "" {
 					return nil, fmt.Errorf("缺少 stage 參數")
 				}
@@ -1154,6 +1184,7 @@ func queryCheckupRank(api *toolapi.API, stageArg string, uid int64, top int, emp
 	var metaIDs []int64
 	metaIDs = append(metaIDs, reqIDs...)
 	metaIDs = append(metaIDs, helperIDs...)
+	metaIDs = append(metaIDs, ownedIDs...)
 	for _, eqs := range equivMap {
 		metaIDs = append(metaIDs, eqs...)
 	}

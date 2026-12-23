@@ -144,7 +144,7 @@ func RunWeekly(ctx context.Context, opts Options) (Summary, error) {
 	officialVer, officialVK := officialStageVersion(opts, database)
 	if opts.SkipOfficial {
 		skipStage("official", "skip-official")
-	} else if (officialVer == "" || officialVK == "") && opts.Official.Source == "" {
+	} else if (officialVer == "" || officialVK == "") && official.ConfiguredSource(opts.Official.Source) == "" {
 		skipStage("official", "未設定官方資料版本（設 TOS_OFFICIAL_VERSION／TOS_OFFICIAL_VERSION_KEY，或先執行 tos-tool official fetch）")
 	} else {
 		runStage("official", func(ctx context.Context) (int64, error) {
@@ -906,6 +906,12 @@ func RunForumHot(ctx context.Context, opts Options) (Summary, error) {
 		stage.Rows = int64(res.NewReplies)
 		logf("forum_hot：列表 %d 串、彙整串 %d 串；刷新 %d（新收 %d）、略過 %d、新回文 %d 則、失敗 %d",
 			res.ListingRefs, res.Candidates, res.Refreshed, res.NewThreads, res.Skipped, res.NewReplies, res.Failed)
+		// 最新列表解析 0 筆（HTTP 200 維護頁／反爬挑戰頁等）不能當成成功，
+		// 否則 cron 不告警、高頻回文快掃會靜默停擺；與 RunWeekly 的 0 筆守衛一致。
+		if res.ListingRefs == 0 {
+			stage.Err = "列表解析 0 筆，版面可能已變更"
+			firstErr = fmt.Errorf("forum_hot: %s", stage.Err)
+		}
 		if res.Failed > 0 {
 			logf("forum_hot：%d 串失敗（例：%s）", res.Failed, firstError(res.Errors))
 			if res.Refreshed == 0 && res.Skipped == 0 {

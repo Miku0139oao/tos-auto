@@ -202,3 +202,125 @@ func TestStageViewBriefingAndSceneSkills(t *testing.T) {
 		t.Errorf("Stage Briefing 應包含雙血與場景技警告")
 	}
 }
+
+func TestIsPresetTeamStageName(t *testing.T) {
+	cases := []struct {
+		name string
+		want bool
+	}{
+		{"挑戰任務 Extra 2", true},
+		{"挑戰任務Extra2", true},
+		{"挑戰任務 Extra - 2", true},
+		{"挑戰任務 Extra 1", false},
+		{"挑戰任務 Extra 10", false},
+		{"挑戰任務 LV.10", false},
+		{"甦醒的過去 Extra - 2", false},
+		{"解開深淵封印 Extra", false},
+	}
+	for _, c := range cases {
+		if got := IsPresetTeamStageName(c.name); got != c.want {
+			t.Errorf("IsPresetTeamStageName(%q) = %v，want %v", c.name, got, c.want)
+		}
+	}
+}
+
+func TestStageViewPresetTeamBriefing(t *testing.T) {
+	a := testAPI(t)
+	if err := a.DB.UpsertSkills([]model.Skill{{
+		Name: "拼圖鎖定", Kind: "enemy", SrcID: "50", Family: "拼圖盾",
+		Effect: "只限指定形狀消除", Tags: []string{"puzzle-shield"},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	puzzleWave := []model.Wave{{
+		Idx: 1, Round: "1", EnemyName: "守衛", Flags: []string{"雙血"},
+		ESIDs: []string{"50"}, ESNames: []string{"拼圖鎖定"},
+	}}
+	if err := a.DB.UpsertStages([]model.Stage{
+		{Page: "2026 十二月挑戰 Extra", Name: "挑戰任務 Extra 2", Category: "Extra", Waves: puzzleWave},
+		{Page: "測試", Name: "測試 地獄級", Category: "地獄級", Waves: puzzleWave},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 預設隊伍關卡（挑戰任務 Extra）：保留機制說明，但不產生解盾標籤／時光牌建議。
+	views, err := a.Stage("挑戰任務 Extra 2", 5)
+	if err != nil || len(views) == 0 {
+		t.Fatalf("Stage 查詢失敗：%v", err)
+	}
+	br := views[0].Briefing
+	if br == nil {
+		t.Fatalf("預設隊伍關卡仍應有 Briefing")
+	}
+	if len(br.CounterTags) != 0 {
+		t.Errorf("預設隊伍關卡不應產生解盾標籤，實際 %+v", br.CounterTags)
+	}
+	if len(br.SuggestedTimeCards) != 0 {
+		t.Errorf("預設隊伍關卡不應推薦時光牌，實際 %+v", br.SuggestedTimeCards)
+	}
+	if len(br.Gimmicks) == 0 {
+		t.Errorf("預設隊伍關卡仍應列出敵技機制，實際 %+v", br.Gimmicks)
+	}
+	hasPresetNote := false
+	for _, note := range br.Annotations {
+		if strings.Contains(note, "預設隊伍") {
+			hasPresetNote = true
+		}
+	}
+	if !hasPresetNote {
+		t.Errorf("預設隊伍關卡註釋應說明隊伍固定，實際 %+v", br.Annotations)
+	}
+	for _, w := range br.Warnings {
+		if strings.Contains(w, "時光牌") || strings.Contains(w, "組隊") {
+			t.Errorf("預設隊伍關卡警告不應建議帶時光牌或組隊：%q", w)
+		}
+	}
+
+	// 非預設隊伍關卡維持原本的解盾建議。
+	views, err = a.Stage("測試 地獄級", 5)
+	if err != nil || len(views) == 0 {
+		t.Fatalf("Stage 查詢失敗：%v", err)
+	}
+	if br := views[0].Briefing; br == nil || len(br.CounterTags) == 0 {
+		t.Errorf("非預設隊伍關卡應保留解盾標籤，實際 %+v", br)
+	}
+}
+
+func TestStageBriefingGimmickIcons(t *testing.T) {
+	a := testAPI(t)
+	if err := a.DB.UpsertSkills([]model.Skill{{
+		Name: "拼圖鎖定", Kind: "enemy", SrcID: "50", Family: "拼圖盾",
+		Effect: "只限指定形狀消除", Tags: []string{"puzzle-shield"}, Icon: "SKI050.png",
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.DB.UpsertStages([]model.Stage{
+		{Page: "測試", Name: "圖示測試 地獄級", Category: "地獄級", Waves: []model.Wave{{
+			Idx: 1, Round: "1", EnemyName: "守衛", ESIDs: []string{"50"}, ESNames: []string{"拼圖鎖定"},
+		}}},
+		{Page: "2026 十二月挑戰 Extra", Name: "挑戰任務 Extra 2", Category: "Extra", Waves: []model.Wave{{
+			Idx: 1, Round: "1", EnemyName: "守衛", ESIDs: []string{"50"}, ESNames: []string{"拼圖鎖定"},
+		}}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"圖示測試 地獄級", "挑戰任務 Extra 2"} {
+		views, err := a.Stage(name, 5)
+		if err != nil || len(views) == 0 {
+			t.Fatalf("Stage(%q) 查詢失敗：%v", name, err)
+		}
+		br := views[0].Briefing
+		if br == nil || len(br.Gimmicks) == 0 {
+			t.Fatalf("%s 應有 Briefing 與 Gimmicks", name)
+		}
+		found := false
+		for _, label := range br.Gimmicks {
+			if icons := br.GimmickIcons[label]; len(icons) == 1 && icons[0] == "SKI050.png" {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("%s 的 GimmickIcons 應把波次敵技圖示對到機制標籤：gimmicks=%v icons=%v", name, br.Gimmicks, br.GimmickIcons)
+		}
+	}
+}

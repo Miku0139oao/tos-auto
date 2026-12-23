@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -98,11 +99,11 @@ func sampleNews() []db.OfficialNews {
 
 func TestOfficialNewsToolList(t *testing.T) {
 	api := seedOfficialNews(t, sampleNews())
-	// 也透過工具註冊的 Handler 呼叫一次（端到端）。
+	// 也透過工具註冊的 ContextHandler 呼叫一次（端到端）。
 	tools := officialNewsMCPTools(api)
-	raw, err := tools[0].Handler(map[string]any{})
+	raw, err := tools[0].ContextHandler(context.Background(), map[string]any{})
 	if err != nil {
-		t.Fatalf("Handler: %v", err)
+		t.Fatalf("ContextHandler: %v", err)
 	}
 	out, ok := raw.(map[string]any)
 	if !ok {
@@ -181,7 +182,7 @@ func TestOfficialNewsToolFilters(t *testing.T) {
 		{"limit 負數用預設", map[string]any{"limit": -5}, []int64{70236, 70376, 70251, 70999}, 4},
 	}
 	for _, c := range cases {
-		out, err := mcpOfficialNews(api, c.args)
+		out, err := mcpOfficialNews(context.Background(), api, c.args)
 		if err != nil {
 			t.Errorf("%s: %v", c.name, err)
 			continue
@@ -210,7 +211,7 @@ func TestOfficialNewsToolFilters(t *testing.T) {
 	}
 
 	// 查無資料：count 0、items 空、note 提示放寬條件。
-	out, err := mcpOfficialNews(api, map[string]any{"category": "不存在"})
+	out, err := mcpOfficialNews(context.Background(), api, map[string]any{"category": "不存在"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -223,7 +224,7 @@ func TestOfficialNewsToolFilters(t *testing.T) {
 	}
 
 	// 非法 since → 錯誤。
-	if _, err := mcpOfficialNews(api, map[string]any{"since": "2026/12/17"}); err == nil || !strings.Contains(err.Error(), "since") {
+	if _, err := mcpOfficialNews(context.Background(), api, map[string]any{"since": "2026/12/17"}); err == nil || !strings.Contains(err.Error(), "since") {
 		t.Errorf("非法 since err = %v", err)
 	}
 }
@@ -235,7 +236,7 @@ func TestOfficialNewsToolLimitClamp(t *testing.T) {
 		items = append(items, newsRow(int64(i), fmt.Sprintf("文章 %02d", i), pub, "公告", []string{"公告"}, "摘要", "內文", ""))
 	}
 	api := seedOfficialNews(t, items)
-	out, err := mcpOfficialNews(api, map[string]any{"limit": 100})
+	out, err := mcpOfficialNews(context.Background(), api, map[string]any{"limit": 100})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -247,7 +248,7 @@ func TestOfficialNewsToolLimitClamp(t *testing.T) {
 		t.Errorf("第一筆應為最新（35），實得 %v", first["id"])
 	}
 	// 預設 8 筆。
-	out, _ = mcpOfficialNews(api, map[string]any{})
+	out, _ = mcpOfficialNews(context.Background(), api, map[string]any{})
 	if m := out.(map[string]any); m["count"] != 8 {
 		t.Errorf("預設 limit 應為 8，實得 %v", m["count"])
 	}
@@ -256,7 +257,7 @@ func TestOfficialNewsToolLimitClamp(t *testing.T) {
 func TestOfficialNewsToolGet(t *testing.T) {
 	api := seedOfficialNews(t, sampleNews())
 
-	out, err := mcpOfficialNews(api, map[string]any{"id": 70236})
+	out, err := mcpOfficialNews(context.Background(), api, map[string]any{"id": 70236})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -277,7 +278,7 @@ func TestOfficialNewsToolGet(t *testing.T) {
 		t.Error("無作者不應出現 author")
 	}
 	// 提供 id 時忽略其他篩選。
-	out, err = mcpOfficialNews(api, map[string]any{"id": float64(70376), "category": "不存在", "query": "zzz"})
+	out, err = mcpOfficialNews(context.Background(), api, map[string]any{"id": float64(70376), "category": "不存在", "query": "zzz"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -290,14 +291,14 @@ func TestOfficialNewsToolGet(t *testing.T) {
 	}
 
 	// 純圖片公告（無文字）→ 提示以 url 查看。
-	out, _ = mcpOfficialNews(api, map[string]any{"id": 70251})
+	out, _ = mcpOfficialNews(context.Background(), api, map[string]any{"id": 70251})
 	m = out.(map[string]any)
 	if m["content_text"] != "" || m["image_count"] != 0 || !strings.Contains(m["note"].(string), "沒有文字內容") {
 		t.Errorf("get 70251 = %v", m)
 	}
 
 	// 超長全文截斷為 12000 字並提示。
-	out, _ = mcpOfficialNews(api, map[string]any{"id": 70999})
+	out, _ = mcpOfficialNews(context.Background(), api, map[string]any{"id": 70999})
 	m = out.(map[string]any)
 	ct := m["content_text"].(string)
 	if m["truncated"] != true || utf8.RuneCountInString(ct) != officialNewsMaxTextRunes {
@@ -308,7 +309,7 @@ func TestOfficialNewsToolGet(t *testing.T) {
 	}
 
 	// 找不到。
-	out, err = mcpOfficialNews(api, map[string]any{"id": 999999})
+	out, err = mcpOfficialNews(context.Background(), api, map[string]any{"id": 999999})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -321,7 +322,7 @@ func TestOfficialNewsToolGet(t *testing.T) {
 	}
 
 	// 數字字串 id 可接受。
-	out, err = mcpOfficialNews(api, map[string]any{"id": "70376"})
+	out, err = mcpOfficialNews(context.Background(), api, map[string]any{"id": "70376"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -329,7 +330,7 @@ func TestOfficialNewsToolGet(t *testing.T) {
 		t.Errorf("字串 id = %v", m)
 	}
 	// 空字串 id 視為未提供 → 列表。
-	out, err = mcpOfficialNews(api, map[string]any{"id": ""})
+	out, err = mcpOfficialNews(context.Background(), api, map[string]any{"id": ""})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -339,7 +340,7 @@ func TestOfficialNewsToolGet(t *testing.T) {
 
 	// 非法 id（負數、非數字字串、bool、小數、0）一律回錯，不得靜默落入列表模式。
 	for _, bad := range []any{-1, 0, "70236a", "abc", "1.5", true, 70236.9, "-7"} {
-		if _, err := mcpOfficialNews(api, map[string]any{"id": bad}); err == nil || !strings.Contains(err.Error(), "id 需為正整數") {
+		if _, err := mcpOfficialNews(context.Background(), api, map[string]any{"id": bad}); err == nil || !strings.Contains(err.Error(), "id 需為正整數") {
 			t.Errorf("非法 id %#v 應回錯，實得 %v", bad, err)
 		}
 	}
@@ -551,7 +552,7 @@ func TestOfficialNewsToolLiveList(t *testing.T) {
 	officialNewsLiveNow = func() time.Time { return fixed }
 
 	// live:true → 直接打官方 API，回傳比 DB 更新的文章；標記 live、附即時查詢時間、note 用即時版本。
-	raw, err := mcpOfficialNews(api, map[string]any{"live": true})
+	raw, err := mcpOfficialNews(context.Background(), api, map[string]any{"live": true})
 	if err != nil {
 		t.Fatalf("live list: %v", err)
 	}
@@ -587,7 +588,7 @@ func TestOfficialNewsToolLiveList(t *testing.T) {
 
 	// 同參數 60 秒內回快取 → 不再打官方 API，fetched_at 仍是當初查詢時間。
 	officialNewsLiveNow = func() time.Time { return fixed.Add(30 * time.Second) }
-	raw2, err := mcpOfficialNews(api, map[string]any{"live": true})
+	raw2, err := mcpOfficialNews(context.Background(), api, map[string]any{"live": true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -599,13 +600,13 @@ func TestOfficialNewsToolLiveList(t *testing.T) {
 	}
 
 	// 不同參數 → 新請求；category、query、since、limit 有傳給官方 API。
-	if _, err := mcpOfficialNews(api, map[string]any{"live": true, "category": "公告", "limit": 5}); err != nil {
+	if _, err := mcpOfficialNews(context.Background(), api, map[string]any{"live": true, "category": "公告", "limit": 5}); err != nil {
 		t.Fatal(err)
 	}
 	if f.listHits != 2 || f.lastList.Get("category") != "公告" || f.lastList.Get("number") != "5" {
 		t.Errorf("category 查詢：hits=%d params=%v", f.listHits, f.lastList)
 	}
-	if _, err := mcpOfficialNews(api, map[string]any{"live": true, "query": "合作", "since": "2026-12-01", "limit": 5}); err != nil {
+	if _, err := mcpOfficialNews(context.Background(), api, map[string]any{"live": true, "query": "合作", "since": "2026-12-01", "limit": 5}); err != nil {
 		t.Fatal(err)
 	}
 	if f.listHits != 3 || f.lastList.Get("search") != "合作" || f.lastList.Get("after") != "2026-11-30T16:00:00Z" || f.lastList.Get("number") != "20" {
@@ -614,7 +615,7 @@ func TestOfficialNewsToolLiveList(t *testing.T) {
 
 	// live:false（或字串 "false"）→ 讀 DB，不打官方 API。
 	before := f.listHits
-	out, err := mcpOfficialNews(api, map[string]any{"live": false})
+	out, err := mcpOfficialNews(context.Background(), api, map[string]any{"live": false})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -624,7 +625,7 @@ func TestOfficialNewsToolLiveList(t *testing.T) {
 	if dm := out.(map[string]any); dm["fetched_at"] != nil {
 		t.Errorf("DB 列表不應帶 fetched_at：%v", dm)
 	}
-	out, _ = mcpOfficialNews(api, map[string]any{"live": "false"})
+	out, _ = mcpOfficialNews(context.Background(), api, map[string]any{"live": "false"})
 	if f.listHits != before {
 		t.Errorf("live:false 不應打官方 API")
 	}
@@ -638,7 +639,7 @@ func TestOfficialNewsToolLiveGet(t *testing.T) {
 	fixed := time.Date(2026, 12, 17, 2, 30, 0, 0, time.UTC) // 台灣時間 10:30
 	officialNewsLiveNow = func() time.Time { return fixed }
 
-	out, err := mcpOfficialNews(api, map[string]any{"id": 80001, "live": true})
+	out, err := mcpOfficialNews(context.Background(), api, map[string]any{"id": 80001, "live": true})
 	if err != nil {
 		t.Fatalf("live get: %v", err)
 	}
@@ -654,7 +655,7 @@ func TestOfficialNewsToolLiveGet(t *testing.T) {
 	}
 
 	// 同 id 再次查詢 → 快取。
-	out, err = mcpOfficialNews(api, map[string]any{"id": float64(80001), "live": true})
+	out, err = mcpOfficialNews(context.Background(), api, map[string]any{"id": float64(80001), "live": true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -666,7 +667,7 @@ func TestOfficialNewsToolLiveGet(t *testing.T) {
 	}
 
 	// 官方查無此 id。
-	out, err = mcpOfficialNews(api, map[string]any{"id": 999999, "live": true})
+	out, err = mcpOfficialNews(context.Background(), api, map[string]any{"id": 999999, "live": true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -681,7 +682,7 @@ func TestOfficialNewsToolLiveGet(t *testing.T) {
 	}
 
 	// 站內 DB 的 id 也可 live 查（即時結果優先於 DB）。
-	out, _ = mcpOfficialNews(api, map[string]any{"id": 70236, "live": true})
+	out, _ = mcpOfficialNews(context.Background(), api, map[string]any{"id": 70236, "live": true})
 	if m := out.(map[string]any); m["found"] != false || m["live"] != true {
 		t.Errorf("DB 有但官方沒有 → 應以官方即時結果為準：%v", m)
 	}
@@ -695,23 +696,23 @@ func TestOfficialNewsToolLiveError(t *testing.T) {
 	f.failCode = http.StatusBadRequest // 不可重試的狀態碼（不拖慢測試）
 
 	// 列表失敗 → 回錯並提示可改讀 DB；錯誤不進快取。
-	if _, err := mcpOfficialNews(api, map[string]any{"live": true}); err == nil ||
+	if _, err := mcpOfficialNews(context.Background(), api, map[string]any{"live": true}); err == nil ||
 		!strings.Contains(err.Error(), "即時查詢官方網站失敗") || !strings.Contains(err.Error(), "HTTP 400") {
 		t.Errorf("live 列表錯誤 = %v", err)
 	}
-	if _, err := mcpOfficialNews(api, map[string]any{"live": true}); err == nil {
+	if _, err := mcpOfficialNews(context.Background(), api, map[string]any{"live": true}); err == nil {
 		t.Error("錯誤不應被快取")
 	}
 	if f.listHits != 2 {
 		t.Errorf("錯誤不應被快取：listHits=%d，期望 2", f.listHits)
 	}
-	if _, err := mcpOfficialNews(api, map[string]any{"id": 80001, "live": true}); err == nil ||
+	if _, err := mcpOfficialNews(context.Background(), api, map[string]any{"id": 80001, "live": true}); err == nil ||
 		!strings.Contains(err.Error(), "即時查詢官方網站失敗（#80001）") {
 		t.Errorf("live 單篇錯誤 = %v", err)
 	}
 	// DB 路徑不受影響。
 	f.failCode = 0
-	out, err := mcpOfficialNews(api, map[string]any{})
+	out, err := mcpOfficialNews(context.Background(), api, map[string]any{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -724,10 +725,10 @@ func TestOfficialNewsToolLiveThrottle(t *testing.T) {
 	f, api := setupLive(t, livePosts())
 	officialNewsLiveMinGap = 60 * time.Millisecond
 	start := time.Now()
-	if _, err := mcpOfficialNews(api, map[string]any{"live": true, "limit": 1}); err != nil {
+	if _, err := mcpOfficialNews(context.Background(), api, map[string]any{"live": true, "limit": 1}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := mcpOfficialNews(api, map[string]any{"live": true, "limit": 2}); err != nil {
+	if _, err := mcpOfficialNews(context.Background(), api, map[string]any{"live": true, "limit": 2}); err != nil {
 		t.Fatal(err)
 	}
 	if elapsed := time.Since(start); elapsed < 50*time.Millisecond {
@@ -738,11 +739,11 @@ func TestOfficialNewsToolLiveThrottle(t *testing.T) {
 	}
 	// 快取命中不觸發節流等待。
 	officialNewsLiveCacheTTL = 60 * time.Second
-	if _, err := mcpOfficialNews(api, map[string]any{"live": true, "limit": 2}); err != nil {
+	if _, err := mcpOfficialNews(context.Background(), api, map[string]any{"live": true, "limit": 2}); err != nil {
 		t.Fatal(err)
 	}
 	start = time.Now()
-	if _, err := mcpOfficialNews(api, map[string]any{"live": true, "limit": 2}); err != nil {
+	if _, err := mcpOfficialNews(context.Background(), api, map[string]any{"live": true, "limit": 2}); err != nil {
 		t.Fatal(err)
 	}
 	if elapsed := time.Since(start); elapsed >= 40*time.Millisecond {
@@ -784,7 +785,7 @@ func TestOfficialNewsToolFreshness(t *testing.T) {
 	t.Cleanup(func() { officialNewsNow = oldNow })
 
 	// 列表：附 DB 最後同步時間（台灣時間）、距今、完整對帳時間；note 也寫明。
-	out, err := mcpOfficialNews(api, map[string]any{})
+	out, err := mcpOfficialNews(context.Background(), api, map[string]any{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -802,7 +803,7 @@ func TestOfficialNewsToolFreshness(t *testing.T) {
 	}
 
 	// 單篇：同樣帶時效欄位與 note。
-	out, err = mcpOfficialNews(api, map[string]any{"id": 70236})
+	out, err = mcpOfficialNews(context.Background(), api, map[string]any{"id": 70236})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -816,13 +817,13 @@ func TestOfficialNewsToolFreshness(t *testing.T) {
 	}
 
 	// 純圖片公告的 note 也要保留時效說明。
-	out, _ = mcpOfficialNews(api, map[string]any{"id": 70251})
+	out, _ = mcpOfficialNews(context.Background(), api, map[string]any{"id": 70251})
 	if note, _ := out.(map[string]any)["note"].(string); !strings.Contains(note, "沒有文字內容") || !strings.Contains(note, "站內資料庫最後同步：2026-12-17 10:05") {
 		t.Errorf("純圖片 note = %q", note)
 	}
 
 	// 找不到：附時效欄位，note 先講同步時間再講找不到。
-	out, _ = mcpOfficialNews(api, map[string]any{"id": 999999})
+	out, _ = mcpOfficialNews(context.Background(), api, map[string]any{"id": 999999})
 	m = out.(map[string]any)
 	if m["found"] != false || m["data_synced_at"] != "2026-12-17 10:05" || m["data_synced_ago"] != "2 小時前" {
 		t.Errorf("找不到時效欄位 = %v", m)
@@ -832,7 +833,7 @@ func TestOfficialNewsToolFreshness(t *testing.T) {
 	}
 
 	// 查無資料（空清單）：附時效欄位與同步說明。
-	out, _ = mcpOfficialNews(api, map[string]any{"category": "不存在"})
+	out, _ = mcpOfficialNews(context.Background(), api, map[string]any{"category": "不存在"})
 	m = out.(map[string]any)
 	if m["count"] != 0 || m["data_synced_at"] != "2026-12-17 10:05" {
 		t.Errorf("空清單時效 = %v", m)
@@ -843,7 +844,7 @@ func TestOfficialNewsToolFreshness(t *testing.T) {
 
 	// 只有 full_at、沒有 sync_at：仍提供完整對帳時間，note 說明缺少最後同步紀錄。
 	api2 := seedOfficialNewsWithMeta(t, sampleNews(), "", "2026-12-16T16:07:36Z")
-	out, _ = mcpOfficialNews(api2, map[string]any{})
+	out, _ = mcpOfficialNews(context.Background(), api2, map[string]any{})
 	m = out.(map[string]any)
 	if _, ok := m["data_synced_at"]; ok {
 		t.Error("沒有 sync_at 時不應出現 data_synced_at")
@@ -857,7 +858,7 @@ func TestOfficialNewsToolFreshness(t *testing.T) {
 
 	// 無法解析的 sync_at：原樣呈現、不計算距今、不 panic。
 	api3 := seedOfficialNewsWithMeta(t, sampleNews(), "not-a-time", "")
-	out, _ = mcpOfficialNews(api3, map[string]any{})
+	out, _ = mcpOfficialNews(context.Background(), api3, map[string]any{})
 	m = out.(map[string]any)
 	if m["data_synced_at"] != "not-a-time" {
 		t.Errorf("無法解析的 sync_at = %v", m["data_synced_at"])
@@ -935,7 +936,7 @@ func TestOfficialNewsDBResponseSingleSnapshot(t *testing.T) {
 	}
 	for _, tc := range cases {
 		calls = 0
-		out, err := mcpOfficialNews(api, tc.args)
+		out, err := mcpOfficialNews(context.Background(), api, tc.args)
 		if err != nil {
 			t.Fatalf("%s: %v", tc.name, err)
 		}

@@ -255,6 +255,15 @@ func sortWaveLabels(labels []string) []string {
 	return out
 }
 
+// previewWaveRefs 把波次標籤（如 "3"、"4"）轉成 R 格式：「R3」、「R3、R4」。
+func previewWaveRefs(labels []string) string {
+	out := make([]string, len(labels))
+	for i, l := range labels {
+		out[i] = "R" + strings.TrimSpace(l)
+	}
+	return strings.Join(out, "、")
+}
+
 // previewSkillRef 把敵技 id 渲染成摘要用參照：有名稱用「名稱」，否則顯示 id。
 func previewSkillRef(id string, skillName func(string) string) string {
 	if skillName != nil {
@@ -299,23 +308,23 @@ func previewHeadline(oldV, newV any, changes []PreviewFieldChange, skillName fun
 		case ow != nil && nw != nil && !sameWaveSet(ow, nw):
 			moves = append(moves, move{id: id, oldW: sortWaveLabels(setKeys(ow)), newW: sortWaveLabels(setKeys(nw))})
 		case ow != nil && nw == nil:
-			parts = append(parts, fmt.Sprintf("移除%s（原第%s波）", previewSkillRef(id, skillName), strings.Join(sortWaveLabels(setKeys(ow)), "、")))
+			parts = append(parts, fmt.Sprintf("移除%s（原 %s）", previewSkillRef(id, skillName), previewWaveRefs(sortWaveLabels(setKeys(ow)))))
 		case ow == nil && nw != nil:
-			parts = append(parts, fmt.Sprintf("新增%s（第%s波）", previewSkillRef(id, skillName), strings.Join(sortWaveLabels(setKeys(nw)), "、")))
+			parts = append(parts, fmt.Sprintf("新增%s（%s）", previewSkillRef(id, skillName), previewWaveRefs(sortWaveLabels(setKeys(nw)))))
 		}
 	}
 	// 兩兩對調特判：兩個敵技各自只出現在一波、且互換波次。
 	if len(moves) == 2 && len(moves[0].oldW) == 1 && len(moves[0].newW) == 1 &&
 		len(moves[1].oldW) == 1 && len(moves[1].newW) == 1 &&
 		moves[0].oldW[0] == moves[1].newW[0] && moves[1].oldW[0] == moves[0].newW[0] {
-		parts = append(parts, fmt.Sprintf("第%s／%s波敵技對調：%s⇄%s",
-			moves[0].oldW[0], moves[0].newW[0],
+		parts = append(parts, fmt.Sprintf("%s／%s 敵技對調：%s⇄%s",
+			previewWaveRefs(moves[0].oldW), previewWaveRefs(moves[0].newW),
 			previewSkillRef(moves[0].id, skillName), previewSkillRef(moves[1].id, skillName)))
 	} else {
 		for _, m := range moves {
-			parts = append(parts, fmt.Sprintf("%s 第%s→第%s波",
+			parts = append(parts, fmt.Sprintf("%s %s→%s",
 				previewSkillRef(m.id, skillName),
-				strings.Join(m.oldW, "、"), strings.Join(m.newW, "、")))
+				previewWaveRefs(m.oldW), previewWaveRefs(m.newW)))
 		}
 	}
 

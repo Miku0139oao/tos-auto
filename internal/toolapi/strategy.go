@@ -32,6 +32,9 @@ type StageBriefing struct {
 	SuggestedTimeCards []TimeCard        `json:"suggested_time_cards,omitempty"`
 	Warnings           []string          `json:"warnings,omitempty"`
 	Annotations        []string          `json:"annotations,omitempty"`
+	// GimmickIcons 是 Gimmicks 各項機制對應的官方敵技圖示檔名（最多 2 個）：
+	// 以波次敵技的標籤對位，沒有可用圖示的機制不出現在 map。
+	GimmickIcons map[string][]string `json:"gimmick_icons,omitempty"`
 }
 
 type parsedStageRaw struct {
@@ -48,6 +51,23 @@ func parseStageRawMeta(raw string) parsedStageRaw {
 	var out parsedStageRaw
 	_ = json.Unmarshal([]byte(raw), &out)
 	return out
+}
+
+// IsPresetTeamStageName 判斷是否為預設隊伍關卡：只有月度挑戰的「挑戰任務 Extra 2」
+// 是隊伍與時光牌固定的預設隊伍關卡（不需自備隊伍）；「挑戰任務 Extra 1」仍是一般
+// 自行組隊關卡。注意維基 category「Extra」也用於其他非預設隊伍的 Extra 關卡，
+// 不能單靠 category 判斷。
+func IsPresetTeamStageName(name string) bool {
+	n := strings.ToLower(strings.Join(strings.Fields(name), ""))
+	if !strings.Contains(n, "挑戰任務") {
+		return false
+	}
+	i := strings.Index(n, "extra")
+	if i < 0 {
+		return false
+	}
+	rest := strings.TrimLeft(n[i+len("extra"):], ".．-—－:")
+	return strings.HasPrefix(rest, "2") && (len(rest) == 1 || rest[1] < '0' || rest[1] > '9')
 }
 
 // enrichStageBriefing 掃描整關波次敵技與原始註釋，建立場景技、風險提醒與所需解盾清單。
@@ -81,6 +101,7 @@ func (a *API) enrichStageBriefing(st model.Stage, sv *StageView) {
 
 	gimmickSet := map[string]bool{}
 	var gimmickSlugs []string
+	gimmickIconBySlug := map[string][]string{}
 	var hasMultiHP, hasRandom, hasStartEnd, hasSkillLock bool
 
 	for _, wv := range sv.Waves {
@@ -106,10 +127,16 @@ func (a *API) enrichStageBriefing(st model.Stage, sv *StageView) {
 			// 由已載入的技能或 tags 反查家族標籤
 			if sk.Name != "" {
 				if full, err := a.DB.GetSkill(sk.Name, "enemy"); err == nil && full != nil {
+					// 圖示取整組（raw icon、icon2…icon12 併 Icon 欄），與詳情頁一致，
+					// 只傳 full.Icon 會讓多圖示敵技的 GimmickIcons 只剩第 1 個。
+					icons := SkillIconsForDisplay(sk.Name, strings.Join(SkillIconFiles(full), ","))
 					for _, slug := range full.Tags {
 						if !gimmickSet[slug] {
 							gimmickSet[slug] = true
 							gimmickSlugs = append(gimmickSlugs, slug)
+						}
+						if len(icons) > 0 && gimmickIconBySlug[slug] == nil {
+							gimmickIconBySlug[slug] = icons
 						}
 						if slug == "start-end-shield" || strings.Contains(slug, "起結有序") {
 							hasStartEnd = true
@@ -161,9 +188,14 @@ func (a *API) enrichStageBriefing(st model.Stage, sv *StageView) {
 		}
 	}
 
+	preset := IsPresetTeamStageName(st.Name)
+	annotations := append([]string(nil), meta.Notes...)
+	if preset {
+		annotations = append([]string{"此關卡為預設隊伍關卡：隊伍與時光牌固定，無法自由組隊或更換時光牌。"}, annotations...)
+	}
 	br := &StageBriefing{
 		TotalWaves:  len(sv.Waves),
-		Annotations: meta.Notes,
+		Annotations: annotations,
 	}
 
 	if len(gimmickSlugs) > 0 {
@@ -180,10 +212,20 @@ func (a *API) enrichStageBriefing(st model.Stage, sv *StageView) {
 					label = t.Slug
 				}
 				br.Gimmicks = append(br.Gimmicks, label)
-				timeCardQueries = append(timeCardQueries, label)
+				if icons := gimmickIconBySlug[t.Slug]; len(icons) > 0 {
+					if br.GimmickIcons == nil {
+						br.GimmickIcons = map[string][]string{}
+					}
+					br.GimmickIcons[label] = append([]string(nil), icons...)
+				}
 				if label == "紅綠燈" || strings.Contains(label, "始終") {
 					hasStartEnd = true
 				}
+				// 預設隊伍關卡無法換卡或帶時光牌：不產生解盾標籤與時光牌推薦。
+				if preset {
+					continue
+				}
+				timeCardQueries = append(timeCardQueries, label)
 				for _, ctr := range t.Counters {
 					if ctr.Type != "card_tag" || counterSeen[ctr.Value] {
 						continue
@@ -233,13 +275,25 @@ func (a *API) enrichStageBriefing(st model.Stage, sv *StageView) {
 		br.Warnings = append(br.Warnings, "含雙血／三血波次：過血階段敵技會切換，留意跨血保留或重置效果")
 	}
 	if hasRandom {
-		br.Warnings = append(br.Warnings, "含隨機出現敵人波次：組隊需同時涵蓋同層各候選敵技對策")
+		if preset {
+			br.Warnings = append(br.Warnings, "含隨機出現敵人波次：留意同層候選敵人的敵技差異")
+		} else {
+			br.Warnings = append(br.Warnings, "含隨機出現敵人波次：組隊需同時涵蓋同層各候選敵技對策")
+		}
 	}
 	if hasStartEnd {
-		br.Warnings = append(br.Warnings, "含「起結有序（紅綠燈）」機制：需按指示順序起手與停珠，或帶無視起結有序／對應時光牌")
+		if preset {
+			br.Warnings = append(br.Warnings, "含「起結有序（紅綠燈）」機制：需按指示順序起手與停珠")
+		} else {
+			br.Warnings = append(br.Warnings, "含「起結有序（紅綠燈）」機制：需按指示順序起手與停珠，或帶無視起結有序／對應時光牌")
+		}
 	}
 	if hasSkillLock {
-		br.Warnings = append(br.Warnings, "含技能封鎖或重置警戒：建議確認隊伍技防封鎖、抗性龍刻或備用爆發")
+		if preset {
+			br.Warnings = append(br.Warnings, "含技能封鎖或重置警戒：留意技能被封鎖或重置的回合與應對時機")
+		} else {
+			br.Warnings = append(br.Warnings, "含技能封鎖或重置警戒：建議確認隊伍技防封鎖、抗性龍刻或備用爆發")
+		}
 	}
 
 	if len(br.Gimmicks) > 0 || len(br.CounterTags) > 0 || len(br.Warnings) > 0 || len(br.Annotations) > 0 {

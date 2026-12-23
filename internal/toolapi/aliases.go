@@ -283,11 +283,14 @@ func (a *API) findTagsExpanded(query string, limit int) ([]model.Tag, error) {
 	return out, nil
 }
 
-// enemySkillsExpanded 以展開後的查詢詞查敵技，依技能名去重、保序。
+// enemySkillsExpanded 以展開後的查詢詞查敵技，依技能名去重、保序，總數不超過 limit。
 func (a *API) enemySkillsExpanded(query, family string, limit int) ([]model.Skill, error) {
 	var out []model.Skill
 	seen := map[string]bool{}
 	for _, term := range a.expandQueryWithDB(query) {
+		if limit > 0 && len(out) >= limit {
+			break
+		}
 		part, err := a.DB.EnemySkills(term, family, limit)
 		if err != nil {
 			return nil, err
@@ -299,6 +302,9 @@ func (a *API) enemySkillsExpanded(query, family string, limit int) ([]model.Skil
 			seen[part[i].Name] = true
 			out = append(out, part[i])
 		}
+	}
+	if limit > 0 && len(out) > limit {
+		out = out[:limit]
 	}
 	return out, nil
 }

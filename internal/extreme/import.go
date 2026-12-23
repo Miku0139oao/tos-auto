@@ -184,25 +184,68 @@ func (im *Importer) Reimport(ctx context.Context, opts ImportOptions) (*ImportSu
 	if opts.MaxSheets > 0 && len(sheetOrder) > opts.MaxSheets {
 		sheetOrder = sheetOrder[:opts.MaxSheets]
 	}
+	sheetErrors := map[string]error{}
 	for _, sid := range sheetOrder {
 		if err := ctx.Err(); err != nil {
 			return summary, err
 		}
 		if err := im.importSheet(ctx, sid, sheets[sid], summary, opts); err != nil {
+			sheetErrors[sid] = err
 			summary.Errors = appendErr(summary.Errors, fmt.Sprintf("工作表 %s：%v", sid, err))
 			continue
 		}
 	}
 	// 回填每串的隊伍數（狀態維持重算後的判定）。只在全量重跑時回填，
 	// 局部重跑（--sheet／--max-sheets）的計數不含其他工作表，會蓋掉正確值。
+	// 與 importRefs 相同：只有該串所有工作表都完整處理、沒有工作表錯誤或
+	// partial 分頁時才更新（包含更新為 0 與清除殘留錯誤）；資料不完整時
+	// 保留舊 record_count 並記錄錯誤原因，避免把偏小的部分計數寫回去。
 	if opts.SheetID == "" && opts.MaxSheets == 0 {
-		for id, tc := range threadsWithCount(sheets) {
-			for i := range known {
-				if known[i].ThreadID != id || tc.recordCount == 0 {
-					continue
+		tcByID := threadsWithCount(sheets)
+		for i := range known {
+			row := &known[i]
+			tc, ok := tcByID[row.ThreadID]
+			if !ok {
+				continue
+			}
+			sids := sheetIDList(row.SheetID)
+			if len(sids) == 0 {
+				continue
+			}
+			var msgs []string
+			complete := true
+			for _, sid := range sids {
+				if serr, has := sheetErrors[sid]; has {
+					complete = false
+					msgs = append(msgs, fmt.Sprintf("試算表 %s：%v", sid, serr))
 				}
-				known[i].RecordCount = tc.recordCount
-				_ = im.DB.UpsertExtremeThread(&known[i])
+			}
+			if tc.partial {
+				complete = false
+				msg := tc.partialMsg
+				if msg == "" {
+					msg = "部分分頁抓取或解析失敗"
+				}
+				msgs = append(msgs, msg)
+			}
+			if !complete {
+				if errMsg := strings.Join(msgs, "；"); errMsg != "" && row.Error != errMsg {
+					row.Error = errMsg
+					_ = im.DB.UpsertExtremeThread(row)
+				}
+				continue
+			}
+			changed := false
+			if row.RecordCount != tc.recordCount {
+				row.RecordCount = tc.recordCount
+				changed = true
+			}
+			if row.Error != "" {
+				row.Error = ""
+				changed = true
+			}
+			if changed {
+				_ = im.DB.UpsertExtremeThread(row)
 			}
 		}
 	}

@@ -70,18 +70,24 @@ func (d *DB) TeamSkillsMatching(terms []string, limit int) ([]TeamSkill, error) 
 			continue
 		}
 		like := likeContains(t)
-		conds = append(conds, `(ts.description LIKE ? ESCAPE '\' OR ts.activate LIKE ? ESCAPE '\' OR ts.skill_tags LIKE ? ESCAPE '\' OR ts.activate_tags LIKE ? ESCAPE '\' OR ts.card_name LIKE ? ESCAPE '\')`)
-		args = append(args, like, like, like, like, like)
+		// 五個欄位串接後只做一次 LIKE（以「 | 」分隔避免跨欄誤配）：原本每詞五次
+		// LIKE 對近五千列全表掃描，解盾查詢動輒數百毫秒。
+		conds = append(conds, `(ts.description || ' | ' || ts.activate || ' | ' || ts.skill_tags || ' | ' || ts.activate_tags || ' | ' || ts.card_name) LIKE ? ESCAPE '\'`)
+		args = append(args, like)
 	}
 	if len(conds) == 0 {
 		return nil, nil
 	}
 	args = append(args, limit)
+	// 通關次數先聚合一次再 LEFT JOIN（原本的 card_id 相關子查詢每列全表掃
+	// extreme_card_stats）；排序語意不變。
 	q := `SELECT ts.` + strings.ReplaceAll(teamSkillCols, ", ", ", ts.") + `
 		FROM team_skills ts
+		LEFT JOIN (SELECT card_id, SUM(appearances) AS total FROM extreme_card_stats GROUP BY card_id) es
+		  ON es.card_id = ts.card_id
 		WHERE (` + strings.Join(conds, " OR ") + `)
 		ORDER BY ts.version_rank DESC,
-		  COALESCE((SELECT SUM(appearances) FROM extreme_card_stats WHERE card_id = ts.card_id), 0) DESC,
+		  COALESCE(es.total, 0) DESC,
 		  ts.card_id DESC, ts.seq
 		LIMIT ?`
 	rows, err := d.sql.Query(q, args...)
@@ -347,12 +353,8 @@ func (d *DB) EquivalentCardMap(ids []int64) (map[int64][]int64, error) {
 							frontier = append(frontier, nxt)
 						}
 					}
-					var mf []int64
-					_ = json.Unmarshal([]byte(n.mergeFrom), &mf)
-					for _, nxt := range mf {
-						if nxt > 0 {
-							frontier = append(frontier, nxt)
-						}
+					for _, nxt := range parseMergeFromIDs(n.mergeFrom) {
+						frontier = append(frontier, nxt)
 					}
 				}
 			}
@@ -364,7 +366,7 @@ func (d *DB) EquivalentCardMap(ids []int64) (map[int64][]int64, error) {
 		}
 	}
 
-	// 建立無向鄰接表（進化／造型）。
+	// 建立無向鄰接表（進化／變身／合體／造型）。
 	adj := map[int64][]int64{}
 	addEdge := func(a, b int64) {
 		if a <= 0 || b <= 0 || a == b {
@@ -378,6 +380,11 @@ func (d *DB) EquivalentCardMap(ids []int64) (map[int64][]int64, error) {
 		addEdge(n.id, n.evoFrom)
 		addEdge(n.id, n.evoTo)
 		addEdge(n.id, n.transformTo)
+		addEdge(n.id, n.mergeTo)
+		// 合體關係雙向連通：變異機械鯨鯊(#163) merge_to=620 與 620 的 merge_from 都算邊。
+		for _, mf := range parseMergeFromIDs(n.mergeFrom) {
+			addEdge(n.id, mf)
+		}
 		base := stripSkinSuffix(n.name)
 		if base != "" {
 			baseNames[base] = append(baseNames[base], n.id)
@@ -404,9 +411,15 @@ func (d *DB) EquivalentCardMap(ids []int64) (map[int64][]int64, error) {
 			}
 		}
 	}
-	// 選用：讀取本機 official_assets.monsterSkins（p[1]=本尊, p[18]=造型）與形態切換配對（monsters p[34]）。
-	d.enrichMonsterSkinsEdges(uniq, addEdge)
-	d.enrichSwitchPairEdges(uniq, addEdge)
+	// 選用：讀取本機 official_assets.monsterSkins（p[1]=本尊, p[18]=造型）與形態切換配對
+	// （monsters p[51]=swapMonsterId，欄位語義見 internal/official/columns.go）。
+	// 除了原始查詢卡，BFS 途中載入的卡也納入，造型／切換關聯才能沿鏈完整展開。
+	knownIDs := append([]int64(nil), uniq...)
+	for id := range loaded {
+		knownIDs = appendUniqueInt64(knownIDs, id)
+	}
+	d.enrichMonsterSkinsEdges(knownIDs, addEdge)
+	d.enrichSwitchPairEdges(knownIDs, addEdge)
 
 	// 對每個查詢 ID 做 BFS 產出等價卡清單。
 	for _, root := range uniq {
@@ -439,13 +452,20 @@ func (d *DB) enrichMonsterSkinsEdges(ids []int64, addEdge func(a, b int64)) {
 	}
 	idSet := make(map[int64]bool, len(ids))
 	for _, id := range ids {
-		idSet[id] = true
+		if id > 0 {
+			idSet[id] = true
+		}
+	}
+	if len(idSet) == 0 {
+		return
 	}
 	rows, err := d.sql.Query(`SELECT data FROM official_assets WHERE table_name = 'monsterSkins'`)
 	if err != nil {
 		return
 	}
 	defer rows.Close()
+	// 第一階段：收集本尊（base）→ 全部造型卡；同一本尊可有多張造型卡。
+	skinsByBase := map[int64][]int64{}
 	for rows.Next() {
 		var raw string
 		if rows.Scan(&raw) != nil {
@@ -457,11 +477,34 @@ func (d *DB) enrichMonsterSkinsEdges(ids []int64, addEdge func(a, b int64)) {
 		}
 		baseID, err1 := strconv.ParseInt(strings.TrimSpace(parts[1]), 10, 64)
 		skinID, err2 := strconv.ParseInt(strings.TrimSpace(parts[18]), 10, 64)
-		if err1 != nil || err2 != nil || baseID <= 0 || skinID <= 0 {
+		if err1 != nil || err2 != nil || baseID <= 0 || skinID <= 0 || baseID == skinID {
 			continue
 		}
-		if idSet[baseID] || idSet[skinID] {
-			addEdge(baseID, skinID)
+		skinsByBase[baseID] = appendUniqueInt64(skinsByBase[baseID], skinID)
+	}
+	if err := rows.Err(); err != nil {
+		return
+	}
+	// 第二階段：只要 idSet 命中本尊或任一張造型卡，就把該本尊的全部造型卡互加邊，
+	// 讓查詢單一造型卡時也能連到同本尊的其他造型卡（不再只連到本尊）。
+	for baseID, skins := range skinsByBase {
+		matched := idSet[baseID]
+		if !matched {
+			for _, sid := range skins {
+				if idSet[sid] {
+					matched = true
+					break
+				}
+			}
+		}
+		if !matched {
+			continue
+		}
+		all := append([]int64{baseID}, skins...)
+		for i := 0; i < len(all); i++ {
+			for j := i + 1; j < len(all); j++ {
+				addEdge(all[i], all[j])
+			}
 		}
 	}
 }
@@ -592,7 +635,7 @@ func (d *DB) LoadCardSynergy(c *model.Card) (*CardSynergy, error) {
 		lookupIDs = append(lookupIDs, int64(c.MergeTo))
 	}
 	var mfIDs []int64
-	_ = json.Unmarshal([]byte(c.MergeFrom), &mfIDs)
+	mfIDs = parseMergeFromIDs(c.MergeFrom)
 	lookupIDs = append(lookupIDs, mfIDs...)
 
 	// 讀取同卡等效造型 ID
@@ -721,19 +764,40 @@ func (d *DB) loadComboPartnerIDs(cardID int64) []int64 {
 		if len(parts) < 6 {
 			continue
 		}
+		// 欄位語義見 internal/official/columns.go：
+		//   1=baseMonsterId、4=typeValues（partner 卡號，多值以逗號分隔）、
+		//   5=normalSkillId（技能 ID，不可當 partner 卡號）。
 		baseID, _ := strconv.ParseInt(strings.TrimSpace(parts[1]), 10, 64)
-		partnerID, _ := strconv.ParseInt(strings.TrimSpace(parts[4]), 10, 64)
-		resID, _ := strconv.ParseInt(strings.TrimSpace(parts[5]), 10, 64)
+		if baseID <= 0 {
+			continue
+		}
+		var partners []int64
+		for _, tok := range strings.Split(parts[4], ",") {
+			pid, err := strconv.ParseInt(strings.TrimSpace(tok), 10, 64)
+			if err == nil && pid > 0 {
+				partners = appendUniqueInt64(partners, pid)
+			}
+		}
+		if len(partners) == 0 {
+			continue
+		}
 		if baseID == cardID {
-			for _, cand := range []int64{partnerID, resID} {
-				if cand > 0 && cand != cardID && !seen[cand] {
-					seen[cand] = true
-					ids = append(ids, cand)
+			for _, pid := range partners {
+				if pid != cardID && !seen[pid] {
+					seen[pid] = true
+					ids = append(ids, pid)
 				}
 			}
-		} else if partnerID == cardID && baseID > 0 && !seen[baseID] {
-			seen[baseID] = true
-			ids = append(ids, baseID)
+			continue
+		}
+		for _, pid := range partners {
+			if pid == cardID {
+				if !seen[baseID] {
+					seen[baseID] = true
+					ids = append(ids, baseID)
+				}
+				break
+			}
 		}
 	}
 	return ids
@@ -825,6 +889,42 @@ func appendUniqueStr(list []string, v string) []string {
 	return append(list, v)
 }
 
+// monsterSwapFieldIndex 是 official_assets.monsters 管線表「形態切換目標卡號」swapMonsterId
+// 的欄位索引（對應 internal/official/columns.go 的 monsters 定義）。不可改回 34：索引 34
+// 是 skip34，實測資料多為進化鏈下一階（1→2→3→4→408），會把進化邊誤當切換形態。
+const monsterSwapFieldIndex = 51
+
+// parseMergeFromIDs 解析 cards.merge_from：wiki parser 以 []string 序列化為 JSON 字串陣列
+// （例 `["163","166"]`），舊資料／人工匯入可能是數字陣列；空字串或 `[]` 回 nil。
+// 相容字串與數字元素，無法解析的元素略過，不視整體失敗為空。
+func parseMergeFromIDs(raw string) []int64 {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || raw == "[]" {
+		return nil
+	}
+	var elems []json.RawMessage
+	if err := json.Unmarshal([]byte(raw), &elems); err != nil {
+		return nil
+	}
+	out := make([]int64, 0, len(elems))
+	for _, el := range elems {
+		var id int64
+		if err := json.Unmarshal(el, &id); err == nil {
+			if id > 0 {
+				out = append(out, id)
+			}
+			continue
+		}
+		var s string
+		if err := json.Unmarshal(el, &s); err == nil {
+			if id, err := strconv.ParseInt(strings.TrimSpace(s), 10, 64); err == nil && id > 0 {
+				out = append(out, id)
+			}
+		}
+	}
+	return out
+}
+
 func nthPipeField(s string, idx int) string {
 	cur := 0
 	start := 0
@@ -868,7 +968,7 @@ func (d *DB) enrichSwitchPairEdges(ids []int64, addEdge func(a, b int64)) {
 		if rows.Scan(&rid, &raw) != nil {
 			continue
 		}
-		swapStr := strings.TrimSpace(nthPipeField(raw, 34))
+		swapStr := strings.TrimSpace(nthPipeField(raw, monsterSwapFieldIndex))
 		if swapStr == "" || swapStr == "0" {
 			continue
 		}

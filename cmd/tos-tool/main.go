@@ -3,6 +3,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/Miku0139oao/tos-auto/internal/db"
 	"github.com/Miku0139oao/tos-auto/internal/mcp"
@@ -235,7 +237,7 @@ func openAPI(path string) (*toolapi.API, error) {
 	}
 	api := toolapi.New(d)
 	api.Portrait = toolapi.WikiPortrait()
-	api.SkillIcon = toolapi.WikiSkillIcon()
+	api.SkillIcon = toolapi.OfficialSkillIcon(d)
 	return api, nil
 }
 
@@ -953,7 +955,7 @@ func cmdMCP(args []string) error {
 	defer d.Close()
 	api := toolapi.New(d)
 	api.Portrait = toolapi.WikiPortrait()
-	api.SkillIcon = toolapi.WikiSkillIcon()
+	api.SkillIcon = toolapi.OfficialSkillIcon(d)
 	server := &mcp.Server{
 		Name:         "tos-copilot",
 		Version:      version.Version,
@@ -963,5 +965,10 @@ func cmdMCP(args []string) error {
 			fmt.Fprintf(os.Stderr, format+"\n", a...)
 		},
 	}
-	return server.Serve(os.Stdin, os.Stdout)
+	serveErr := server.Serve(os.Stdin, os.Stdout)
+	// stdio client 斷線／stdin EOF 時取消並等待背景刷新子行程，之後才關閉 DB。
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	_ = refreshMCPShutdown(shutdownCtx)
+	cancel()
+	return serveErr
 }

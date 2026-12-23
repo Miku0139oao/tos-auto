@@ -430,6 +430,17 @@ func (c *GameAPIClient) SetVersion(version, versionKey string) {
 
 // Login 以裝置帳號登入，回傳 uid／session／token。
 func (c *GameAPIClient) Login(ctx context.Context) (*GameSession, error) {
+	sess, _, err := c.login(ctx)
+	return sess, err
+}
+
+// LoginData 與 Login 相同，但額外回傳登入回應的 data 原文（stageList／
+// floorList 等伺服器下發設定；供關卡行事曆資料線解析，見 stages.go）。
+func (c *GameAPIClient) LoginData(ctx context.Context) (*GameSession, json.RawMessage, error) {
+	return c.login(ctx)
+}
+
+func (c *GameAPIClient) login(ctx context.Context) (*GameSession, json.RawMessage, error) {
 	params := map[string]string{
 		"type":             "device",
 		"uniqueKey":        c.cfg.UniqueKey,
@@ -448,9 +459,9 @@ func (c *GameAPIClient) Login(ctx context.Context) (*GameSession, error) {
 		// 幾乎都是遊戲已改版、設定版本過時，直接給可操作的提示。
 		var apiErr *GameAPIError
 		if errors.As(err, &apiErr) && apiErr.Respond == 6 {
-			return nil, fmt.Errorf("%w（respond 6：伺服器找不到此版本設定——遊戲版本可能已過時，請更新 TOS_OFFICIAL_VERSION／VERSION_KEY，或用 tos-tool official version --check 比對商店最新版本）", err)
+			return nil, nil, fmt.Errorf("%w（respond 6：伺服器找不到此版本設定——遊戲版本可能已過時，請更新 TOS_OFFICIAL_VERSION／VERSION_KEY，或用 tos-tool official version --check 比對商店最新版本）", err)
 		}
-		return nil, err
+		return nil, nil, err
 	}
 	var user struct {
 		UID     json.Number `json:"uid"`
@@ -461,13 +472,13 @@ func (c *GameAPIClient) Login(ctx context.Context) (*GameSession, error) {
 		_ = json.Unmarshal(resp.User, &user)
 	}
 	if resp.Token == "" || user.Session == "" {
-		return nil, fmt.Errorf("登入回應缺少 token／session")
+		return nil, nil, fmt.Errorf("登入回應缺少 token／session")
 	}
 	uid64, uerr := user.UID.Int64()
 	if uerr != nil || uid64 <= 0 {
-		return nil, fmt.Errorf("登入回應 uid 不合法: %q", user.UID.String())
+		return nil, nil, fmt.Errorf("登入回應 uid 不合法: %q", user.UID.String())
 	}
-	return &GameSession{UID: int(uid64), Session: user.Session, Token: resp.Token, Name: user.Name}, nil
+	return &GameSession{UID: int(uid64), Session: user.Session, Token: resp.Token, Name: user.Name}, resp.Data, nil
 }
 
 // FloorPreview 是單關波次預覽（enemyInfo／waveSkillInfo 保留原文，逐欄位型別

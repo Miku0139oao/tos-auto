@@ -272,6 +272,11 @@ func (c *OfficialClient) FetchTable(ctx context.Context, key []byte, e IndexEntr
 	if err != nil {
 		return nil, fmt.Errorf("表 %s 解密失敗: %w", e.Name, err)
 	}
+	// 首字元檢查不足以排除錯誤金鑰：亂數明文約 0.8% 會以 { 或 [ 開頭。
+	// 再做完整 JSON 驗證（實際內容為 {"data":[...]}，由呼叫端 parseDataPayload 解析）。
+	if !json.Valid(plain) {
+		return nil, fmt.Errorf("表 %s 解密後明文不是合法 JSON（金鑰可能錯誤）: %w", e.Name, ErrNotJSON)
+	}
 	if e.Size > 0 && int64(len(raw)) != e.Size {
 		// size 是「下載原文 bytes」（非解密後明文）；與 checksum 不同，這裡只提示索引中繼資料異常。
 		c.logf("official：表 %s 下載大小 %d != 索引 size %d（索引中繼資料異常，內容已通過 checksum）", e.Name, len(raw), e.Size)

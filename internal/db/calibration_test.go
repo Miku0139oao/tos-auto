@@ -255,8 +255,8 @@ func TestSwitchPairEquivalentAndSynergy(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	// col[34] 為切換目標卡號
-	p11307 := "11307" + strings.Repeat("|0", 33) + "|11308|0"
+	// col[51] 為切換目標卡號（monsters swapMonsterId；col[34] 是 skip34，不可用）
+	p11307 := "11307" + strings.Repeat("|0", 50) + "|11308|0"
 	if _, err := d.sql.Exec(`INSERT INTO official_assets(table_name, idx, row_id, data) VALUES ('monsters', 0, 11307, ?)`, p11307); err != nil {
 		t.Fatal(err)
 	}

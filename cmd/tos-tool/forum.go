@@ -67,7 +67,14 @@ func cmdForumCrawl(args []string) error {
 	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
-	d, err := openAPIWrite(*dbPath)
+	// 與 cron／其他刷新共用資料庫層防重入鎖，避免兩行程同時寫入論壇資料。
+	dbFile := resolveRefreshDBPath(*dbPath)
+	releaseLock, err := acquireForumRefreshLock(dbFile)
+	if err != nil {
+		return err
+	}
+	defer releaseLock()
+	d, err := openAPIWrite(dbFile)
 	if err != nil {
 		return err
 	}
@@ -210,7 +217,14 @@ func cmdForumThread(args []string) error {
 		if !ok {
 			return fmt.Errorf("--fetch 需要討論串編號或巴哈網址（snA=…），不能用標題關鍵字")
 		}
-		d, err := openAPIWrite(*dbPath)
+		// 與 cron／其他刷新共用資料庫層防重入鎖，避免兩行程同時寫入論壇資料。
+		dbFile := resolveRefreshDBPath(*dbPath)
+		releaseLock, err := acquireForumRefreshLock(dbFile)
+		if err != nil {
+			return err
+		}
+		defer releaseLock()
+		d, err := openAPIWrite(dbFile)
 		if err != nil {
 			return err
 		}
@@ -357,7 +371,14 @@ func cmdForumBackfill(args []string) error {
 	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
-	d, err := openAPIWrite(*dbPath)
+	// 與 cron／其他刷新共用資料庫層防重入鎖，避免兩行程同時寫入論壇資料。
+	dbFile := resolveRefreshDBPath(*dbPath)
+	releaseLock, err := acquireForumRefreshLock(dbFile)
+	if err != nil {
+		return err
+	}
+	defer releaseLock()
+	d, err := openAPIWrite(dbFile)
 	if err != nil {
 		return err
 	}

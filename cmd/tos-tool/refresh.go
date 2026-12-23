@@ -50,6 +50,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -402,7 +403,16 @@ func cmdCron(args []string) error {
 		logf("cron：開始完整刷新（%s）", trigger)
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Hour)
 		defer cancel()
-		sum, err := refresh.RunWeekly(ctx, refresh.Options{DBPath: path, Logf: logf})
+		sum, err := refresh.RunWeekly(ctx, refresh.Options{
+			DBPath:       path,
+			SkipOfficial: *skipOfficial,
+			Official: official.Options{
+				Source:     *officialSource,
+				Version:    *officialVersion,
+				VersionKey: *officialVersionKey,
+			},
+			Logf: logf,
+		})
 		if err != nil {
 			// 同行程的工作已由 serialQueue 排隊，不會撞鎖；這裡只可能是外部行程。
 			if strings.Contains(err.Error(), "已在執行中") {
@@ -823,14 +833,22 @@ func lastMetaAt(dbPath string, keys ...string) (time.Time, bool) {
 }
 
 // sendDiscord 以 webhook 發送告警（best-effort：失敗只記日誌）。
+// allowed_mentions.parse=[] 停用 Discord 的提及解析：告警內容可能含使用者
+// 暱稱或投稿文字（@everyone、@here、<@id> 等），不得讓它們觸發 ping。
 func sendDiscord(webhookURL, msg string, logf func(string, ...any)) {
 	if webhookURL == "" {
 		return
 	}
+	if logf == nil {
+		logf = func(string, ...any) {}
+	}
 	if len(msg) > 1800 {
 		msg = msg[:1800] + "…"
 	}
-	payload, err := json.Marshal(map[string]string{"content": msg})
+	payload, err := json.Marshal(map[string]any{
+		"content":          msg,
+		"allowed_mentions": map[string]any{"parse": []string{}},
+	})
 	if err != nil {
 		logf("cron：組裝 Discord 訊息失敗：%v", err)
 		return
@@ -867,13 +885,29 @@ func recordCanaryMeta(dbPath, key string) {
 	_ = d.SetMeta(key, time.Now().UTC().Format(time.RFC3339))
 }
 
-// previewAlertMetaKey 記錄關卡調整告警回報到的時間游標（floor_preview_changes.detected_at）。
-const previewAlertMetaKey = "preview_alert_at"
+// previewAlertMetaKey／previewAlertIDMetaKey 記錄關卡調整告警回報到的複合游標
+// (detected_at, id)：preview_alert_at 存最後回報的 detected_at（UTC RFC3339），
+// preview_alert_id 存同時間戳最後回報的列 id。單次掃描（同一個 detected_at）可能
+// 寫入超過一頁的調整紀錄，只推進時間游標會讓同時間戳的剩餘紀錄永遠查不到。
+const (
+	previewAlertMetaKey   = "preview_alert_at"
+	previewAlertIDMetaKey = "preview_alert_id"
+)
+
+// previewChangesAfterWhere 回傳游標之後紀錄的 WHERE 子句與參數：sinceID > 0 用
+// (detected_at, id) 複合游標；舊版只存時間（sinceID == 0）沿用嚴格
+// detected_at > since，避免升級後重報已回報批次的同時間戳紀錄。
+func previewChangesAfterWhere(since string, sinceID int64) (string, []any) {
+	if sinceID > 0 {
+		return `(detected_at > ? OR (detected_at = ? AND id > ?))`, []any{since, since, sinceID}
+	}
+	return `detected_at > ?`, []any{since}
+}
 
 // reportPreviewAdjustments 把上次回報之後新偵測到的關卡調整（floor_preview_changes）
 // 以 Discord 告警回報。波次掃描在完整刷新與 preview 專項兩條路徑都會寫紀錄，
-// 統一依 meta.preview_alert_at 游標回報，避免重複或遺漏；首次部署只建立游標、
-// 不回報歷史。
+// 統一依 meta.preview_alert_at／preview_alert_id 游標回報，避免重複或遺漏；首次
+// 部署只建立游標、不回報歷史。
 func reportPreviewAdjustments(dbPath, trigger string, alert func(string), logf func(string, ...any)) {
 	if _, err := os.Stat(dbPath); err != nil {
 		return
@@ -895,32 +929,75 @@ func reportPreviewAdjustments(dbPath, trigger string, alert func(string), logf f
 		_ = d.SetMeta(previewAlertMetaKey, time.Now().UTC().Format(time.RFC3339))
 		return
 	}
-	changes, err := d.FloorPreviewChangesSince(since, 100)
+	var sinceID int64
+	if v, ok, _ := d.GetMeta(previewAlertIDMetaKey); ok {
+		if n, perr := strconv.ParseInt(strings.TrimSpace(v), 10, 64); perr == nil && n > 0 {
+			sinceID = n
+		}
+	}
+	where, args := previewChangesAfterWhere(since, sinceID)
+	var total int
+	if err := d.SQL().QueryRow(`SELECT COUNT(*) FROM floor_preview_changes WHERE `+where, args...).Scan(&total); err != nil {
+		logf("cron：讀取關卡調整紀錄失敗：%v", err)
+		return
+	}
+	if total == 0 {
+		return
+	}
+	const maxLines = 8
+	rows, err := d.SQL().Query(`SELECT floor_id, stage_title, headline FROM floor_preview_changes WHERE `+where+
+		` ORDER BY detected_at, id LIMIT ?`, append(append([]any{}, args...), maxLines)...)
 	if err != nil {
 		logf("cron：讀取關卡調整紀錄失敗：%v", err)
 		return
 	}
-	if len(changes) == 0 {
+	type previewAdjustment struct {
+		floorID    int
+		stageTitle string
+		headline   string
+	}
+	var shown []previewAdjustment
+	for rows.Next() {
+		var a previewAdjustment
+		if err := rows.Scan(&a.floorID, &a.stageTitle, &a.headline); err != nil {
+			rows.Close()
+			logf("cron：讀取關卡調整紀錄失敗：%v", err)
+			return
+		}
+		shown = append(shown, a)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		logf("cron：讀取關卡調整紀錄失敗：%v", err)
 		return
 	}
-	const maxLines = 8
-	lines := []string{fmt.Sprintf("神魔關卡調整偵測（%s）：%d 關內容變更", trigger, len(changes))}
-	for i, ch := range changes {
-		if i >= maxLines {
-			lines = append(lines, fmt.Sprintf("…另有 %d 關（tos-tool official adjustments 查詢）", len(changes)-maxLines))
-			break
-		}
-		if ch.StageTitle != "" {
-			lines = append(lines, fmt.Sprintf("floor %d（%s）：%s", ch.FloorID, ch.StageTitle, ch.Headline))
+	rows.Close()
+	var latestAt string
+	var latestID int64
+	if err := d.SQL().QueryRow(`SELECT detected_at, id FROM floor_preview_changes WHERE `+where+
+		` ORDER BY detected_at DESC, id DESC LIMIT 1`, args...).Scan(&latestAt, &latestID); err != nil {
+		logf("cron：讀取關卡調整最新紀錄失敗：%v", err)
+		return
+	}
+	lines := []string{fmt.Sprintf("神魔關卡調整偵測（%s）：%d 關內容變更", trigger, total)}
+	for _, a := range shown {
+		if a.stageTitle != "" {
+			lines = append(lines, fmt.Sprintf("floor %d（%s）：%s", a.floorID, a.stageTitle, a.headline))
 		} else {
-			lines = append(lines, fmt.Sprintf("floor %d：%s", ch.FloorID, ch.Headline))
+			lines = append(lines, fmt.Sprintf("floor %d：%s", a.floorID, a.headline))
 		}
+	}
+	if total > maxLines {
+		lines = append(lines, fmt.Sprintf("…另有 %d 關（tos-tool official adjustments 查詢）", total-maxLines))
 	}
 	alert(strings.Join(lines, "\n"))
-	// 游標推進到本批最新一筆；同一次掃描的紀錄共用 detected_at，不會漏報尾端。
-	latest := changes[len(changes)-1].DetectedAt
-	if err := d.SetMeta(previewAlertMetaKey, latest); err != nil {
+	// 游標推進到本批最新一筆的 (detected_at, id)；同一次掃描的紀錄共用 detected_at，
+	// 複合游標確保超過一頁的同時間戳紀錄不會被嚴格 > 排掉。
+	if err := d.SetMeta(previewAlertMetaKey, latestAt); err != nil {
 		logf("cron：更新 %s 失敗：%v", previewAlertMetaKey, err)
 	}
-	logf("cron：關卡調整告警已回報（%d 關）", len(changes))
+	if err := d.SetMeta(previewAlertIDMetaKey, strconv.FormatInt(latestID, 10)); err != nil {
+		logf("cron：更新 %s 失敗：%v", previewAlertIDMetaKey, err)
+	}
+	logf("cron：關卡調整告警已回報（%d 關）", total)
 }

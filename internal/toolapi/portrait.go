@@ -136,11 +136,11 @@ func (a *API) portraitDataURI(ctx context.Context, cardID int, outDir string, fo
 					_ = os.Remove(failPath)
 				}
 				data, ok = b, true
-			}
-		} else if err == nil && len(b) > 0 {
-			// 抓到了但不是可安全嵌入的圖片（例如 WebP）：同樣視為失敗。
-			if err := os.MkdirAll(filepath.Dir(failPath), 0o755); err == nil {
-				_ = os.WriteFile(failPath, []byte(time.Now().UTC().Format(time.RFC3339)), 0o644)
+			} else if ctx.Err() == nil {
+				// 抓到了但不是可安全嵌入的圖片（例如 WebP）：同樣視為失敗並寫入負向快取。
+				if err := os.MkdirAll(filepath.Dir(failPath), 0o755); err == nil {
+					_ = os.WriteFile(failPath, []byte(time.Now().UTC().Format(time.RFC3339)), 0o644)
+				}
 			}
 		} else if ctx.Err() == nil {
 			// 真正失敗（非取消、無資料）才記錄負向快取。

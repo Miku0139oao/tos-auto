@@ -260,6 +260,14 @@ func (c *Client) FetchThread(ctx context.Context, id int64, opts ThreadOptions) 
 			if errors.Is(err, ErrThrottled) {
 				return nil, err // 限流要中止整批，不要換下一串繼續打
 			}
+			// context 取消／逾時不是「頁面內容異常」：回傳錯誤，避免把殘缺結果
+			// 當成功（例如被 live 快取保存或寫入 DB）。
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return nil, ctxErr
+			}
+			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+				return nil, err
+			}
 			th.Complete = false
 			break
 		}

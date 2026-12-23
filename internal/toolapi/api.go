@@ -33,7 +33,7 @@ type API struct {
 type Limits struct {
 	MaxNotes     int64 // 私人筆記則數上限
 	MaxNoteChars int   // 單則筆記字元上限（rune）
-	MaxNoteBytes int64 // 私人筆記總位元組上限（LENGTH(text) 合計）
+	MaxNoteBytes int64 // 私人筆記總位元組上限（UTF-8 位元組合計）
 }
 
 // DefaultLimits 是 serve 模式的預設配額（design-spec §8）。
@@ -59,15 +59,16 @@ func New(d *db.DB) *API { return &API{DB: d} }
 
 // SkillBrief 是技能摘要視圖（輸出精簡，適合 LLM 閱讀）。
 type SkillBrief struct {
-	Name   string `json:"name"`
-	Kind   string `json:"kind,omitempty"`
-	Family string `json:"family,omitempty"`
-	Effect string `json:"effect,omitempty"`
-	Icon   string `json:"icon,omitempty"`
-	MaxCD  int    `json:"max_cd,omitempty"`
-	MinCD  int    `json:"min_cd,omitempty"`
-	MaxEP  int    `json:"max_ep,omitempty"`
-	MinEP  int    `json:"min_ep,omitempty"`
+	Name   string   `json:"name"`
+	Kind   string   `json:"kind,omitempty"`
+	Family string   `json:"family,omitempty"`
+	Effect string   `json:"effect,omitempty"`
+	Icon   string   `json:"icon,omitempty"`
+	Icons  []string `json:"icons,omitempty"` // 整組官方敵技圖示（raw icon、icon2… 併 Icon 欄）
+	MaxCD  int      `json:"max_cd,omitempty"`
+	MinCD  int      `json:"min_cd,omitempty"`
+	MaxEP  int      `json:"max_ep,omitempty"`
+	MinEP  int      `json:"min_ep,omitempty"`
 }
 
 // BriefFromSkill 由完整技能產生摘要。
@@ -81,6 +82,7 @@ func BriefFromSkill(s *model.Skill) *SkillBrief {
 		Family: s.Family,
 		Effect: strings.TrimSpace(s.Effect),
 		Icon:   strings.TrimSpace(s.Icon),
+		Icons:  SkillIconFiles(s),
 		MaxCD:  s.MaxCD,
 		MinCD:  s.MinCD,
 		MaxEP:  s.MaxEP,
@@ -359,7 +361,7 @@ type WaveView struct {
 type AdjustmentView struct {
 	FloorID    int    `json:"floor_id"`
 	DetectedAt string `json:"detected_at"` // UTC RFC3339
-	Headline   string `json:"headline"`    // 一句話摘要（例如「第3／4波敵技對調：…」）
+	Headline   string `json:"headline"`    // 一句話摘要（例如「R3／R4 敵技對調：…」）
 }
 
 // StageView 是關卡詳情視圖。
@@ -381,7 +383,7 @@ func (a *API) Stage(ident string, limit int) ([]StageView, error) {
 		return nil, err
 	}
 	if len(stages) == 0 {
-		return nil, fmt.Errorf("找不到關卡 %q", ident)
+		return nil, fmt.Errorf("找不到關卡 %q：可傳關卡數字編號（搜尋結果的 stage id）、完整關卡名或維基頁面名；名稱不確定時先用 tos_search kind=stage 查", ident)
 	}
 	// 收集所有敵技名稱，一次查詢
 	var allNames []string
@@ -503,8 +505,10 @@ type CounterView struct {
 // Counters 查詢敵技的破解手段：先對標籤定義，精準家族未命中時才以敵技反推，
 // 並同時結合隊伍技與時光牌對策。
 func (a *API) Counters(query string, limit int) (*CounterView, error) {
-	if limit <= 0 || limit > 50 {
+	if limit <= 0 {
 		limit = 10
+	} else if limit > 50 {
+		limit = 50
 	}
 	expanded := a.expandQueryWithDB(query)
 	cv := &CounterView{Query: query}

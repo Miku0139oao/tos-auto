@@ -37,7 +37,7 @@ func TestDiffFloorPreviewWaveSkillSwap(t *testing.T) {
 	newRaw := []byte(`{"enemyInfo":[],"waveSkillInfo":[{"waveStart":"3","skillId":"10245"},{"waveStart":"4","skillId":"10198"}]}`)
 	names := map[string]string{"10198": "亡命爆擊", "10245": "無視減傷"}
 	diff := DiffFloorPreview(oldRaw, newRaw, func(id string) string { return names[id] })
-	if !strings.Contains(diff.Headline, "第3／4波敵技對調") {
+	if !strings.Contains(diff.Headline, "R3／R4 敵技對調") {
 		t.Fatalf("headline 沒有對調描述：%q", diff.Headline)
 	}
 	if !strings.Contains(diff.Headline, "亡命爆擊") || !strings.Contains(diff.Headline, "無視減傷") {
@@ -86,7 +86,7 @@ func TestDiffFloorPreviewSkillRemovedWithoutNames(t *testing.T) {
 	oldRaw := []byte(`{"enemyInfo":[],"waveSkillInfo":[{"waveStart":"2","skillId":"999"}]}`)
 	newRaw := []byte(`{"enemyInfo":[],"waveSkillInfo":[]}`)
 	diff := DiffFloorPreview(oldRaw, newRaw, nil)
-	if !strings.Contains(diff.Headline, "移除敵技 999") || !strings.Contains(diff.Headline, "原第2波") {
+	if !strings.Contains(diff.Headline, "移除敵技 999") || !strings.Contains(diff.Headline, "原 R2") {
 		t.Fatalf("headline 缺少移除描述：%q", diff.Headline)
 	}
 }

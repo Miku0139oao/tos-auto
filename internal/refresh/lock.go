@@ -1,11 +1,13 @@
-// 每週更新的防重入鎖：以鎖檔（O_CREATE|O_EXCL 建立）避免 cron 與手動執行
-// 同時寫庫。過期鎖（行程崩潰遺留）會在超過 6 小時、或同機行程已不存在時
-// 自動回收；回收採 rename 認領，避免兩個行程同時判定過期而誤刪新鎖。
+// 每週更新的防重入鎖：以 OS 層檔案鎖（Unix flock／Windows LockFileEx）持有鎖檔，
+// 行程結束或崩潰時由核心自動釋放；不再以「Stat 判定過期 → rename 認領 → 刪除」
+// 回收殘留鎖，避免兩個行程同時回收而把對方剛建立的新鎖改名刪掉的 TOCTOU。
+// 鎖檔路徑與內容格式（pid/token/started）維持相容，並在成功取得鎖後寫回本次持有人。
 package refresh
 
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"strconv"
@@ -14,32 +16,36 @@ import (
 )
 
 // lockStaleAfter 是鎖檔的過期時間；每週更新的單次執行時間遠低於此值。
+// 目前鎖以 OS 層級持有（行程死亡自動釋放），保留此常數供舊鎖檔相容判斷與測試。
 const lockStaleAfter = 6 * time.Hour
 
-// AcquireLock 建立 refresh 防重入鎖檔；成功回傳釋放函式（僅在鎖仍屬於自己時刪除）。
+// AcquireLock 建立 refresh 防重入鎖；成功回傳釋放函式（僅在鎖仍屬於自己時刪除）。
 // 供 RunWeekly／RunOfficial 與 `tos-tool official fetch --import` 共用同一把鎖。
 func AcquireLock(path string) (func(), error) {
-	token := newLockToken()
 	for attempt := 0; attempt < 3; attempt++ {
-		f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+		preInfo, preErr := os.Stat(path)
+		lf, err := acquireLockFile(path)
 		if err == nil {
-			fmt.Fprintf(f, "pid=%d token=%s started=%s\n",
-				os.Getpid(), token, time.Now().UTC().Format(time.RFC3339))
-			f.Close()
-			return func() { releaseLock(path, token) }, nil
+			// 舊版本行程以 O_EXCL 鎖檔持有（不帶 OS 鎖）時，OS 鎖會意外成功；
+			// 維持相容：鎖檔在取得前已存在、仍是同一檔案且非過期，就視為使用中。
+			if preErr == nil {
+				if fi, ferr := lf.f.Stat(); ferr == nil && os.SameFile(preInfo, fi) && !lockStale(path) {
+					lf.unlock()
+					return nil, fmt.Errorf("refresh 已在執行中（鎖檔：%s）", path)
+				}
+			}
+			token := newLockToken()
+			lf.writeInfo(fmt.Sprintf("pid=%d token=%s started=%s\n",
+				os.Getpid(), token, time.Now().UTC().Format(time.RFC3339)))
+			return func() { lf.release() }, nil
 		}
-		if !os.IsExist(err) {
-			return nil, fmt.Errorf("建立鎖檔 %s: %w", path, err)
-		}
-		if !lockStale(path) {
+		if errors.Is(err, errLockBusy) {
 			return nil, fmt.Errorf("refresh 已在執行中（鎖檔：%s）", path)
 		}
-		// rename 認領後刪除：兩個行程同時判定過期時只有一個 rename 會成功，
-		// 另一方不會誤刪對方剛建立的新鎖。
-		claim := fmt.Sprintf("%s.stale.%d.%s", path, os.Getpid(), token)
-		if err := os.Rename(path, claim); err == nil {
-			_ = os.Remove(claim)
+		if errors.Is(err, errLockRetry) {
+			continue // 鎖檔在開啟與鎖定之間被替換，立即重試
 		}
+		return nil, fmt.Errorf("建立鎖檔 %s: %w", path, err)
 	}
 	return nil, fmt.Errorf("refresh 鎖檔競爭失敗（%s）", path)
 }
@@ -52,12 +58,13 @@ func releaseLock(path, token string) {
 	}
 }
 
-// lockStale 判斷既有鎖是否可回收：鎖檔已不存在（剛被移除）、
-// 超過 lockStaleAfter、或同機行程已不存在（pid 存活檢查）。
+// lockStale 判斷既有鎖檔是否已不屬於活動行程（超過 lockStaleAfter 或同機 pid 已不存在）。
+// 檔案不存在（剛被釋放）或讀取錯誤時回傳 false，不再把任何 stat 錯誤都當成可回收，
+// 避免在舊鎖移除與新鎖建立的空窗誤判而偷走新鎖。
 func lockStale(path string) bool {
 	info, err := os.Stat(path)
 	if err != nil {
-		return true
+		return false
 	}
 	if time.Since(info.ModTime()) > lockStaleAfter {
 		return true

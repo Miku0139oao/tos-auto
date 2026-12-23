@@ -214,7 +214,9 @@ func SearchDragonware(terms []string, limit int) []DragonwareEntry {
 			case strings.Contains(nName, nt):
 				score += 40
 			}
-			if n, err := strconv.Atoi(nt); err == nil {
+			// 社群常以「#7157」指稱 FeverID：數值解析前先去除半形／全形井號。
+			numTok := strings.TrimPrefix(strings.TrimPrefix(nt, "#"), "＃")
+			if n, err := strconv.Atoi(numTok); err == nil {
 				if idx, ok := dragonwareByID[int64(n)]; ok && idx == i {
 					score += 90
 				}

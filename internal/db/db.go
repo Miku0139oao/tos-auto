@@ -363,14 +363,17 @@ func (d *DB) Path() string { return d.path }
 // SQL 暴露底層連線（供少數需要自訂 SQL 的呼叫端使用）。
 func (d *DB) SQL() *sql.DB { return d.sql }
 
-// Tx 在單一交易中執行 fn；fn 回傳錯誤即回滾。
+// Tx 在單一交易中執行 fn；fn 回傳錯誤或 panic 時皆保證交易釋放。
+// 必須先 defer Rollback：MaxOpenConns(1) 下若 fn panic 而只靠錯誤路徑回滾，
+// 唯一連線會永遠被未結束的交易佔住，之後所有 DB 查詢全部卡死（Commit 後
+// Rollback 只回 ErrTxDone，可忽略）。
 func (d *DB) Tx(fn func(tx *sql.Tx) error) error {
 	tx, err := d.sql.Begin()
 	if err != nil {
 		return err
 	}
+	defer func() { _ = tx.Rollback() }()
 	if err := fn(tx); err != nil {
-		tx.Rollback()
 		return err
 	}
 	return tx.Commit()

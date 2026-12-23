@@ -32,6 +32,8 @@ type CardRef struct {
 type SubstituteCandidate struct {
 	CardID      int64    `json:"card_id"`
 	Name        string   `json:"name,omitempty"`
+	Series      string   `json:"series,omitempty"`
+	SameSeries  bool     `json:"same_series,omitempty"`  // 與缺卡同系列（維持純系列隊伍優先）
 	MatchedTags []string `json:"matched_tags,omitempty"` // 與需求卡重疊的戰術標籤
 	Score       int      `json:"score"`                  // 重疊標籤數
 	Level       int      `json:"level,omitempty"`
@@ -162,6 +164,25 @@ func teamCoverageWithOptions(t db.ExtremeTeam, owned map[int64]db.CheckupCard, o
 		RecordType: t.RecordType, Note: t.Note,
 	}
 	resolvedID := make(map[int64]int64, len(ids))
+	// 先做兩階段比對：直接持有優先保留，等效卡不得重複消耗同一張實際持有的卡，
+	// 再把實際消耗的卡號加入 teamSet，供替代候選排除（避免同一張卡同時當隊長與隊員）。
+	used := make(map[int64]bool, len(ids))
+	for _, id := range ids {
+		if _, ok := owned[id]; ok {
+			used[id] = true
+		}
+	}
+	matchedEquiv := make(map[int64]int64, len(ids))
+	for _, id := range ids {
+		if _, ok := owned[id]; ok {
+			continue
+		}
+		if eqID, _, ok := matchEquivalentExcluding(id, owned, opts.EquivIDs, used); ok {
+			used[eqID] = true
+			matchedEquiv[id] = eqID
+			teamSet[eqID] = true
+		}
+	}
 	for _, id := range ids {
 		ref := CardRef{CardID: id, Name: opts.CardNames[id]}
 		if c, ok := owned[id]; ok {
@@ -173,7 +194,8 @@ func teamCoverageWithOptions(t db.ExtremeTeam, owned map[int64]db.CheckupCard, o
 			if c.LevelMax {
 				cov.LevelMaxCount++
 			}
-		} else if eqID, c, ok := matchEquivalent(id, owned, opts.EquivIDs); ok {
+		} else if eqID, ok := matchedEquiv[id]; ok {
+			c := owned[eqID]
 			// 進化／造型等等效卡：需求編號仍是投稿原編號，僅標記實際匹配的卡。
 			ref.Owned = true
 			ref.MatchedID = eqID
@@ -245,8 +267,13 @@ func collectActivationWarnings(t db.ExtremeTeam, resolved map[int64]int64, opts 
 
 // matchEquivalent 依偏好順序尋找玩家持有中的第一張等效卡。
 func matchEquivalent(id int64, owned map[int64]db.CheckupCard, equiv map[int64][]int64) (int64, db.CheckupCard, bool) {
+	return matchEquivalentExcluding(id, owned, equiv, nil)
+}
+
+// matchEquivalentExcluding 同 matchEquivalent，但跳過已在 used 中被其他需求消耗的卡號。
+func matchEquivalentExcluding(id int64, owned map[int64]db.CheckupCard, equiv map[int64][]int64, used map[int64]bool) (int64, db.CheckupCard, bool) {
 	for _, eqID := range equiv[id] {
-		if eqID <= 0 || eqID >= sentinelCardID {
+		if eqID <= 0 || eqID >= sentinelCardID || used[eqID] {
 			continue
 		}
 		if c, ok := owned[eqID]; ok {
@@ -257,12 +284,14 @@ func matchEquivalent(id int64, owned map[int64]db.CheckupCard, equiv map[int64][
 }
 
 // rankSubstitutes 依戰術標籤重疊度為缺卡挑選持有中的替代候選。
-// 排序：重疊數 DESC → 滿等 DESC → 星數 DESC → 卡片編號 DESC。
+// 排序：與缺卡同系列優先（維持純系列隊伍，除非必不得已才外借）→ 重疊數 DESC →
+// 滿等 DESC → 星數 DESC → 卡片編號 DESC。
 func rankSubstitutes(id int64, owned map[int64]db.CheckupCard, teamSet map[int64]bool, opts RankOptions, max int) []SubstituteCandidate {
 	want := opts.MissingCardTags[id]
 	if len(want) == 0 || max <= 0 {
 		return nil
 	}
+	wantSeries := opts.CardMeta[id].Series
 	var out []SubstituteCandidate
 	for cid, card := range owned {
 		if cid <= 0 || cid >= sentinelCardID || teamSet[cid] {
@@ -272,13 +301,19 @@ func rankSubstitutes(id int64, owned map[int64]db.CheckupCard, teamSet map[int64
 		if len(matched) == 0 {
 			continue
 		}
+		series := opts.CardMeta[cid].Series
 		out = append(out, SubstituteCandidate{
-			CardID: cid, Name: opts.CardNames[cid], MatchedTags: matched,
-			Score: len(matched), Level: card.Level, SkillLevel: card.SkillLevel, LevelMax: card.LevelMax,
+			CardID: cid, Name: opts.CardNames[cid], Series: series,
+			SameSeries:  wantSeries != "" && series == wantSeries,
+			MatchedTags: matched,
+			Score:       len(matched), Level: card.Level, SkillLevel: card.SkillLevel, LevelMax: card.LevelMax,
 		})
 	}
 	sort.SliceStable(out, func(i, j int) bool {
 		a, b := out[i], out[j]
+		if a.SameSeries != b.SameSeries {
+			return a.SameSeries
+		}
 		if a.Score != b.Score {
 			return a.Score > b.Score
 		}

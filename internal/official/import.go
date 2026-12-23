@@ -242,13 +242,14 @@ func Import(ctx context.Context, database *db.DB, res *FetchResult, logf func(st
 		lastErr = requiredErr.Error()
 	}
 
-	// 版本與來源設定。
+	// 只有完整匯入（必要表無誤、沒有任何表失敗、且非 --tables 除錯子集）才
+	// 更新 version／version_key／index_sha256／asset_key_fp／imported_at。
+	// partial／failed／子集時保留舊版本與舊 index_sha256，下一輪 Fetch 才會重新
+	// 比對並只補抓失敗的表（否則 Unchanged 快路徑會讓失敗的表永遠不再重試；
+	// 子集匯入也不得把完整索引指紋改成新值）。
+	complete := requiredErr == nil && stats.TablesFailed == 0 && !res.Subset
 	configs := [][2]string{
-		{"version", res.Version},
-		{"version_key", res.VersionKey},
 		{"source_url", res.IndexURL},
-		{"index_sha256", res.IndexSHA256},
-		{"asset_key_fp", res.AssetKeyFP},
 		{"fetched_at", now},
 		{"import_status", status},
 		{"last_error", lastErr},
@@ -256,10 +257,19 @@ func Import(ctx context.Context, database *db.DB, res *FetchResult, logf func(st
 	if res.IndexTables > 0 {
 		configs = append(configs, [2]string{"index_tables", strconv.Itoa(res.IndexTables)})
 	}
-	if requiredErr == nil {
-		configs = append(configs, [2]string{"imported_at", now}, [2]string{"last_error_at", ""})
-	} else {
+	if complete {
+		configs = append(configs,
+			[2]string{"version", res.Version},
+			[2]string{"version_key", res.VersionKey},
+			[2]string{"index_sha256", res.IndexSHA256},
+			[2]string{"asset_key_fp", res.AssetKeyFP},
+			[2]string{"imported_at", now},
+			[2]string{"last_error_at", ""},
+		)
+	} else if requiredErr != nil {
 		configs = append(configs, [2]string{"last_error_at", now})
+	} else {
+		configs = append(configs, [2]string{"last_error_at", ""})
 	}
 	for _, kv := range configs {
 		if kv[1] == "" && kv[0] != "last_error" && kv[0] != "last_error_at" {
@@ -275,7 +285,7 @@ func Import(ctx context.Context, database *db.DB, res *FetchResult, logf func(st
 	if requiredErr != nil {
 		return stats, requiredErr
 	}
-	if res.Version != "" {
+	if complete && res.Version != "" {
 		_ = database.SetMeta("official_version", res.Version)
 		_ = database.SetMeta("official_imported_at", now)
 	}

@@ -95,26 +95,37 @@ func (d *DB) SaveAgentNoteFor(userID int64, n AgentNote) (int, error) {
 		}
 		return n.ID, nil
 	}
+	// agent_notes 沒有 (user_id, kind, key, text) 唯一索引，SELECT + INSERT 必須包在同一
+	// 交易（d.Tx）內：MaxOpenConns(1) 下交易期間獨佔連線，並行重複儲存才不會各自查無
+	// 而插入重複列（違反 (kind, key, text) 去重契約）。
 	var id int
-	err = d.sql.QueryRow(`SELECT id FROM agent_notes WHERE user_id = ? AND kind = ? AND key = ? AND text = ?`,
-		userID, n.Kind, n.Key, n.Text).Scan(&id)
-	if err == nil {
-		if _, err := d.sql.Exec(`UPDATE agent_notes SET source = ?, status = ?, ref = ?, updated_at = ? WHERE id = ?`,
-			n.Source, n.Status, n.Ref, now, id); err != nil {
-			return 0, err
+	err = d.Tx(func(tx *sql.Tx) error {
+		qerr := tx.QueryRow(`SELECT id FROM agent_notes WHERE user_id = ? AND kind = ? AND key = ? AND text = ?`,
+			userID, n.Kind, n.Key, n.Text).Scan(&id)
+		if qerr == nil {
+			_, err := tx.Exec(`UPDATE agent_notes SET source = ?, status = ?, ref = ?, updated_at = ? WHERE id = ?`,
+				n.Source, n.Status, n.Ref, now, id)
+			return err
 		}
-		return id, nil
-	}
-	if err != sql.ErrNoRows {
-		return 0, err
-	}
-	res, err := d.sql.Exec(`INSERT INTO agent_notes (user_id, kind, key, text, source, status, ref, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, userID, n.Kind, n.Key, n.Text, n.Source, n.Status, n.Ref, now, now)
+		if qerr != sql.ErrNoRows {
+			return qerr
+		}
+		res, err := tx.Exec(`INSERT INTO agent_notes (user_id, kind, key, text, source, status, ref, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, userID, n.Kind, n.Key, n.Text, n.Source, n.Status, n.Ref, now, now)
+		if err != nil {
+			return err
+		}
+		lastID, err := res.LastInsertId()
+		if err != nil {
+			return err
+		}
+		id = int(lastID)
+		return nil
+	})
 	if err != nil {
 		return 0, err
 	}
-	lastID, err := res.LastInsertId()
-	return int(lastID), err
+	return id, nil
 }
 
 // SearchAgentNotes 檢索共享層筆記（本機模式）。詳見 SearchAgentNotesFor。
@@ -351,7 +362,7 @@ func (d *DB) DemoteNote(noteID int) error {
 
 // NoteUsageFor 回傳某使用者私人筆記的數量與總位元組（配額檢查用）。
 func (d *DB) NoteUsageFor(userID int64) (count, bytes int64, err error) {
-	err = d.sql.QueryRow(`SELECT COUNT(*), COALESCE(SUM(LENGTH(text)), 0) FROM agent_notes WHERE user_id = ?`, userID).
+	err = d.sql.QueryRow(`SELECT COUNT(*), COALESCE(SUM(LENGTH(CAST(text AS BLOB))), 0) FROM agent_notes WHERE user_id = ?`, userID).
 		Scan(&count, &bytes)
 	return count, bytes, err
 }

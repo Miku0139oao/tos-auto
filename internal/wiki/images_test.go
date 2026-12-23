@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestGetImageInfoAndDownload(t *testing.T) {
@@ -87,5 +88,27 @@ func TestGetImageInfoAndDownload(t *testing.T) {
 	}
 	if len(data) != len(webp) {
 		t.Errorf("下載長度 = %d，期望 %d", len(data), len(webp))
+	}
+}
+
+// 重試的退避等待要回應 ctx：上游持續 503 時，ctx 到期就立即返回，
+// 不會把呼叫端的期限睡穿（舊版 time.Sleep 會多等 2+4+6 秒）。
+func TestDownloadStopsBackoffOnContextDone(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "busy", http.StatusServiceUnavailable)
+	}))
+	defer srv.Close()
+	c := NewClient()
+	c.MinInterval = 0
+	c.MaxRetries = 3
+	c.HTTP = srv.Client()
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	if _, _, err := c.Download(ctx, srv.URL+"/x.png", 1<<20); err == nil {
+		t.Fatal("Download 應失敗")
+	}
+	if elapsed := time.Since(start); elapsed > 1500*time.Millisecond {
+		t.Fatalf("Download 未隨 ctx 截止返回：耗時 %v", elapsed)
 	}
 }

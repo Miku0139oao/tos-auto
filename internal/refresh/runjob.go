@@ -62,6 +62,9 @@ func RunJobSubprocess(ctx context.Context, job, dbPath string, logf func(string,
 		return sum, fmt.Errorf("找不到自身執行檔，無法啟動刷新子行程: %v", err)
 	}
 	cmd := exec.CommandContext(ctx, exe, "refresh", job, "--db", dbPath, "--json")
+	// 子行程若留下孫程序持有 stdout/stderr 管線，cmd.Run 在 Kill 後仍可能卡住；
+	// 給 WaitDelay 讓 Wait 在短時間後關閉管線返回（程序關閉流程可如期結束）。
+	cmd.WaitDelay = 5 * time.Second
 	cmd.Env = append(os.Environ(), "GOMEMLIMIT=192MiB")
 	var stdout bytes.Buffer
 	stderr := &jobTailBuffer{limit: 8 << 10}

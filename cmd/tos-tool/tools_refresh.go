@@ -42,6 +42,50 @@ var (
 	refreshMCPRunner = refresh.RunJobSubprocess
 )
 
+// 背景刷新作業的生命週期：共用的可取消 context 與 WaitGroup。
+// 程序關閉流程（stdio MCP 結束、serve 收到 SIGTERM）應在關閉 DB 前呼叫
+// refreshMCPShutdown，取消並等待子行程（refresh.RunJobSubprocess 以
+// exec.CommandContext 執行，ctx 取消即終止子行程），避免父行程結束後子行程
+// 成為孤兒、繼續持有 DB 寫鎖與 .refresh.lock。
+var (
+	refreshMCPJobsMu     sync.Mutex
+	refreshMCPJobsCtx    context.Context
+	refreshMCPJobsCancel context.CancelFunc
+	refreshMCPJobsWG     sync.WaitGroup
+)
+
+// refreshMCPJobContext 回傳目前背景刷新作業共用的 lifetime context；
+// 上次已被取消（關閉過）時建立新的，讓同一行程後續仍可啟動刷新。
+func refreshMCPJobContext() context.Context {
+	refreshMCPJobsMu.Lock()
+	defer refreshMCPJobsMu.Unlock()
+	if refreshMCPJobsCtx == nil || refreshMCPJobsCtx.Err() != nil {
+		refreshMCPJobsCtx, refreshMCPJobsCancel = context.WithCancel(context.Background())
+	}
+	return refreshMCPJobsCtx
+}
+
+// refreshMCPShutdown 取消所有進行中的背景刷新並等待其子行程結束（最多等到 ctx 結束）。
+// 程序關閉流程（stdio MCP 結束、serve 收到 SIGTERM）應在關閉 DB 前呼叫。
+func refreshMCPShutdown(ctx context.Context) error {
+	refreshMCPJobsMu.Lock()
+	if refreshMCPJobsCancel != nil {
+		refreshMCPJobsCancel()
+	}
+	refreshMCPJobsMu.Unlock()
+	done := make(chan struct{})
+	go func() {
+		refreshMCPJobsWG.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
 // refreshMCPTools 回傳資料刷新相關的 MCP 工具。
 func refreshMCPTools(api *toolapi.API) []mcp.Tool {
 	return []mcp.Tool{
@@ -110,8 +154,11 @@ func mcpRefresh(api *toolapi.API, args map[string]any) (any, error) {
 		st := refreshMCPStatus
 		refreshMCPMu.Unlock()
 
+		jobCtx := refreshMCPJobContext()
+		refreshMCPJobsWG.Add(1)
 		go func() {
-			res := runRefreshMCPJob(job, label, startedAt, dbPath)
+			defer refreshMCPJobsWG.Done()
+			res := runRefreshMCPJob(jobCtx, job, label, startedAt, dbPath)
 			refreshMCPMu.Lock()
 			refreshMCPStatus = res
 			refreshMCPMu.Unlock()
@@ -127,7 +174,8 @@ func mcpRefresh(api *toolapi.API, args map[string]any) (any, error) {
 }
 
 // runRefreshMCPJob 執行單一刷新作業並把 panic 收斂成錯誤狀態。
-func runRefreshMCPJob(job, label, startedAt, dbPath string) (res refreshMCPState) {
+// parent 是背景作業的 lifetime context（關閉時取消）；逾時上限依 job 另加。
+func runRefreshMCPJob(parent context.Context, job, label, startedAt, dbPath string) (res refreshMCPState) {
 	res = refreshMCPState{Job: job, Label: label, StartedAt: startedAt}
 	defer func() {
 		if p := recover(); p != nil {
@@ -136,7 +184,7 @@ func runRefreshMCPJob(job, label, startedAt, dbPath string) (res refreshMCPState
 		}
 		res.FinishedAt = time.Now().UTC().Format(time.RFC3339)
 	}()
-	ctx, cancel := context.WithTimeout(context.Background(), refresh.JobTimeout(job))
+	ctx, cancel := context.WithTimeout(parent, refresh.JobTimeout(job))
 	defer cancel()
 	sum, err := refreshMCPRunner(ctx, job, dbPath, nil)
 	res.Stages = sum.Stages

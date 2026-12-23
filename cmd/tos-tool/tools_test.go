@@ -759,3 +759,77 @@ func TestMCPExtremeRankThreadsFromTeams(t *testing.T) {
 		t.Fatalf("threads = %#v", threads)
 	}
 }
+
+// 極限通關新鮮度：彙整串回文可能比試算表新（表由串主更新），
+// tos_extreme_rank 需把「比已入庫最後樓層新」的回文掛在 threads 並附註，
+// 且工具說明要提醒：team_card/排行查無時不可直接說沒有。
+func TestMCPExtremeRankReplyFreshness(t *testing.T) {
+	api, path := testQueryAPI(t)
+	w, err := db.Open(path)
+	if err != nil {
+		t.Fatalf("開啟可寫資料庫: %v", err)
+	}
+	stmts := []string{
+		`INSERT INTO stages(id, page, name, category, open_record) VALUES (9302, 'p', '新鮮度測試關 地獄級', '', '[]')`,
+		`INSERT INTO cards(id, name) VALUES (12001, '既有隊長')`,
+		`INSERT INTO extreme_threads(thread_id, title, sheet_id, stage_id, record_count, status, fetched_at)
+			VALUES (9400, '【討論】新鮮度測試關 通關隊長彙整', 'S', 9302, 1, 'ok', '2026-12-21T17:50:00Z')`,
+		`INSERT INTO extreme_teams(thread_id, stage_id, floor, leader_card_id, member_ids)
+			VALUES (9400, 9302, 11, 12001, '[]')`,
+		`INSERT INTO forum_replies(thread_id, floor, author, posted_at, body) VALUES
+			(9400, 11, 'a', '2026-12-21 20:00:00', '12001/1/1'),
+			(9400, 12, 'Azisses123', '2026-12-22 02:14:39', '11288/47/1 全片 沒救了 [圖片]'),
+			(9400, 13, 'someone', '2026-12-22 02:20:00', '11288/48/1 排行')`,
+	}
+	for _, q := range stmts {
+		if _, err := w.SQL().Exec(q); err != nil {
+			t.Fatalf("預置資料失敗：%v\n%s", err, q)
+		}
+	}
+	w.Close()
+
+	tool := findTool(mcpTools(api), "tos_extreme_rank")
+	if tool == nil {
+		t.Fatal("找不到 tos_extreme_rank")
+	}
+	for _, want := range []string{"new_replies", "回文可能比試算表新", "tos_forum_get"} {
+		if !strings.Contains(tool.Description, want) {
+			t.Errorf("tos_extreme_rank 工具說明缺少新鮮度提醒 %q", want)
+		}
+	}
+	for name, prompt := range map[string]string{
+		"mcpInstructions": mcpInstructions,
+	} {
+		for _, want := range []string{"new_replies", "回文可能比試算表新"} {
+			if !strings.Contains(prompt, want) {
+				t.Errorf("%s 缺少新鮮度提醒 %q", name, want)
+			}
+		}
+	}
+
+	// 表上目前只有樓層 11；回文 12、13 比表新，必須列在 threads[].new_replies。
+	out, err := tool.Handler(map[string]any{"stage": float64(9302), "team_card": float64(11288)})
+	if err != nil {
+		t.Fatalf("rank stage: %v", err)
+	}
+	m := out.(map[string]any)
+	threads, _ := m["threads"].([]map[string]any)
+	if len(threads) != 1 {
+		t.Fatalf("threads = %#v", m["threads"])
+	}
+	th := threads[0]
+	if th["last_team_floor"] != 11 || th["new_reply_count"] != 2 {
+		t.Fatalf("新鮮度欄位 = %#v", th)
+	}
+	briefs, _ := th["new_replies"].([]db.ExtremeReplyBrief)
+	if len(briefs) != 2 || briefs[0].Floor != 12 || briefs[1].Floor != 13 ||
+		briefs[0].Author != "Azisses123" || !strings.Contains(briefs[0].Excerpt, "11288/47/1 全片") {
+		t.Fatalf("new_replies = %#v", briefs)
+	}
+	note, _ := m["note"].(string)
+	for _, want := range []string{"彙整串回文比試算表新", "其後還有 2 則回文", "最新樓層 13", "11288/48/1 排行", "new_replies", "tos_forum_get"} {
+		if !strings.Contains(note, want) {
+			t.Errorf("note 缺少 %q：%s", want, note)
+		}
+	}
+}

@@ -297,3 +297,48 @@ func TestTeamCoveragePartialRecord(t *testing.T) {
 		t.Fatalf("部分名單 coverage = %+v", cov)
 	}
 }
+
+func TestRankStageSubstitutesPrefersSameSeries(t *testing.T) {
+	teams := []db.ExtremeTeam{{LeaderCardID: 1, MemberIDs: []int64{5}, Floor: 20}}
+	owned := map[int64]db.CheckupCard{
+		1:  {CardID: 1, Level: 99, LevelMax: true},
+		10: {CardID: 10, Level: 99, LevelMax: true},
+		11: {CardID: 11, Level: 99},
+	}
+	opts := RankOptions{
+		MissingCardTags: map[int64][]string{5: {"水", "神族"}},
+		BoxCardTags: map[int64][]string{
+			10: {"水", "神族"},
+			11: {"水"},
+		},
+		CardMeta: map[int64]CardMeta{
+			5:  {ID: 5, Series: "純系列A"},
+			1:  {ID: 1, Series: "純系列A"},
+			10: {ID: 10, Series: "別系列B"},
+			11: {ID: 11, Series: "純系列A"},
+		},
+		MaxSubstitutes: 3,
+	}
+	_, lacking := RankStageWithOptions(teams, owned, 0, opts)
+	if len(lacking) != 1 {
+		t.Fatalf("lacking = %+v", lacking)
+	}
+	subs := lacking[0].Best.Required[1].Substitutes
+	if len(subs) != 2 {
+		t.Fatalf("substitutes = %+v", subs)
+	}
+	// 同系列候選（即使重疊 1 個標籤）要排在別系列（重疊 2 個）前面：純系列優先，非必不得已不外借。
+	if subs[0].CardID != 11 || !subs[0].SameSeries || subs[0].Series != "純系列A" {
+		t.Fatalf("同系列候選應排第一：%+v", subs)
+	}
+	if subs[1].CardID != 10 || subs[1].SameSeries || subs[1].Series != "別系列B" {
+		t.Fatalf("別系列候選應排第二且 same_series=false：%+v", subs[1])
+	}
+	// 缺卡沒有系列資料時（CardMeta 無此卡）：全部 same_series=false，維持原排序（重疊數優先）。
+	opts.CardMeta = map[int64]CardMeta{10: {ID: 10, Series: "別系列B"}, 11: {ID: 11, Series: "純系列A"}}
+	_, lacking2 := RankStageWithOptions(teams, owned, 0, opts)
+	subs2 := lacking2[0].Best.Required[1].Substitutes
+	if len(subs2) != 2 || subs2[0].CardID != 10 || subs2[0].SameSeries || subs2[1].SameSeries {
+		t.Fatalf("缺卡無系列時不應標 same_series：%+v", subs2)
+	}
+}

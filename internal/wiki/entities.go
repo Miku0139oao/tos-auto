@@ -25,6 +25,8 @@ var (
 	reBareESID     = regexp.MustCompile(`\bES\s*(\d{3,6})\b`)
 	reFeatureEntry = regexp.MustCompile(`^\s*\|(\d+)\s*=\s*(.*)$`)
 	reFeatureWSRef = regexp.MustCompile(`^\{\{\s*WS(\d+)(?:\|[^}]*)?\}\}$`)
+	// reESPage 對應權威敵技頁 Template:ES<N>：N 才是關卡波次 es=<N> 使用的鍵。
+	reESPage = regexp.MustCompile(`^Template:ES(\d+)$`)
 )
 
 // stageAnnotation 是單一子關卡的關卡層級注記（{{關卡數據注釋}}／場景技能標記）。
@@ -265,9 +267,9 @@ func ParseSkill(pc PageContent) (*model.Skill, error) {
 		return nil, fmt.Errorf("頁面 %s 的第一個模板為 %s，不是技能", pc.Title, tp.Name)
 	}
 	s := &model.Skill{WikiPage: pc.Title, UpdatedAt: pc.Timestamp}
-	s.Name = tp.Get("name")
+	s.Name = NormalizeSkillName(tp.Get("name"))
 	if s.Name == "" {
-		s.Name = strings.TrimPrefix(pc.Title, "Template:")
+		s.Name = NormalizeSkillName(strings.TrimPrefix(pc.Title, "Template:"))
 	}
 	if isUnresolvedName(s.Name) {
 		return nil, fmt.Errorf("頁面 %s 的技能名稱含未展開的模板語法（存取器模板，非具體技能）", pc.Title)
@@ -328,10 +330,16 @@ func ParseEnemySkill(pc PageContent) (*model.Skill, error) {
 	if isUnresolvedName(rawName) {
 		return nil, fmt.Errorf("頁面 %s 的敵技名稱含未展開的模板語法（存取器模板，非具體敵技）", pc.Title)
 	}
-	// |name= 常帶維基 HTML／粗體（場景技 Template:WS 的 span 色字包覆粗體）
+	// |name= 常帶維基 HTML／粗體（場景技 Template:WS 的 <span style="color: yellow;">'''…'''</span>）
 	// 或 <br>；正規化成純文字單行名稱，與卡片／波次引用和 FTS 一致。
 	s.Name = NormalizeSkillName(parser.NormalizeWikiText(rawName))
 	s.SrcID = strings.TrimSpace(tp.Get("id"))
+	// Template:ES<N> 的頁面編號 N 才是關卡波次 es=<N> 使用的鍵；模板內 |id=
+	// 偶有與頁面編號不一致的筆誤（如 ES7094 的 id=7093），以頁面編號為準，
+	// 避免波次查無名稱或不同 ES 頁互相覆寫 src_id。
+	if m := reESPage.FindStringSubmatch(strings.TrimSpace(pc.Title)); m != nil {
+		s.SrcID = m[1]
+	}
 	s.Effect = parser.NormalizeWikiText(tp.Get("effect"))
 	s.Detail = parser.NormalizeWikiText(tp.Get("detail"))
 	s.Icon = strings.TrimSpace(tp.Get("icon"))
@@ -1044,10 +1052,10 @@ func splitStats(s string) []int {
 	return out
 }
 
-// NormalizeSkillName 正規化技能名稱的空白變體：底線（MediaWiki 標題與空格
-// 等價）、不換行空格（U+00A0）、全形空格（U+3000）與連續空白壓成單一 ASCII
-// 空格，並去除前後空白。ParseEnemySkill 的名稱以此外加 NormalizeWikiText 去除
-// 維基標記，確保查表與 FTS 一致。
+// NormalizeSkillName 正規化技能名與卡片技能引用的空白變體：底線（MediaWiki
+// 標題與空格等價）、不換行空格（U+00A0）、全形空格（U+3000）與連續空白
+// 壓成單一 ASCII 空格，並去除前後空白。ParseCard 的引用與 ParseSkill 的名稱
+// 共用此規則，確保查表與標籤比對一致。
 func NormalizeSkillName(s string) string {
 	return strings.Join(strings.Fields(strings.ReplaceAll(s, "_", " ")), " ")
 }
@@ -1063,7 +1071,7 @@ func firstSkillName(v string) string {
 			v = v[:i]
 		}
 	}
-	return strings.TrimSpace(v)
+	return NormalizeSkillName(v)
 }
 
 // normalizeStageAttr 將 {{A|0}} 等屬性代碼轉為中文屬性；無代碼模板時用正規化原文。

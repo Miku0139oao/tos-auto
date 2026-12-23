@@ -121,6 +121,7 @@ func (s *Scraper) runFull(ctx context.Context) error {
 	var skills []model.Skill
 	var enemies []model.Skill
 	var stages []model.Stage
+	var stageTitles []string
 
 	// 任何列舉/抓取失敗都會中止本次全量，避免以殘缺資料覆寫資料庫。
 	var fetchErr error
@@ -164,8 +165,11 @@ func (s *Scraper) runFull(ctx context.Context) error {
 		titles, err := s.discoverStageTitles(ctx)
 		if err != nil {
 			fail(err)
-		} else if stages, err = s.fetchStages(ctx, titles); err != nil {
-			fail(err)
+		} else {
+			stageTitles = titles
+			if stages, err = s.fetchStages(ctx, titles); err != nil {
+				fail(err)
+			}
 		}
 	}
 	if fetchErr != nil {
@@ -222,10 +226,30 @@ func (s *Scraper) runFull(ctx context.Context) error {
 	}
 	// 清理已解析頁面中已不存在的子關卡（頁面刪除、子關卡被移除）。
 	// 只對「解析成功」的頁面清理：解析失敗的頁面保留舊資料，避免解析器
-	// 一時失效時把整頁關卡刪光。
+	// 一時失效時把整頁關卡刪光。另外以 DB 既有頁面與本次列舉的關卡頁清單
+	// 做差異：已刪除或移動後的舊標題不在清單內，其殘留子關卡一併清除。
 	if s.opts.want("stages") && s.opts.Limit == 0 {
-		if pages := stagePagesOf(stages); len(pages) > 0 {
-			if n, err := s.db.PruneStages(pages, stages); err == nil && n > 0 {
+		prunePages := stagePagesOf(stages)
+		if len(stageTitles) > 0 {
+			current := make(map[string]bool, len(stageTitles))
+			for _, t := range stageTitles {
+				current[t] = true
+			}
+			if dbPages, perr := s.db.ListStagePages(); perr == nil {
+				seen := make(map[string]bool, len(prunePages))
+				for _, p := range prunePages {
+					seen[p] = true
+				}
+				for p := range dbPages {
+					if !current[p] && !seen[p] {
+						seen[p] = true
+						prunePages = append(prunePages, p)
+					}
+				}
+			}
+		}
+		if len(prunePages) > 0 {
+			if n, err := s.db.PruneStages(prunePages, stages); err == nil && n > 0 {
 				s.logf("關卡：清理 %d 個已不存在的子關卡", n)
 			}
 		}
@@ -265,7 +289,30 @@ func (s *Scraper) runIncremental(ctx context.Context) error {
 		return fmt.Errorf("列舉近期變更: %w", err)
 	}
 	titleSet := map[string]bool{}
+	pruneSet := map[string]bool{}
 	for _, ch := range changes {
+		if ch.Type == "log" {
+			// 刪除／移動只出現在 recentchanges 的 log 類型（rctype=log）。
+			switch ch.LogType {
+			case "delete":
+				switch ch.LogAction {
+				case "delete", "delete_redir":
+					// 頁面已刪除：稍後清理其子關卡（不列入抓取；同窗重建會有 new/edit）。
+					pruneSet[ch.Title] = true
+				case "restore":
+					titleSet[ch.Title] = true
+				}
+			case "move":
+				// 移動：舊標題（Title）的子關卡要清掉；新標題（logparams.target_title）
+				// 要抓取。舊標題可能留重定向，不列入抓取以免跟隨重定向重複解析。
+				pruneSet[ch.Title] = true
+				if target := strings.TrimSpace(ch.LogParams.TargetTitle); target != "" &&
+					(ch.LogParams.TargetNS == 0 || ch.LogParams.TargetNS == 10) {
+					titleSet[target] = true
+				}
+			}
+			continue
+		}
 		titleSet[ch.Title] = true
 	}
 	titles := make([]string, 0, len(titleSet))
@@ -289,12 +336,18 @@ func (s *Scraper) runIncremental(ctx context.Context) error {
 	var skills []model.Skill
 	var enemies []model.Skill
 	var stages []model.Stage
-	var prunePages []string // 本次確認刪除的頁面，稍後一併清理其子關卡
+	var prunePages []string // 本次確認刪除／移走的頁面，稍後一併清理其子關卡
+	for t := range pruneSet {
+		prunePages = append(prunePages, t)
+	}
+	sort.Strings(prunePages)
 	fail := 0
 	for _, title := range titles {
 		pc, ok := pages[title]
 		if !ok || pc.Missing {
-			prunePages = append(prunePages, title)
+			if !pruneSet[title] {
+				prunePages = append(prunePages, title)
+			}
 			continue
 		}
 		switch classifyPage(pc) {
@@ -369,6 +422,10 @@ func (s *Scraper) runIncremental(ctx context.Context) error {
 		enemies = s.dropShadowedEnemyPages(enemies)
 		enemies = preferESTemplates(enemies)
 	}
+
+	// 卡片技能引用（子頁標題或空白變體）改寫為正式名稱：增量與 --only cards
+	// 也要以本輪＋DB 既有技能解析，否則子頁標題會原樣寫回 DB。
+	s.resolveSkillRefs(cards, skills, enemies)
 
 	// 技能標籤
 	for i := range skills {
@@ -891,15 +948,25 @@ func enemySkillTags(s *model.Skill) []string {
 }
 
 // computeCardTags 由技能文字映射與昇華文字合成卡片標籤（主動/隊長分開套規則，並合併人工標註）。
+// 技能文字以卡片引用與正規化名稱查表，容忍維基的空白變體。
 func computeCardTags(c *model.Card, skillText map[string]string) []string {
+	lookup := func(ref string) string {
+		if ref == "" {
+			return ""
+		}
+		if t := skillText[ref]; t != "" {
+			return t
+		}
+		return skillText[wiki.NormalizeSkillName(ref)]
+	}
 	var activeTexts, leaderTexts []string
-	if t := skillText[c.ActiveSkill]; t != "" {
+	if t := lookup(c.ActiveSkill); t != "" {
 		activeTexts = append(activeTexts, t)
 	}
-	if t := skillText[c.ActiveSkill2]; t != "" {
+	if t := lookup(c.ActiveSkill2); t != "" {
 		activeTexts = append(activeTexts, t)
 	}
-	if t := skillText[c.LeaderSkill]; t != "" {
+	if t := lookup(c.LeaderSkill); t != "" {
 		leaderTexts = append(leaderTexts, t)
 	}
 	activeTexts = append(activeTexts, refineEffects(c.Refine)...)
@@ -910,21 +977,59 @@ func computeCardTags(c *model.Card, skillText map[string]string) []string {
 	return parser.ApplyCardManualTags(c.ActiveSkill, c.ActiveSkill2, c.LeaderSkill, tags)
 }
 
+// skillForCardTags 以卡片技能引用查 DB 技能：先試原值、再以正規化名稱查詢；
+// 舊資料庫若仍存未正規化的空白變體，掃描技能名稱以正規化鍵比對後重查。
+func (s *Scraper) skillForCardTags(ref string) (*model.Skill, error) {
+	if ref == "" {
+		return nil, fmt.Errorf("空技能名")
+	}
+	if sk, err := s.db.GetSkill(ref, ""); err == nil {
+		return sk, nil
+	}
+	norm := wiki.NormalizeSkillName(ref)
+	if norm == "" {
+		return nil, fmt.Errorf("技能名正規化後為空")
+	}
+	if norm != ref {
+		if sk, err := s.db.GetSkill(norm, ""); err == nil {
+			return sk, nil
+		}
+	}
+	rows, err := s.db.SQL().Query(`SELECT name FROM skills WHERE kind IN ('active','leader','combo','other')`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, err
+		}
+		if name == norm || wiki.NormalizeSkillName(name) != norm {
+			continue
+		}
+		if sk, err := s.db.GetSkill(name, ""); err == nil {
+			return sk, nil
+		}
+	}
+	return nil, fmt.Errorf("找不到技能 %q", ref)
+}
+
 // computeCardTagsDB 以資料庫中的技能內容合成卡片標籤（增量更新用）。
 func (s *Scraper) computeCardTagsDB(c *model.Card) []string {
 	var activeTexts, leaderTexts []string
 	if c.ActiveSkill != "" {
-		if sk, err := s.db.GetSkill(c.ActiveSkill, ""); err == nil {
+		if sk, err := s.skillForCardTags(c.ActiveSkill); err == nil {
 			activeTexts = append(activeTexts, sk.Effect)
 		}
 	}
 	if c.ActiveSkill2 != "" {
-		if sk, err := s.db.GetSkill(c.ActiveSkill2, ""); err == nil {
+		if sk, err := s.skillForCardTags(c.ActiveSkill2); err == nil {
 			activeTexts = append(activeTexts, sk.Effect)
 		}
 	}
 	if c.LeaderSkill != "" {
-		if sk, err := s.db.GetSkill(c.LeaderSkill, ""); err == nil {
+		if sk, err := s.skillForCardTags(c.LeaderSkill); err == nil {
 			leaderTexts = append(leaderTexts, sk.Effect)
 		}
 	}
@@ -987,36 +1092,73 @@ func (s *Scraper) ensureFamilyTags(enemies []model.Skill) {
 	}
 }
 
-// resolveSkillRefs 把卡片上的技能引用（可能是維基模板頁標題，如「聖劍/2621」）
-// 改寫為本輪解析出的技能正式名稱，確保 computeCardTags 能對到技能文字。
+// resolveSkillRefs 把卡片上的技能引用（可能是維基模板頁標題，如「聖劍/2621」，
+// 或含空白變體的名稱）改寫為技能正式名稱，確保 computeCardTags／標籤重算能對到技能。
+// 本輪解析出的技能／敵技優先；其餘以資料庫既有技能（Template:<ref> 頁面標題、
+// 去 /subpage 的基底名與正規化名稱）補查，讓增量更新與 --only cards 也能解析子頁引用。
 func (s *Scraper) resolveSkillRefs(cards []model.Card, skills, enemies []model.Skill) {
-	if len(cards) == 0 || len(skills)+len(enemies) == 0 {
+	if len(cards) == 0 {
 		return
 	}
-	canon := make(map[string]string, 2*(len(skills)+len(enemies)))
+	canon := make(map[string]string, 4*(len(skills)+len(enemies))+1024)
+	add := func(name, wikiPage string, override bool) {
+		norm := wiki.NormalizeSkillName(name)
+		if norm == "" {
+			return
+		}
+		set := func(key string) {
+			if key == "" {
+				return
+			}
+			if override {
+				canon[key] = norm
+			} else if _, exists := canon[key]; !exists {
+				canon[key] = norm
+			}
+		}
+		set(norm)
+		if wikiPage != "" {
+			title := strings.TrimPrefix(strings.TrimSpace(wikiPage), "Template:")
+			set(wiki.NormalizeSkillName(title))
+		}
+	}
+	// 先以 DB 既有技能鋪底（舊資料的名稱可能尚未正規化，鍵以正規化結果比對）。
+	if s.db != nil {
+		if rows, err := s.db.SQL().Query(
+			`SELECT COALESCE(name, ''), COALESCE(wiki_page, '') FROM skills ORDER BY id`); err == nil {
+			for rows.Next() {
+				var name, wikiPage string
+				if err := rows.Scan(&name, &wikiPage); err != nil {
+					break
+				}
+				add(name, wikiPage, false)
+			}
+			rows.Close()
+		}
+	}
+	// 本輪解析出的技能／敵技是最新版本，覆寫 DB 舊值。
 	for _, sk := range skills {
-		canon[sk.Name] = sk.Name
-		canon[strings.TrimPrefix(sk.WikiPage, "Template:")] = sk.Name
+		add(sk.Name, sk.WikiPage, true)
 	}
 	for _, sk := range enemies {
-		canon[sk.Name] = sk.Name
-		canon[strings.TrimPrefix(sk.WikiPage, "Template:")] = sk.Name
+		add(sk.Name, sk.WikiPage, true)
 	}
 	lookup := func(ref string) string {
 		ref = strings.TrimSpace(ref)
 		if ref == "" {
 			return ref
 		}
-		if n, ok := canon[ref]; ok {
+		key := wiki.NormalizeSkillName(ref)
+		if n, ok := canon[key]; ok {
 			return n
 		}
-		// 「名稱/子頁」形式：去掉子頁再查一次
-		if i := strings.IndexByte(ref, '/'); i > 0 {
-			if n, ok := canon[ref[:i]]; ok {
+		// 「名稱/子頁」形式：去掉子頁再查一次。
+		if i := strings.IndexByte(key, '/'); i > 0 {
+			if n, ok := canon[wiki.NormalizeSkillName(key[:i])]; ok {
 				return n
 			}
 		}
-		return ref
+		return key
 	}
 	for i := range cards {
 		cards[i].ActiveSkill = lookup(cards[i].ActiveSkill)
@@ -1025,11 +1167,72 @@ func (s *Scraper) resolveSkillRefs(cards []model.Card, skills, enemies []model.S
 	}
 }
 
+// esPageNumber 取 Template:ES<N> 的頁面編號 N（關卡波次 es=<N> 的權威鍵）。
+func esPageNumber(wikiPage string) string {
+	wp := strings.TrimSpace(wikiPage)
+	num, ok := strings.CutPrefix(wp, "Template:ES")
+	if !ok || num == "" {
+		return ""
+	}
+	for _, r := range num {
+		if r < '0' || r > '9' {
+			return ""
+		}
+	}
+	return num
+}
+
+// enemyNamesByESID 建立波次 es=<id> → 敵技名稱對照：
+//  1. Template:ES<N> 頁以頁面編號 N 為鍵（模板內 |id= 可能筆誤而與頁面編號不符）。
+//  2. 其他敵技頁（Template:WS<N>、名稱式模板）以 src_id 補齊。
+//
+// 同一鍵以先取得者為準（ES 頁面優先、同類以 id 較小者優先），不讓較晚列覆寫。
+func (s *Scraper) enemyNamesByESID() (map[string]string, error) {
+	rows, err := s.db.SQL().Query(
+		`SELECT COALESCE(wiki_page, ''), COALESCE(src_id, ''), COALESCE(name, '')
+		   FROM skills WHERE kind = 'enemy' ORDER BY id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	type fallback struct{ key, name string }
+	var pending []fallback
+	seenSrc := map[string]bool{}
+	out := map[string]string{}
+	for rows.Next() {
+		var page, srcID, name string
+		if err := rows.Scan(&page, &srcID, &name); err != nil {
+			return nil, err
+		}
+		if n := esPageNumber(page); n != "" {
+			if _, exists := out[n]; !exists {
+				out[n] = name
+			}
+			continue
+		}
+		srcID = strings.TrimSpace(srcID)
+		if srcID == "" || seenSrc[srcID] {
+			continue
+		}
+		seenSrc[srcID] = true
+		pending = append(pending, fallback{srcID, name})
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	for _, p := range pending {
+		if _, exists := out[p.key]; !exists {
+			out[p.key] = p.name
+		}
+	}
+	return out, nil
+}
+
 // resolveESNames 以資料庫中的敵技對照表補上波次的敵技名稱。
 // ESNames 與 ESIDs 保持位置對齊：查無名稱時填入空字串，
 // 避免名稱與 ID 錯位配對（例如第 1 個 ID 缺名，後續名稱全部前移）。
 func (s *Scraper) resolveESNames(stages []model.Stage) {
-	names, err := s.db.EnemyNameBySrcID()
+	names, err := s.enemyNamesByESID()
 	if err != nil {
 		return
 	}

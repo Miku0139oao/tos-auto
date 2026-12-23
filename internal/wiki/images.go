@@ -90,14 +90,30 @@ const imageUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/53
 const wikiReferer = "https://tos.fandom.com/"
 
 // Download 下載圖片並回傳內容與偵測到的 MIME 類型（大小上限 maxBytes）。
+// 重試退避會看 ctx：逾時／取消時立即返回，不會把呼叫端的期限睡穿。
 func (c *Client) Download(ctx context.Context, rawURL string, maxBytes int64) ([]byte, string, error) {
 	if maxBytes <= 0 {
 		maxBytes = 4 << 20
 	}
 	var lastErr error
+	failErr := func(cause error) error {
+		if lastErr == nil {
+			return fmt.Errorf("下載圖片重試 %d 次仍失敗: %w", c.MaxRetries, cause)
+		}
+		return fmt.Errorf("下載圖片重試 %d 次仍失敗（%w）: %w", c.MaxRetries, cause, lastErr)
+	}
 	for attempt := 0; attempt <= c.MaxRetries; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return nil, "", failErr(err)
+		}
 		if attempt > 0 {
-			time.Sleep(time.Duration(attempt) * 2 * time.Second)
+			timer := time.NewTimer(time.Duration(attempt) * 2 * time.Second)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return nil, "", failErr(ctx.Err())
+			case <-timer.C:
+			}
 		}
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 		if err != nil {

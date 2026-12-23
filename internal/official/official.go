@@ -89,7 +89,10 @@ type FetchResult struct {
 	FetchedAt     time.Time
 	Unchanged     bool
 	OutDir        string
-	Tables        []TableResult
+	// Subset 表示這是 --tables 除錯子集抓取（只得一張／部分表）：Import 不得
+	// 改寫完整索引的 version／index_sha256 等指紋。
+	Subset bool
+	Tables []TableResult
 }
 
 // TableResult 是單表的抓取結果。Payload 只在 Changed 時保留（解密後明文）。
@@ -165,6 +168,12 @@ func parseDataPayload(payload []byte) ([]string, error) {
 	return out, nil
 }
 
+// ParseDataPayload 是 parseDataPayload 的公開入口：把解密後的官方表 JSON
+// （{"data":[...]}）拆成每一列原文，供需要自行下載官方表（例如 patchInfo@android）的套件共用。
+func ParseDataPayload(payload []byte) ([]string, error) {
+	return parseDataPayload(payload)
+}
+
 // knownComplete 表示上次匯入的指紋足以安全走「無變更」快路徑。
 func knownComplete(known KnownState) bool {
 	for _, name := range requiredTables {
@@ -173,6 +182,35 @@ func knownComplete(known KnownState) bool {
 		}
 	}
 	return true
+}
+
+// knownCompleteForFetch 回報 known 是否足以走無變更快路徑：必要表齊全；
+// 若本次要求 IncludeIOSPatch，索引中的 patchInfo@ios（非空表）也必須已匯入成功。
+func knownCompleteForFetch(known KnownState, index *Index, includeIOSPatch bool) bool {
+	if !knownComplete(known) {
+		return false
+	}
+	if !includeIOSPatch {
+		return true
+	}
+	for _, e := range index.Entries {
+		if e.Name != "patchInfo@ios" {
+			continue
+		}
+		if e.Rows == 0 {
+			return true
+		}
+		fp, ok := known.Tables[e.Name]
+		if !ok || fp.SHA256 == "" {
+			return false
+		}
+		switch fp.State {
+		case TableStateExcluded, TableStateMissing, "failed":
+			return false
+		}
+		return true
+	}
+	return true // 索引沒有 patchInfo@ios：無需下載
 }
 
 // Fetch 兩段式抓取：loginConfigs／索引→逐表下載／解密／驗證；全部完成才回傳結果。
@@ -184,10 +222,36 @@ func Fetch(ctx context.Context, opts Options) (*FetchResult, error) {
 	}
 	source := resolveSource(opts.Source)
 
-	// 本機快照目錄（離線匯入）。
+	// 本機快照目錄（離線匯入）。子集／--all 不可被無變更快路徑短路。
 	if source != "" {
 		if fi, err := os.Stat(source); err == nil && fi.IsDir() {
-			return LoadSnapshot(source, opts.Known, opts.Force)
+			force := opts.Force || len(opts.Tables) > 0 || opts.IncludeIOSPatch
+			res, err := LoadSnapshot(source, opts.Known, force)
+			if err != nil {
+				return nil, err
+			}
+			subset := map[string]bool{}
+			for _, name := range opts.Tables {
+				name = strings.TrimSpace(name)
+				if name == "" {
+					continue
+				}
+				if !assetNameRe.MatchString(name) {
+					return nil, fmt.Errorf("非法表名 %q", name)
+				}
+				subset[name] = true
+			}
+			if len(subset) > 0 {
+				kept := res.Tables[:0]
+				for _, tr := range res.Tables {
+					if subset[tr.Name] {
+						kept = append(kept, tr)
+					}
+				}
+				res.Tables = kept
+				res.Subset = true
+			}
+			return res, nil
 		}
 	}
 
@@ -258,12 +322,6 @@ func Fetch(ctx context.Context, opts Options) (*FetchResult, error) {
 	res.IndexSHA256 = index.SHA256
 	res.IndexTables = len(index.Entries)
 
-	// 全域無變更快路徑：索引相同且上次匯入完整時，只請求 loginConfigs＋索引。
-	if !opts.Force && opts.Known.IndexSHA256 != "" && opts.Known.IndexSHA256 == index.SHA256 && knownComplete(opts.Known) {
-		res.Unchanged = true
-		return res, nil
-	}
-
 	// 表子集（除錯）：非空時不套必要表檢查。
 	subset := map[string]bool{}
 	for _, name := range opts.Tables {
@@ -276,6 +334,18 @@ func Fetch(ctx context.Context, opts Options) (*FetchResult, error) {
 		}
 		subset[name] = true
 	}
+	res.Subset = len(subset) > 0
+
+	// 全域無變更快路徑：索引相同且上次匯入完整時，只請求 loginConfigs＋索引。
+	// 子集（--tables）與 IncludeIOSPatch 不能在此短路：否則除錯子集或 --all
+	// 會被當成「無變更」而一表都不抓（除非同時 --force）。
+	if !opts.Force && len(subset) == 0 && opts.Known.IndexSHA256 != "" &&
+		opts.Known.IndexSHA256 == index.SHA256 &&
+		knownCompleteForFetch(opts.Known, index, opts.IncludeIOSPatch) {
+		res.Unchanged = true
+		return res, nil
+	}
+
 	isRequired := func(name string) bool {
 		if len(subset) > 0 {
 			return false
@@ -364,7 +434,7 @@ func Fetch(ctx context.Context, opts Options) (*FetchResult, error) {
 			tables = append(tables, tr)
 		}
 
-		if fp, ok := opts.Known.Tables[e.Name]; ok && !opts.Force && fp.SHA256 != "" && fp.Checksum == e.Checksum {
+		if fp, ok := opts.Known.Tables[e.Name]; ok && !opts.Force && !res.Subset && fp.SHA256 != "" && fp.Checksum == e.Checksum {
 			tr.Skipped = true
 			tables = append(tables, tr)
 			continue
@@ -393,7 +463,7 @@ func Fetch(ctx context.Context, opts Options) (*FetchResult, error) {
 		if len(rows) != e.Rows {
 			logf("official：表 %s 列數 %d != 索引 rows %d（非必要表，仍採用實際內容）", e.Name, len(rows), e.Rows)
 		}
-		if fp, ok := opts.Known.Tables[e.Name]; ok && !opts.Force && fp.SHA256 == tr.SHA256 {
+		if fp, ok := opts.Known.Tables[e.Name]; ok && !opts.Force && !res.Subset && fp.SHA256 == tr.SHA256 {
 			tr.Changed = false
 		} else {
 			tr.Changed = true

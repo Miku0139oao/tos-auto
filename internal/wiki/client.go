@@ -16,7 +16,8 @@ import (
 const DefaultBaseURL = "https://tos.fandom.com/zh/api.php"
 
 // Client 是具備速率限制與重試的 MediaWiki API 客戶端。
-// 所有請求序列化執行，預設每次間隔 MinInterval，對維基保持禮貌。
+// 所有請求序列化執行（同一時間至多一個在途請求），預設兩次請求間隔至少
+// MinInterval，對維基保持禮貌；排隊與節流等待都可被 ctx 取消。
 type Client struct {
 	BaseURL     string
 	UserAgent   string
@@ -25,8 +26,9 @@ type Client struct {
 	HTTP        *http.Client
 	Logf        func(format string, args ...any) // 除錯輸出（nil 表示靜默）
 
-	mu   sync.Mutex // 序列化請求並保證間隔
-	last time.Time
+	mu   sync.Mutex    // 保護 last 與 gate 延遲初始化
+	last time.Time     // 上次取得回應的時間（節流基準）
+	gate chan struct{} // 序列化請求的閘門（容量 1）；取得等待可被 ctx 取消
 }
 
 // NewClient 建立預設設定的客戶端。
@@ -43,6 +45,38 @@ func NewClient() *Client {
 func (c *Client) logf(format string, args ...any) {
 	if c.Logf != nil {
 		c.Logf(format, args...)
+	}
+}
+
+// requestGate 延遲建立並回傳序列化請求的閘門（零值 Client 亦可安全使用）。
+func (c *Client) requestGate() chan struct{} {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.gate == nil {
+		c.gate = make(chan struct{}, 1)
+	}
+	return c.gate
+}
+
+// waitInterval 等待距離上次取得回應至少 MinInterval；等待期間 ctx 取消／逾時
+// 立即返回 ctx.Err()。呼叫端必須持有閘門（同一時間只有一個請求在等）。
+func (c *Client) waitInterval(ctx context.Context) error {
+	if c.MinInterval <= 0 {
+		return nil
+	}
+	c.mu.Lock()
+	wait := time.Until(c.last.Add(c.MinInterval))
+	c.mu.Unlock()
+	if wait <= 0 {
+		return nil
+	}
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
 	}
 }
 
@@ -103,6 +137,7 @@ func (c *Client) getOnce(ctx context.Context, params map[string]string) (*apiRes
 		form.Set(k, v)
 	}
 	endpoint := c.BaseURL
+	gate := c.requestGate()
 	var lastErr error
 	for attempt := 0; attempt <= c.MaxRetries; attempt++ {
 		if err := ctx.Err(); err != nil {
@@ -118,22 +153,40 @@ func (c *Client) getOnce(ctx context.Context, params map[string]string) (*apiRes
 			case <-timer.C:
 			}
 		}
-		c.mu.Lock()
-		if wait := time.Until(c.last.Add(c.MinInterval)); wait > 0 {
-			time.Sleep(wait)
+		// 取得請求閘門：等待期間 ctx 到期／取消立即返回，不再卡在鎖上。
+		select {
+		case gate <- struct{}{}:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		// 節流等待不持有 sync.Mutex 且可被 ctx 取消（取得閘門後仍需等
+		// MinInterval，但不再不可中斷地 time.Sleep）。
+		if err := c.waitInterval(ctx); err != nil {
+			<-gate
+			return nil, err
+		}
+		if err := ctx.Err(); err != nil {
+			<-gate
+			return nil, err
 		}
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint,
 			strings.NewReader(form.Encode()))
 		if err != nil {
-			c.mu.Unlock()
+			<-gate
 			return nil, err
 		}
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		req.Header.Set("User-Agent", c.UserAgent)
 		req.Header.Set("Accept", "application/json")
 		resp, err := c.HTTP.Do(req)
-		c.last = time.Now()
-		c.mu.Unlock()
+		if err == nil {
+			// 只在確實取得回應時推進節流時鐘；取消／網路錯誤不更新 last，
+			// 避免下一個正常請求白等一輪 MinInterval。
+			c.mu.Lock()
+			c.last = time.Now()
+			c.mu.Unlock()
+		}
+		<-gate
 		if err != nil {
 			lastErr = err
 			c.logf("請求失敗（第 %d 次）：%v", attempt+1, err)
@@ -414,13 +467,23 @@ type RecentChange struct {
 	NS        int    `json:"ns"`
 	Type      string `json:"type"` // edit | new | log
 	Timestamp string `json:"timestamp"`
+	// 日誌類型（type=log，須在 rcprop 指定 loginfo）才有：刪除／移動等動作。
+	// 移動時 Title 是舊標題、LogParams.TargetTitle 是新標題。
+	LogType   string `json:"logtype"`
+	LogAction string `json:"logaction"`
+	LogParams struct {
+		TargetNS    int    `json:"target_ns"`
+		TargetTitle string `json:"target_title"`
+	} `json:"logparams"`
 }
 
 type recentChangesResponse struct {
 	RecentChanges []RecentChange `json:"recentchanges"`
 }
 
-// ListRecentChangesSince 列出 since 之後、指定命名空間的變更（新頁面/編輯）。
+// ListRecentChangesSince 列出 since 之後、指定命名空間的變更（編輯／新頁面／日誌）。
+// 一併查詢 log 類型（rctype=log、rcprop=loginfo）：頁面刪除與移動不會出現在
+// edit|new，需靠日誌把舊標題納入清理、移動的新標題納入抓取。
 // 注意：Fandom 的 API 不支援 rcdays，改用 rcend 界定時間窗（含自動續接）。
 func (c *Client) ListRecentChangesSince(ctx context.Context, since time.Time, namespaces []int) ([]RecentChange, error) {
 	nsParam := make([]string, len(namespaces))
@@ -431,8 +494,8 @@ func (c *Client) ListRecentChangesSince(ctx context.Context, since time.Time, na
 		"list":        "recentchanges",
 		"rcend":       since.UTC().Format(time.RFC3339),
 		"rclimit":     "500",
-		"rcprop":      "title|timestamp",
-		"rctype":      "edit|new",
+		"rcprop":      "title|timestamp|loginfo",
+		"rctype":      "edit|new|log",
 		"rcnamespace": strings.Join(nsParam, "|"),
 	}
 	raw, err := c.get(ctx, params)

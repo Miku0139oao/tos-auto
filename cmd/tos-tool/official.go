@@ -71,24 +71,44 @@ func openOfficialQuery(dbPath string) (*db.DB, error) {
 	return d, nil
 }
 
+// officialSecretConfigKeys 是 official_config 內屬於金鑰本體的欄位。status／list
+// 輸出常被貼進 issue／CI log，這些值不得原樣輸出，只以 *_set／*_fp 表示。
+var officialSecretConfigKeys = map[string]bool{
+	"version_key":                true,
+	official.AssetKeyConfig:      true,
+	"floor_key":                  true,
+	official.GameCryptoKeyConfig: true,
+	official.GameSignKeyConfig:   true,
+}
+
+func isOfficialSecretConfigKey(k string) bool { return officialSecretConfigKeys[k] }
+
+// keySetNote 回傳金鑰是否已設定的文字（不顯示金鑰本體）。
+func keySetNote(v string) string {
+	if strings.TrimSpace(v) != "" {
+		return "已設定"
+	}
+	return "未設定"
+}
+
 // ───────────────────────── fetch ─────────────────────────
 
 type officialFetchJSON struct {
-	Version    string                   `json:"version"`
-	VersionKey string                   `json:"version_key"`
-	Tables     int                      `json:"tables"`
-	Rows       int                      `json:"rows"`
-	Bytes      int64                    `json:"bytes"`
-	Changed    int                      `json:"changed"`
-	Skipped    int                      `json:"skipped"`
-	Failed     int                      `json:"failed"`
-	Empty      int                      `json:"empty"`
-	Excluded   int                      `json:"excluded"`
-	Missing    int                      `json:"missing"`
-	Imported   bool                     `json:"imported"`
-	Unchanged  bool                     `json:"unchanged"`
-	OutDir     string                   `json:"out_dir,omitempty"`
-	Diff       *officialDiffSummaryJSON `json:"diff,omitempty"`
+	Version       string                   `json:"version"`
+	VersionKeySet bool                     `json:"version_key_set"`
+	Tables        int                      `json:"tables"`
+	Rows          int                      `json:"rows"`
+	Bytes         int64                    `json:"bytes"`
+	Changed       int                      `json:"changed"`
+	Skipped       int                      `json:"skipped"`
+	Failed        int                      `json:"failed"`
+	Empty         int                      `json:"empty"`
+	Excluded      int                      `json:"excluded"`
+	Missing       int                      `json:"missing"`
+	Imported      bool                     `json:"imported"`
+	Unchanged     bool                     `json:"unchanged"`
+	OutDir        string                   `json:"out_dir,omitempty"`
+	Diff          *officialDiffSummaryJSON `json:"diff,omitempty"`
 }
 
 type officialDiffSummaryJSON struct {
@@ -186,7 +206,7 @@ func cmdOfficialFetch(args []string) error {
 	}
 
 	out := officialFetchJSON{
-		Version: res.Version, VersionKey: res.VersionKey, Unchanged: res.Unchanged,
+		Version: res.Version, VersionKeySet: res.VersionKey != "", Unchanged: res.Unchanged,
 		Tables: len(res.Tables), OutDir: res.OutDir,
 	}
 	for _, tr := range res.Tables {
@@ -296,14 +316,14 @@ func cmdOfficialList(args []string) error {
 	}
 	if *jsonOut {
 		return printJSON(map[string]any{
-			"version":       config["version"],
-			"version_key":   config["version_key"],
-			"imported_at":   config["imported_at"],
-			"import_status": config["import_status"],
-			"tables":        tables,
+			"version":         config["version"],
+			"version_key_set": strings.TrimSpace(config["version_key"]) != "",
+			"imported_at":     config["imported_at"],
+			"import_status":   config["import_status"],
+			"tables":          tables,
 		})
 	}
-	fmt.Printf("官方資料版本：%s（version_key=%s）\n", dash(config["version"]), dash(config["version_key"]))
+	fmt.Printf("官方資料版本：%s（version_key %s）\n", dash(config["version"]), keySetNote(config["version_key"]))
 	fmt.Printf("匯入時間：%s　狀態：%s　索引表數：%s\n",
 		dash(config["imported_at"]), dash(config["import_status"]), dash(config["index_tables"]))
 	fmt.Printf("%-32s %-6s %-9s %8s %8s  %s\n", "表名", "類型", "狀態", "列數", "索引列", "最後更新")
@@ -547,11 +567,14 @@ func cmdOfficialStatus(args []string) error {
 		if len(runs) > 0 {
 			latest = runs[0]
 		}
-		// 金鑰不得原樣輸出：floor_key 是地板索引的解密金鑰本體（base64），
-		// status 輸出常被貼進 issue／CI log；指紋 floor_key_fp 保留可辨識。
+		// 金鑰不得原樣輸出：version_key／asset_key／floor_key／game_crypto_key／
+		// game_sign_key 都是金鑰本體（floor_key 為 base64 地板解密金鑰、game_sign_key
+		// 為 PKCS#1 RSA 私鑰）；status 輸出常被貼進 issue／CI log，改以 *_set 與
+		// *_fp 指紋保留可辨識性。
 		configOut := make(map[string]string, len(config))
 		for k, v := range config {
-			if k == "floor_key" {
+			if isOfficialSecretConfigKey(k) {
+				configOut[k+"_set"] = strconv.FormatBool(strings.TrimSpace(v) != "")
 				continue
 			}
 			configOut[k] = v
@@ -570,8 +593,8 @@ func cmdOfficialStatus(args []string) error {
 			"latest_diff":      latest,
 		})
 	}
-	fmt.Printf("版本：%s（version_key=%s，來源=%s）\n",
-		dash(version), dash(config["version_key"]), dash(config["source_url"]))
+	fmt.Printf("版本：%s（version_key %s，來源=%s）\n",
+		dash(version), keySetNote(config["version_key"]), dash(config["source_url"]))
 	fmt.Printf("抓取：%s　匯入：%s　狀態：%s\n",
 		dash(config["fetched_at"]), dash(config["imported_at"]), dash(config["import_status"]))
 	fmt.Printf("金鑰指紋：%s　索引 SHA-256：%s\n",
@@ -1484,7 +1507,7 @@ func cmdOfficialDiff(args []string) error {
 			return officialQueryErr(err)
 		}
 		if *summary {
-			return printDiffSummary(*jsonOut, run, filterDiffs(diffs, *severity, *entity, *field, len(diffs)+1, 0))
+			return printDiffSummary(*jsonOut, run, filterAllDiffs(diffs, *severity, *entity, *field))
 		}
 		return printOfficialDiffs(*jsonOut, run, filterDiffs(diffs, *severity, *entity, *field, *limit, *offset))
 	}
@@ -1508,7 +1531,7 @@ func cmdOfficialDiff(args []string) error {
 		Errors: cr.Errors, Infos: cr.Infos, Status: "ok",
 	}
 	if *summary {
-		return printDiffSummary(*jsonOut, run, filterDiffs(cr.Diffs, *severity, *entity, *field, len(cr.Diffs)+1, 0))
+		return printDiffSummary(*jsonOut, run, filterAllDiffs(cr.Diffs, *severity, *entity, *field))
 	}
 	return printOfficialDiffs(*jsonOut, run, filterDiffs(cr.Diffs, *severity, *entity, *field, *limit, *offset))
 }
@@ -1520,6 +1543,17 @@ func filterDiffs(diffs []db.OfficialDiff, severity, entity, field string, limit,
 	if limit > 5000 {
 		limit = 5000
 	}
+	return filterDiffList(diffs, severity, entity, field, limit, offset)
+}
+
+// filterAllDiffs 與 filterDiffs 相同但不受明細 5000 列上限（--summary 彙總用；
+// 逐欄位差異可能達數千列，截斷會讓摘要與 run.Errors／run.Infos 不一致）。
+func filterAllDiffs(diffs []db.OfficialDiff, severity, entity, field string) []db.OfficialDiff {
+	return filterDiffList(diffs, severity, entity, field, -1, 0)
+}
+
+// filterDiffList 依條件過濾；limit < 0 表示不設上限。
+func filterDiffList(diffs []db.OfficialDiff, severity, entity, field string, limit, offset int) []db.OfficialDiff {
 	if offset < 0 {
 		offset = 0
 	}
@@ -1539,7 +1573,7 @@ func filterDiffs(diffs []db.OfficialDiff, severity, entity, field string, limit,
 			continue
 		}
 		out = append(out, df)
-		if len(out) >= limit {
+		if limit >= 0 && len(out) >= limit {
 			break
 		}
 	}
@@ -1666,13 +1700,10 @@ func cmdOfficialAdjustments(args []string) error {
 		}
 	} else {
 		sinceStr := time.Now().UTC().Add(-*since).Format(time.RFC3339)
-		changes, err = d.FloorPreviewChangesSince(sinceStr, *limit)
+		// 列表介面一律新到舊：查詢即降冪取最新 limit 筆，避免先升冪截斷舊紀錄。
+		changes, err = floorPreviewChangesSinceNewest(d, sinceStr, *limit)
 		if err != nil {
 			return officialQueryErr(err)
-		}
-		// 查詢是舊到新（告警回報順序），列表改為新到舊。
-		for i, j := 0, len(changes)-1; i < j; i, j = i+1, j-1 {
-			changes[i], changes[j] = changes[j], changes[i]
 		}
 	}
 
@@ -1707,6 +1738,31 @@ func cmdOfficialAdjustments(args []string) error {
 		}
 	}
 	return nil
+}
+
+// floorPreviewChangesSinceNewest 回傳 since 之後的關卡調整紀錄，新到舊（最多
+// limit 筆）。與 internal/db 的 FloorPreviewChangesSince（舊到新，供告警游標
+// 批次回報）方向相反：列表要先截取最新的 limit 筆，不能先取最舊再反轉。
+func floorPreviewChangesSinceNewest(d *db.DB, since string, limit int) ([]db.FloorPreviewChange, error) {
+	if limit <= 0 {
+		limit = 20
+	}
+	rows, err := d.SQL().Query(`SELECT id, floor_id, stage_title, detected_at, old_sha, new_sha, headline, diff_json, old_data, new_data
+		FROM floor_preview_changes WHERE detected_at > ? ORDER BY detected_at DESC, id DESC LIMIT ?`, since, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []db.FloorPreviewChange
+	for rows.Next() {
+		var c db.FloorPreviewChange
+		if err := rows.Scan(&c.ID, &c.FloorID, &c.StageTitle, &c.DetectedAt, &c.OldSHA, &c.NewSHA,
+			&c.Headline, &c.DiffJSON, &c.OldData, &c.NewData); err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
 }
 
 // ───────────────────────── api（除錯） ─────────────────────────

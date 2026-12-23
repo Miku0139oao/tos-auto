@@ -11,7 +11,17 @@ const (
 	monoStack = "'JetBrains Mono','Cascadia Mono','Consolas',ui-monospace,monospace"
 )
 
-func esc(s string) string { return html.EscapeString(s) }
+// esc 跳脫 XML 文字節點與屬性值；XML 1.0 不允許的控制字元（\x00–\x08、\x0B、
+// \x0C、\x0E–\x1F、U+FFFE、U+FFFF）換成 U+FFFD，避免一個壞字元讓整份 SVG
+// 無法解析（比照 internal/ogcard/ogcard.go 的 esc）。
+func esc(s string) string {
+	return html.EscapeString(strings.Map(func(r rune) rune {
+		if r == 0xFFFE || r == 0xFFFF || (r < 0x20 && r != '\t' && r != '\n' && r != '\r') {
+			return '\uFFFD'
+		}
+		return r
+	}, s))
+}
 
 // runeEm 估算字元寬度（em）：ASCII 字母約 0.58、空白 0.33、全形／中文 1.0。
 func runeEm(r rune) float64 {

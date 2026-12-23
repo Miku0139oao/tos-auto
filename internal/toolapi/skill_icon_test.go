@@ -1,10 +1,14 @@
 package toolapi
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -15,6 +19,7 @@ import (
 	"time"
 
 	"github.com/Miku0139oao/tos-auto/internal/model"
+	"github.com/Miku0139oao/tos-auto/internal/wiki"
 )
 
 func TestParseSkillIcons(t *testing.T) {
@@ -62,19 +67,63 @@ func TestAssignSkillIcons(t *testing.T) {
 		t.Errorf("單段多圖示 = %v，期望 %v", got, want)
 	}
 
-	// 多段技能不配圖示：skills.icon 的順序與分段名稱沒有可靠對應
-	// （ES284「無限回復 ‧ 越攻越強」的圖示順序相反），寧可退回向量圖示也別掛錯。
+	// 多段技能：整組圖示放在第一段開頭（最多 2 個），其餘分段不重複。
+	// 圖示順序與分段名稱沒有可靠對應（ES284「無限回復 ‧ 越攻越強」清單順序相反），
+	// 不逐一分配到各分段，避免把圖示掛錯。
 	for _, tc := range []struct {
 		parts []string
 		icons []string
+		want  [][]string
 	}{
-		{[]string{"無限回復", "越攻越強"}, []string{"SKI018.png", "SKI082.png"}},
-		{[]string{"先攻", "燃燒", "風化"}, []string{"A.png"}},
-		{[]string{"先攻", "盾"}, []string{"A.png", "B.png", "C.png"}},
-		{nil, []string{"A.png"}},
+		{[]string{"無限回復", "越攻越強"}, []string{"SKI018.png", "SKI082.png"}, [][]string{{"SKI018.png", "SKI082.png"}, nil}},
+		{[]string{"先攻", "燃燒", "風化"}, []string{"A.png"}, [][]string{{"A.png"}, nil, nil}},
+		{[]string{"先攻", "盾"}, []string{"A.png", "B.png", "C.png"}, [][]string{{"A.png", "B.png"}, nil}},
 	} {
-		if got := assignSkillIcons(tc.parts, tc.icons); got != nil {
-			t.Errorf("多段技能 %v 不應配圖示，得到 %v", tc.parts, got)
+		got := assignSkillIcons(tc.parts, tc.icons)
+		if len(got) != len(tc.want) {
+			t.Errorf("assignSkillIcons(%v, %v) = %v，期望 %v", tc.parts, tc.icons, got, tc.want)
+			continue
+		}
+		for i := range tc.want {
+			if strings.Join(got[i], ",") != strings.Join(tc.want[i], ",") {
+				t.Errorf("assignSkillIcons(%v, %v)[%d] = %v，期望 %v", tc.parts, tc.icons, i, got[i], tc.want[i])
+			}
+		}
+	}
+	if got := assignSkillIcons(nil, []string{"A.png"}); got != nil {
+		t.Errorf("空分段應回 nil，得到 %v", got)
+	}
+	if got := assignSkillIcons([]string{"先攻"}, nil); got != nil {
+		t.Errorf("空圖示應回 nil，得到 %v", got)
+	}
+}
+
+func TestSkillIconFiles(t *testing.T) {
+	cases := []struct {
+		name string
+		s    *model.Skill
+		want []string
+	}{
+		{"nil", nil, nil},
+		{"只有 icon 欄", &model.Skill{Icon: "SI011.png"}, []string{"SI011.png"}},
+		{"raw icon..icon4 依序", &model.Skill{
+			Icon: "SI121.png",
+			Raw:  `{"name":"CD重置","icon":"SI121.png","icon2":"ESE008.png","icon3":"SI106.png","icon4":"SI124.png"}`,
+		}, []string{"SI121.png", "ESE008.png", "SI106.png", "SI124.png"}},
+		{"raw 單一參數逗號清單", &model.Skill{
+			Icon: "SKI589.png,SKI018.png,SKI436.png",
+			Raw:  `{"icon":"SKI589.png,SKI018.png,SKI436.png"}`,
+		}, []string{"SKI589.png", "SKI018.png", "SKI436.png"}},
+		{"raw 壞掉退回 Icon", &model.Skill{Icon: "A.png", Raw: `not-json`}, []string{"A.png"}},
+		{"重複與非法值過濾", &model.Skill{
+			Icon: "A.png",
+			Raw:  `{"icon":"A.png","icon2":"bad/name.png","icon3":"B.png","icon4":"A.png"}`,
+		}, []string{"A.png", "B.png"}},
+	}
+	for _, tc := range cases {
+		got := SkillIconFiles(tc.s)
+		if strings.Join(got, ",") != strings.Join(tc.want, ",") {
+			t.Errorf("%s: SkillIconFiles = %v，期望 %v", tc.name, got, tc.want)
 		}
 	}
 }
@@ -83,6 +132,114 @@ func TestBriefFromSkillIncludesIcon(t *testing.T) {
 	b := BriefFromSkill(&model.Skill{Name: "測試敵技", Kind: "enemy", Icon: " SKI001.png "})
 	if b == nil || b.Icon != "SKI001.png" {
 		t.Fatalf("BriefFromSkill Icon = %+v", b)
+	}
+}
+
+func TestSkillIconsForDisplay(t *testing.T) {
+	cases := []struct {
+		name, raw string
+		want      []string
+	}{
+		{"先攻盾", "A.png", []string{"A.png"}},
+		{"光暗盾-限", "L.png,D.png,LIM.png", []string{"L.png", "D.png"}},
+		{"無限回復 ‧ 越攻越強", "SKI018.png,SKI082.png", []string{"SKI018.png", "SKI082.png"}},
+		{"CD重置 ‧ 無法控制", "SI121.png,ESE008.png,SI106.png,SI124.png", []string{"SI121.png", "ESE008.png"}},
+		{"", "A.png", nil},
+		{"技能", "bad|name.png,A.png", []string{"A.png"}},
+		{"技能", "", nil},
+		{"暗禁消", "SI042.png", []string{"SI042.png"}},
+	}
+	for _, tc := range cases {
+		got := SkillIconsForDisplay(tc.name, tc.raw)
+		if len(got) != len(tc.want) {
+			t.Errorf("SkillIconsForDisplay(%q, %q) = %v，期望 %v", tc.name, tc.raw, got, tc.want)
+			continue
+		}
+		for i := range tc.want {
+			if got[i] != tc.want[i] {
+				t.Errorf("SkillIconsForDisplay(%q, %q) = %v，期望 %v", tc.name, tc.raw, got, tc.want)
+			}
+		}
+	}
+}
+
+func TestWikiSkillIconBatchesRequests(t *testing.T) {
+	fakePNG := []byte("\x89PNG\r\n\x1a\nfake-body")
+	var apiCalls, downloads atomic.Int32
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api.php":
+			apiCalls.Add(1)
+			_ = r.ParseForm()
+			if got := r.Form.Get("iiurlwidth"); got != "64" {
+				t.Errorf("iiurlwidth = %q, want 64", got)
+			}
+			var pages []any
+			for _, title := range strings.Split(r.Form.Get("titles"), "|") {
+				name := strings.TrimPrefix(title, "File:")
+				page := map[string]any{"ns": 6, "title": title}
+				switch name {
+				case "SI001.png", "SI002.png", "si-lower.png":
+					page["imageinfo"] = []any{map[string]any{
+						"url":      srv.URL + "/orig/" + name,
+						"thumburl": srv.URL + "/thumb/" + name,
+						"mime":     "image/png",
+					}}
+				default:
+					page["missing"] = true
+				}
+				pages = append(pages, page)
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"batchcomplete": true,
+				"query":         map[string]any{"pages": pages},
+			})
+		case "/thumb/SI001.png", "/thumb/SI002.png", "/thumb/si-lower.png":
+			downloads.Add(1)
+			w.Header().Set("Content-Type", "image/png")
+			_, _ = w.Write(fakePNG)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	c := wiki.NewClient()
+	c.BaseURL = srv.URL + "/api.php"
+	c.MinInterval = 0
+	c.MaxRetries = 0
+	c.HTTP = srv.Client()
+	fn := wikiSkillIconWithClient(c)
+
+	type res struct {
+		img []byte
+		err error
+	}
+	results := make(chan res, 5)
+	for _, name := range []string{"SI001.png", "SI002.png", "SI001.png", "si-lower.png", "missing.png"} {
+		go func(name string) {
+			img, _, err := fn(context.Background(), name)
+			results <- res{img, err}
+		}(name)
+	}
+	okCount, errCount := 0, 0
+	for i := 0; i < 5; i++ {
+		r := <-results
+		switch {
+		case r.err != nil:
+			errCount++
+		case bytes.Equal(r.img, fakePNG):
+			okCount++
+		}
+	}
+	if okCount != 4 || errCount != 1 {
+		t.Fatalf("ok=%d err=%d，期望 4/1", okCount, errCount)
+	}
+	if got := apiCalls.Load(); got != 1 {
+		t.Errorf("api.php 呼叫次數 = %d，期望 1（同批合併查圖資）", got)
+	}
+	if got := downloads.Load(); got != 3 {
+		t.Errorf("下載次數 = %d，期望 3（同檔名只下載一次）", got)
 	}
 }
 
@@ -150,22 +307,22 @@ func TestRenderStageSkillIcons_CacheHashAndFallback(t *testing.T) {
 	}
 	svgA := string(rawA)
 	defRe := regexp.MustCompile(`id="esic-ST-[0-9]+-[0-9]+"`)
-	if ids := defRe.FindAllString(svgA, -1); len(ids) != 3 {
-		t.Errorf("應為 3 個成功取得的敵技圖示各定義一次 <defs> id（含 cid），實際 %v", ids)
+	if ids := defRe.FindAllString(svgA, -1); len(ids) != 5 {
+		t.Errorf("應為 5 個成功取得的敵技圖示各定義一次 <defs> id（含 cid），實際 %v", ids)
 	}
-	if got := strings.Count(svgA, `<use href="#esic-ST-`); got != 3 {
-		t.Errorf("風化珠.png、B.png、EXACT.png 應各被 1 個 chip 引用，實際 <use> %d 次", got)
+	if got := strings.Count(svgA, `<use href="#esic-ST-`); got != 5 {
+		t.Errorf("SKI089、SKI013（第一段代表圖示）、風化珠、B、EXACT 應各被 1 個 chip 引用，實際 <use> %d 次", got)
 	}
-	// 依序：兩段技（不配圖示，不呼叫）、多圖光暗盾（前 2 圖）、缺圖技能（FAIL）、同名盾（以 ESID 103 對位 EXACT.png）
-	if calls.Load() != 4 {
-		t.Fatalf("首次應抓取 4 個圖示（多段不配、C.png 超過上限、WRONG.png 非本 ESID 皆略過），實際 calls=%d requested=%v", calls.Load(), requested)
+	// 依序：兩段技（第一段帶 2 圖）、多圖光暗盾（前 2 圖）、缺圖技能（FAIL）、同名盾（以 ESID 103 對位 EXACT.png）
+	if calls.Load() != 6 {
+		t.Fatalf("首次應抓取 6 個圖示（C.png 超過上限、WRONG.png 非本 ESID 皆略過），實際 calls=%d requested=%v", calls.Load(), requested)
 	}
-	for _, fn := range []string{"風化珠.png", "B.png", "FAIL.png", "EXACT.png"} {
+	for _, fn := range []string{"SKI089.png", "SKI013.png", "風化珠.png", "B.png", "FAIL.png", "EXACT.png"} {
 		if requested[fn] != 1 {
 			t.Errorf("應抓取 %s 一次，實際 %d", fn, requested[fn])
 		}
 	}
-	for _, fn := range []string{"SKI089.png", "SKI013.png", "C.png", "WRONG.png"} {
+	for _, fn := range []string{"C.png", "WRONG.png"} {
 		if requested[fn] != 0 {
 			t.Errorf("不應抓取 %s，實際 %d 次", fn, requested[fn])
 		}

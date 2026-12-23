@@ -32,7 +32,7 @@ func teamSkillMCPTools(api *toolapi.API) []mcp.Tool {
 }
 
 func mcpTeamSkill(api *toolapi.API, args map[string]any) (any, error) {
-	views, err := api.TeamSkill(strings.TrimSpace(argStr(args, "card")),
+	views, err := api.TeamSkill(argIdent(args, "card"),
 		strings.TrimSpace(argStr(args, "query")), argInt(args, "limit", 10))
 	if err != nil {
 		return nil, err
